@@ -2220,44 +2220,9 @@
   },
   "commits": [
     {
-      "hash": "a20ec4d9",
-      "subject": "Bound serialized animation scheduler checkpoints",
-      "date": "2026-12-24T05:00:18+05:30"
-    },
-    {
-      "hash": "dca84c1a",
-      "subject": "Make README a live engine progress overview",
-      "date": "2026-12-24T04:58:47+05:30"
-    },
-    {
-      "hash": "4a41d0c6",
-      "subject": "Bound serialized ECS schedule checkpoints",
-      "date": "2026-12-24T04:58:10+05:30"
-    },
-    {
-      "hash": "8a79cfc1",
-      "subject": "Checkpoint camera director selection and transitions",
-      "date": "2026-12-24T04:56:31+05:30"
-    },
-    {
-      "hash": "d10b1fe6",
-      "subject": "Checkpoint orbit camera controls and collision recovery",
-      "date": "2026-12-24T04:54:54+05:30"
-    },
-    {
-      "hash": "f6b493c0",
-      "subject": "Add change-filtered three-component ECS joins",
-      "date": "2026-12-24T00:50:47+05:30"
-    },
-    {
-      "hash": "59d5b311",
-      "subject": "Support bounded deferred command application",
-      "date": "2026-12-24T00:49:53+05:30"
-    },
-    {
-      "hash": "6c4bd990",
-      "subject": "Bound serialized rollback history by total bytes",
-      "date": "2026-12-24T00:49:14+05:30"
+      "hash": "fca35eb",
+      "subject": "Initialize G-VISION engine progress repository",
+      "date": "2026-12-24T05:06:37+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7327,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "a20ec4d9"
+  "head": "fca35eb"
 }
