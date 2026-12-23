@@ -2097,7 +2097,7 @@
   ],
   "roadmap": {
     "total": 1370,
-    "done": 253,
+    "done": 256,
     "partial": 81,
     "productionTotal": 1204,
     "areas": [
@@ -2146,7 +2146,7 @@
       {
         "name": "Assets",
         "total": 76,
-        "done": 3,
+        "done": 6,
         "partial": 4,
         "groups": 3
       },
@@ -2219,6 +2219,11 @@
     ]
   },
   "commits": [
+    {
+      "hash": "a8c918a",
+      "subject": "Stream compressed assets through a 64 KiB window and validate pack ranges",
+      "date": "2026-12-24T05:23:31+05:30"
+    },
     {
       "hash": "fca35eb",
       "subject": "Initialize G-VISION engine progress repository",
@@ -4414,11 +4419,11 @@
         },
         {
           "name": "Pack index validation",
-          "status": "planned"
+          "status": "done"
         },
         {
           "name": "Pack compression",
-          "status": "planned"
+          "status": "done"
         },
         {
           "name": "Pack encryption integration",
@@ -4470,7 +4475,7 @@
         },
         {
           "name": "Pack corruption tests",
-          "status": "planned"
+          "status": "done"
         },
         {
           "name": "Asset streaming tests",
@@ -7327,5 +7332,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "fca35eb"
+  "head": "a8c918a"
 }

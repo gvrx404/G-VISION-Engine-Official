@@ -127,8 +127,8 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Asset unload scheduling
 - [ ] Asset memory budgets
 - [ ] Asset priority queues
-- [ ] Pack index validation
-- [ ] Pack compression
+- [x] Pack index validation
+- [x] Pack compression
 - [ ] Pack encryption integration
 - [ ] Pack incremental updates
 - [ ] Asset version negotiation
@@ -141,7 +141,7 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Asset cache eviction
 - [ ] Asset platform variants
 - [ ] Asset lifetime tests
-- [ ] Pack corruption tests
+- [x] Pack corruption tests
 - [ ] Asset streaming tests
 - [ ] Asset load benchmarks
 
