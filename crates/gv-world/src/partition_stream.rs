@@ -224,7 +224,7 @@ pub struct PartitionStream {
     latencies: VecDeque<Duration>,
     latency_scratch: Vec<Duration>,
     latency_p95: Option<Duration>,
-    pending_names: BTreeSet<String>,
+    pending_names: BTreeMap<String, Ticket>,
     resident: BTreeMap<String, Arc<Vec<u8>>>,
     retired: Vec<(Weak<Vec<u8>>, usize)>,
     retry: BTreeMap<String, Retry>,
@@ -265,7 +265,7 @@ impl PartitionStream {
             latencies: VecDeque::with_capacity(LATENCY_WINDOW),
             latency_scratch: Vec::with_capacity(LATENCY_WINDOW),
             latency_p95: None,
-            pending_names: BTreeSet::new(),
+            pending_names: BTreeMap::new(),
             resident: BTreeMap::new(),
             retired: Vec::new(),
             retry: BTreeMap::new(),
@@ -536,8 +536,8 @@ impl PartitionStream {
     pub fn asset_state(&self, name: &str) -> AssetStreamState {
         if self.resident.contains_key(name) {
             AssetStreamState::Resident
-        } else if self.pending_names.contains(name) {
-            if self.pending.values().any(|read| read.name == name && read.cancelled) {
+        } else if let Some(ticket) = self.pending_names.get(name) {
+            if self.pending[ticket].cancelled {
                 AssetStreamState::Cancelling
             } else {
                 AssetStreamState::Loading
@@ -955,6 +955,13 @@ impl PartitionStream {
         let new_wanted = new_selection.map(|(wanted, priority)| {
             if self.priority != priority {
                 self.blocked.clear();
+                if !self.pending_names.is_empty() {
+                    for (rank, name) in priority.iter().enumerate() {
+                        if let Some(&ticket) = self.pending_names.get(name) {
+                            self.loader.reprioritize(ticket, rank);
+                        }
+                    }
+                }
             }
             self.priority = priority;
             wanted
@@ -1050,19 +1057,19 @@ impl PartitionStream {
         // Submit directly from the priority list to avoid allocating a
         // temporary candidate list on every streaming frame.
         let mut submitted = 0;
-        for name in &self.priority {
+        for (rank, name) in self.priority.iter().enumerate() {
             if submitted == submit_budget.min(available) {
                 break;
             }
             if self.resident.contains_key(name)
-                || self.pending_names.contains(name)
+                || self.pending_names.contains_key(name)
                 || self.blocked.contains(name)
                 || self.retry.get(name).is_some_and(|r| r.missing || r.next_frame > self.frame)
             {
                 continue;
             }
-            let Some(ticket) = self.loader.request(name.clone(), self.max_asset) else { break };
-            self.pending_names.insert(name.clone());
+            let Some(ticket) = self.loader.request_ranked(name.clone(), self.max_asset, rank) else { break };
+            self.pending_names.insert(name.clone(), ticket);
             changes.submitted.push(name.clone());
             self.pending
                 .insert(ticket, PendingRead { name: name.clone(), submitted: Instant::now(), cancelled: false });
@@ -1917,7 +1924,7 @@ mod tests {
         let mut stream = PartitionStream::new(partition, path.clone(), 1, 1, 1, 1).unwrap();
         stream.update_camera(DVec2::ZERO, 1, 2, 1, 0).unwrap();
         assert_eq!(stream.roots(), &[near, far]);
-        assert!(stream.pending_names.contains("near"));
+        assert!(stream.pending_names.contains_key("near"));
         assert!(stream.update_camera(DVec2::splat(f64::NAN), 1, 2, 1, 0).is_none());
         assert_eq!(stream.roots(), &[near, far]);
         drop(stream);

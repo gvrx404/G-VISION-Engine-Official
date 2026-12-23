@@ -89,14 +89,35 @@ impl RegionStreamer {
         if available == 0 {
             return Vec::new();
         }
+        let ahead = self.prefetch_center(center, ahead);
+        let candidates = self.load_candidates(ahead, available, Some(center));
+        self.reserve_candidates(candidates)
+    }
+
+    fn prefetch_center(&self, center: RegionId, ahead: RegionId) -> RegionId {
         let clamp_axis = |value: i32, anchor: i32| {
             let anchor = i64::from(anchor);
             i64::from(value).clamp(anchor - i64::from(self.keep_radius), anchor + i64::from(self.keep_radius)) as i32
         };
-        let ahead =
-            RegionId(IVec2Compat { x: clamp_axis(ahead.0.x, center.0.x), y: clamp_axis(ahead.0.y, center.0.y) });
-        let candidates = self.load_candidates(ahead, available, Some(center));
-        self.reserve_candidates(candidates)
+        RegionId(IVec2Compat { x: clamp_axis(ahead.0.x, center.0.x), y: clamp_axis(ahead.0.y, center.0.y) })
+    }
+
+    /// Dispatch the camera center first, then predicted candidates, then
+    /// nearby terrain. Old requests outside both load areas run last.
+    pub fn dispatch_rank(&self, id: RegionId, center: RegionId, ahead: Option<RegionId>) -> usize {
+        if id == center {
+            return 0;
+        }
+        let radius = self.load_radius as usize;
+        let distance = |anchor: RegionId| {
+            let dx = id.0.x.abs_diff(anchor.0.x) as usize;
+            let dy = id.0.y.abs_diff(anchor.0.y) as usize;
+            (dx.max(dy) <= radius).then(|| dx * dx + dy * dy)
+        };
+        if let Some(d) = ahead.and_then(|target| distance(self.prefetch_center(center, target))) {
+            return 1 + d;
+        }
+        distance(center).map_or(usize::MAX, |d| 2 + 2 * radius * radius + d)
     }
 
     /// Keep only the nearest requested candidates while scanning the load area.
@@ -343,6 +364,23 @@ mod tests {
                 assert_eq!(stream.plan(center, budget).load, expected);
             }
         }
+    }
+
+    #[test]
+    fn dispatch_follows_camera_and_clamps_distant_predictions() {
+        let stream = RegionStreamer::new(1, 3).unwrap();
+        let center = id(0, 0);
+        let ahead = Some(id(i32::MAX, 0));
+        let rank = |region| stream.dispatch_rank(region, center, ahead);
+        assert_eq!(rank(center), 0);
+        assert!(rank(center) < rank(id(3, 0)));
+        assert!(rank(id(3, 0)) < rank(id(2, 1)));
+        assert!(rank(id(2, 1)) < rank(id(1, 0)));
+        assert!(rank(id(1, 0)) < rank(id(-1, 1)));
+        assert_eq!(rank(id(-3, 0)), usize::MAX);
+        assert_eq!(stream.dispatch_rank(id(3, 0), center, None), usize::MAX);
+        assert_eq!(stream.dispatch_rank(id(3, 0), id(3, 0), None), 0);
+        assert_eq!(stream.dispatch_rank(id(i32::MIN, 0), id(i32::MAX, 0), None), usize::MAX);
     }
 
     #[test]

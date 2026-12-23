@@ -1,19 +1,19 @@
 //! Bounded background reads from a streaming pack.
 use crate::stream_pack::{PackIndex, StreamPack};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs::File,
     io::{self, Read, Seek, SeekFrom},
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender, TrySendError},
-        Arc, Mutex, OnceLock,
+        mpsc::{self, Receiver, Sender},
+        Arc, Condvar, Mutex, OnceLock,
     },
     thread::{self, JoinHandle},
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Ticket(u64);
 
 #[derive(Debug)]
@@ -31,6 +31,7 @@ pub struct Completion {
 }
 
 struct Pending {
+    rank: usize,
     cancelled: Arc<AtomicBool>,
     reserved: usize,
 }
@@ -40,6 +41,27 @@ struct Request {
     name: String,
     limit: usize,
     cancelled: Arc<AtomicBool>,
+}
+
+// Only the queue metadata is locked. Workers release the lock before any IO.
+#[derive(Default)]
+struct WorkQueue {
+    state: Mutex<QueueState>,
+    ready: Condvar,
+}
+
+#[derive(Default)]
+struct QueueState {
+    waiting: BTreeMap<(usize, Ticket), Request>,
+    closed: bool,
+}
+
+impl WorkQueue {
+    fn take(&self) -> Option<Request> {
+        let state = self.state.lock().ok()?;
+        let mut state = self.ready.wait_while(state, |s| !s.closed && s.waiting.is_empty()).ok()?;
+        state.waiting.pop_first().map(|(_, request)| request)
+    }
 }
 
 // Readers have independent logical positions while sharing one opened file.
@@ -83,7 +105,9 @@ struct OpenPack {
 pub struct AsyncPackLoader {
     // The frame thread never waits on file open or index parsing.
     published_index: Arc<OnceLock<PackIndex>>,
-    sender: Option<SyncSender<Request>>,
+    queue: Arc<WorkQueue>,
+    done: Sender<Completion>,
+    stopping: bool,
     completions: Receiver<Completion>,
     workers: Vec<JoinHandle<()>>,
     pending: HashMap<Ticket, Pending>,
@@ -100,7 +124,7 @@ impl AsyncPackLoader {
     }
 
     /// Number of requests that can be outstanding within the configured budget.
-    /// The worker queue may still temporarily reject a submission.
+    /// The decoded byte budget is enforced separately.
     pub fn available_capacity(&self) -> usize {
         self.capacity.saturating_sub(self.pending.len())
     }
@@ -123,89 +147,89 @@ impl AsyncPackLoader {
         true
     }
 
-    pub fn new(path: PathBuf, workers: usize, capacity: usize) -> Option<Self> {
-        if workers == 0 || workers > 64 || capacity == 0 {
-            return None;
-        }
-        let (sender, receiver) = mpsc::sync_channel::<Request>(capacity);
-        let receiver = Arc::new(Mutex::new(receiver));
+    fn empty(capacity: usize) -> Self {
         let (done, completions) = mpsc::channel();
-        let index = Arc::new(Mutex::new(None::<OpenPack>));
-        let published_index = Arc::new(OnceLock::new());
-        let mut handles = Vec::new();
-        for _ in 0..workers {
-            let receiver = Arc::clone(&receiver);
-            let done = done.clone();
-            let path = path.clone();
-            let index = Arc::clone(&index);
-            let published_index = Arc::clone(&published_index);
-            handles.push(thread::spawn(move || {
-                // Each worker owns a logical seek position on the same file.
-                let mut pack: Option<StreamPack<PackReader>> = None;
-                let mut decode_scratch = Vec::new();
-                loop {
-                    let request = match receiver.lock() {
-                        Ok(rx) => match rx.recv() {
-                            Ok(r) => r,
-                            Err(_) => break,
-                        },
-                        Err(_) => break,
-                    };
-                    let outcome = if request.cancelled.load(Ordering::Acquire) {
-                        Outcome::Cancelled
-                    } else {
-                        let result = (|| {
-                            if pack.is_none() {
-                                let mut shared =
-                                    index.lock().map_err(|_| io::Error::other("pack index lock poisoned"))?;
-                                if shared.is_none() {
-                                    let file = File::open(&path)?;
-                                    let length = file.metadata()?.len();
-                                    let reader = PackReader { file: Arc::new(Mutex::new(file)), position: 0, length };
-                                    let opened = StreamPack::open(reader.clone())?;
-                                    let _ = published_index.set(opened.index());
-                                    *shared = Some(OpenPack { reader, index: opened.index() });
-                                }
-                                let opened = shared.as_ref().unwrap();
-                                pack = Some(StreamPack::with_index(opened.reader.clone(), opened.index.clone()));
-                            }
-                            let mut output = Vec::new();
-                            let found = pack.as_mut().unwrap().read_entry_into_until(
-                                &request.name,
-                                request.limit,
-                                &mut output,
-                                &mut decode_scratch,
-                                || request.cancelled.load(Ordering::Acquire),
-                            )?;
-                            Ok(if found { Some(output) } else { None })
-                        })();
-                        if request.cancelled.load(Ordering::Acquire) {
-                            Outcome::Cancelled
-                        } else {
-                            match result {
-                                Ok(Some(bytes)) => Outcome::Loaded(bytes),
-                                Ok(None) => Outcome::Missing,
-                                Err(e) => Outcome::Failed(e),
-                            }
-                        }
-                    };
-                    if done.send(Completion { ticket: request.ticket, outcome }).is_err() {
-                        break;
-                    }
-                }
-            }));
-        }
-        Some(Self {
-            published_index,
-            sender: Some(sender),
+        Self {
+            published_index: Arc::new(OnceLock::new()),
+            queue: Arc::new(WorkQueue::default()),
+            done,
+            stopping: false,
             completions,
-            workers: handles,
+            workers: Vec::new(),
             pending: HashMap::new(),
             reserved_bytes: 0,
             byte_budget: usize::MAX,
             next: 0,
             capacity,
-        })
+        }
+    }
+
+    pub fn new(path: PathBuf, workers: usize, capacity: usize) -> Option<Self> {
+        if workers == 0 || workers > 64 || capacity == 0 {
+            return None;
+        }
+        let mut loader = Self::empty(capacity);
+        let index = Arc::new(Mutex::new(None::<OpenPack>));
+        for _ in 0..workers {
+            let queue = Arc::clone(&loader.queue);
+            let done = loader.done.clone();
+            let path = path.clone();
+            let index = Arc::clone(&index);
+            let published_index = Arc::clone(&loader.published_index);
+            let worker = thread::Builder::new()
+                .spawn(move || {
+                    // Each worker owns a logical seek position on the same file.
+                    let mut pack: Option<StreamPack<PackReader>> = None;
+                    let mut decode_scratch = Vec::new();
+                    while let Some(request) = queue.take() {
+                        let outcome = if request.cancelled.load(Ordering::Acquire) {
+                            Outcome::Cancelled
+                        } else {
+                            let result = (|| {
+                                if pack.is_none() {
+                                    let mut shared =
+                                        index.lock().map_err(|_| io::Error::other("pack index lock poisoned"))?;
+                                    if shared.is_none() {
+                                        let file = File::open(&path)?;
+                                        let length = file.metadata()?.len();
+                                        let reader =
+                                            PackReader { file: Arc::new(Mutex::new(file)), position: 0, length };
+                                        let opened = StreamPack::open(reader.clone())?;
+                                        let _ = published_index.set(opened.index());
+                                        *shared = Some(OpenPack { reader, index: opened.index() });
+                                    }
+                                    let opened = shared.as_ref().unwrap();
+                                    pack = Some(StreamPack::with_index(opened.reader.clone(), opened.index.clone()));
+                                }
+                                let mut output = Vec::new();
+                                let found = pack.as_mut().unwrap().read_entry_into_until(
+                                    &request.name,
+                                    request.limit,
+                                    &mut output,
+                                    &mut decode_scratch,
+                                    || request.cancelled.load(Ordering::Acquire),
+                                )?;
+                                Ok(if found { Some(output) } else { None })
+                            })();
+                            if request.cancelled.load(Ordering::Acquire) {
+                                Outcome::Cancelled
+                            } else {
+                                match result {
+                                    Ok(Some(bytes)) => Outcome::Loaded(bytes),
+                                    Ok(None) => Outcome::Missing,
+                                    Err(e) => Outcome::Failed(e),
+                                }
+                            }
+                        };
+                        if done.send(Completion { ticket: request.ticket, outcome }).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .ok()?;
+            loader.workers.push(worker);
+        }
+        Some(loader)
     }
 
     /// Stop accepting requests and cooperatively cancel outstanding reads.
@@ -214,13 +238,15 @@ impl AsyncPackLoader {
         for pending in self.pending.values() {
             pending.cancelled.store(true, Ordering::Release);
         }
-        self.sender.take();
+        self.stopping = true;
+        self.queue.state.lock().unwrap_or_else(|err| err.into_inner()).closed = true;
+        self.queue.ready.notify_all();
     }
 
     /// Join only workers that have already exited. Dropping before this
     /// returns true still joins synchronously.
     pub fn poll_shutdown(&mut self) -> bool {
-        if self.sender.is_some() {
+        if !self.stopping {
             return false;
         }
         let mut index = 0;
@@ -252,7 +278,13 @@ impl AsyncPackLoader {
 
     /// Submit only when the outstanding request budget permits it.
     pub fn request(&mut self, name: String, limit: usize) -> Option<Ticket> {
-        if self.pending.len() >= self.capacity || !crate::stream_pack::valid_name(&name) {
+        self.request_ranked(name, limit, usize::MAX)
+    }
+
+    /// Lower ranks run first. Ties use submission order. Already running
+    /// reads continue, so completion order may differ from dispatch order.
+    pub fn request_ranked(&mut self, name: String, limit: usize, rank: usize) -> Option<Ticket> {
+        if self.stopping || self.pending.len() >= self.capacity || !crate::stream_pack::valid_name(&name) {
             return None;
         }
         let charge = self.reservation_for(&name, limit);
@@ -264,15 +296,30 @@ impl AsyncPackLoader {
         let ticket = Ticket(id);
         let cancelled = Arc::new(AtomicBool::new(false));
         let request = Request { ticket, name, limit, cancelled: Arc::clone(&cancelled) };
-        match self.sender.as_ref()?.try_send(request) {
-            Ok(()) => {
-                self.next = id;
-                self.pending.insert(ticket, Pending { cancelled, reserved: charge });
-                self.reserved_bytes = reserved;
-                Some(ticket)
-            }
-            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => None,
+        self.queue.state.lock().ok()?.waiting.insert((rank, ticket), request);
+        self.queue.ready.notify_one();
+        self.next = id;
+        self.pending.insert(ticket, Pending { rank, cancelled, reserved: charge });
+        self.reserved_bytes = reserved;
+        Some(ticket)
+    }
+
+    /// Move a waiting read without changing its ticket or reservation.
+    /// Returns false once dispatched, cancelled or no longer tracked.
+    pub fn reprioritize(&mut self, ticket: Ticket, rank: usize) -> bool {
+        let Some(pending) = self.pending.get_mut(&ticket) else { return false };
+        if self.stopping || pending.cancelled.load(Ordering::Acquire) {
+            return false;
         }
+        let Ok(mut state) = self.queue.state.lock() else { return false };
+        let key = (pending.rank, ticket);
+        if rank == pending.rank {
+            return state.waiting.contains_key(&key);
+        }
+        let Some(request) = state.waiting.remove(&key) else { return false };
+        state.waiting.insert((rank, ticket), request);
+        pending.rank = rank;
+        true
     }
 
     /// Submit requests in order, returning a ticket or rejection for each
@@ -288,10 +335,17 @@ impl AsyncPackLoader {
         }
     }
 
-    /// Cancellation is cooperative around the read and decode operation.
+    /// Cancel queued work immediately. Dispatched reads cancel cooperatively.
+    /// Both paths keep their reservation until the completion is polled.
     pub fn cancel(&self, ticket: Ticket) -> bool {
         if let Some(pending) = self.pending.get(&ticket) {
             pending.cancelled.store(true, Ordering::Release);
+            if let Ok(mut state) = self.queue.state.lock() {
+                if state.waiting.remove(&(pending.rank, ticket)).is_some() {
+                    drop(state);
+                    let _ = self.done.send(Completion { ticket, outcome: Outcome::Cancelled });
+                }
+            }
             true
         } else {
             false
@@ -336,6 +390,37 @@ mod tests {
         collections::BTreeMap,
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn dispatch_uses_updated_ranks_fifo_ties_and_one_cancellation_per_ticket() {
+        // Drive the same queue without workers to fix the dispatch boundary.
+        let mut loader = AsyncPackLoader::empty(4);
+        let a = loader.request_ranked("a".into(), 1, 4).unwrap();
+        let b = loader.request_ranked("b".into(), 2, 4).unwrap();
+        let c = loader.request("c".into(), 3).unwrap();
+        let d = loader.request_ranked("d".into(), 4, 0).unwrap();
+        assert!(loader.reprioritize(c, 1));
+        assert!(loader.reprioritize(a, 8));
+        assert!(loader.reprioritize(a, 4));
+        assert!(loader.cancel(d));
+        assert!(loader.cancel(d));
+        assert!(!loader.reprioritize(d, 2));
+        assert_eq!(loader.reserved_bytes(), 10);
+        let cancelled = loader.poll().unwrap();
+        assert_eq!(cancelled.ticket, d);
+        assert!(matches!(cancelled.outcome, Outcome::Cancelled));
+        assert!(loader.poll().is_none());
+        assert_eq!(loader.reserved_bytes(), 6);
+        assert_eq!(loader.queue.state.lock().unwrap().waiting.len(), 3);
+        for ticket in [c, a, b] {
+            assert_eq!(loader.queue.take().unwrap().ticket, ticket);
+            assert!(!loader.reprioritize(ticket, 0));
+        }
+        loader.request_shutdown();
+        assert!(loader.queue.take().is_none());
+        assert!(loader.poll_shutdown());
+        assert_eq!(loader.reserved_bytes(), 0);
+    }
 
     #[test]
     fn shutdown_rejects_requests_and_can_be_polled() {

@@ -84,6 +84,7 @@ pub struct WorldStream {
     max_pending: usize,
     keep_radius: i64,
     last_center: Option<RegionId>,
+    last_prediction: Option<RegionId>,
 }
 
 pub fn region_entry(id: RegionId) -> String {
@@ -115,6 +116,7 @@ impl WorldStream {
             max_pending,
             keep_radius: i64::from(keep_radius),
             last_center: None,
+            last_prediction: None,
         })
     }
 
@@ -190,6 +192,14 @@ impl WorldStream {
                 }
             }
         }
+        if center_changed || self.last_prediction != ahead {
+            self.last_prediction = ahead;
+            for (&key, ticket) in &self.pending {
+                if self.planner.is_pending(*ticket) {
+                    self.io.reprioritize(key, self.planner.dispatch_rank(ticket.region, center, ahead));
+                }
+            }
+        }
         let activation_start = std::time::Instant::now();
         for _ in 0..activate_budget {
             if activation_time.is_some_and(|budget| activation_start.elapsed() >= budget) {
@@ -259,7 +269,8 @@ impl WorldStream {
         }
         tickets.extend(self.planner.reserve(center, submit_budget.saturating_sub(tickets.len()), self.max_pending));
         for ticket in tickets {
-            if let Some(key) = self.io.request(region_entry(ticket.region), limit) {
+            let rank = self.planner.dispatch_rank(ticket.region, center, ahead);
+            if let Some(key) = self.io.request_ranked(region_entry(ticket.region), limit, rank) {
                 self.pending.insert(key, ticket);
                 changes.submitted.push(ticket.region);
             } else {

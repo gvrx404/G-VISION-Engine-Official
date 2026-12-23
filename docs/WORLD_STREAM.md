@@ -7,6 +7,11 @@ regions to install or release in rendering and physics systems.
 
 `update_with_prefetch` accepts an optional predicted camera position. Current
 camera requests take priority and predictions are clamped to the keep radius.
+When the camera or prediction changes, the loader updates the priority of
+waiting reads. Already dispatched reads continue. The current region comes
+first, followed by the predicted load area and then nearby regions. Entries
+with equal priority run in submission order. Partition streaming also updates
+queued reads when the order of selected cells or dependencies changes.
 `stats` reports resident, pending and retrying counts. The interactive viewport
 shows these counts in its window title.
 
