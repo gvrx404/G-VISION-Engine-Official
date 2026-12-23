@@ -170,6 +170,17 @@ pub struct PackStats {
 #[derive(Clone)]
 pub struct PackIndex(std::sync::Arc<BTreeMap<String, Entry>>, bool);
 
+impl PackIndex {
+    pub fn entry_info(&self, name: &str) -> Option<EntryInfo> {
+        self.0.get(name).map(|entry| EntryInfo {
+            stored_bytes: entry.stored,
+            raw_bytes: entry.raw,
+            compressed: entry.compressed,
+            crc32: entry.checksum,
+        })
+    }
+}
+
 impl<R> StreamPack<R> {
     /// Summarize index sizes with checked arithmetic.
     pub fn stats(&self) -> io::Result<PackStats> {
@@ -191,12 +202,7 @@ impl<R> StreamPack<R> {
     }
 
     pub fn entry_info(&self, name: &str) -> Option<EntryInfo> {
-        self.entries.0.get(name).map(|entry| EntryInfo {
-            stored_bytes: entry.stored,
-            raw_bytes: entry.raw,
-            compressed: entry.compressed,
-            crc32: entry.checksum,
-        })
+        self.entries.entry_info(name)
     }
 
     /// Whether this pack carries per-entry CRC32 checksums.

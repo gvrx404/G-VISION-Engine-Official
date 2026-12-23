@@ -333,7 +333,7 @@ impl DependencyLoader {
         if self.stopping {
             return Err("Dependency loader has stopped".into());
         }
-        if self.running || self.active.is_some() {
+        if self.running || self.active.is_some() || self.loader.pending_count() != 0 {
             return Err("A dependency load is already active".into());
         }
         let order = graph.load_order_many(roots).map_err(|e| format!("{e:?}"))?;
@@ -385,13 +385,21 @@ impl DependencyLoader {
                 }
             }
         }
-        if let Some((id, name)) = self.queue.front() {
-            if let Some(ticket) =
-                self.loader.request(name.clone(), self.limit.min(self.total_limit.saturating_sub(self.loaded_bytes)))
-            {
-                self.active = Some((*id, ticket));
-                self.queue.pop_front();
-            }
+        if let Some((id, name)) = self.queue.pop_front() {
+            // This loader has exclusive access and only one active ticket.
+            // A rejected submission cannot be resolved by waiting for another read.
+            let limit =
+                self.limit.min(self.total_limit.saturating_sub(self.loaded_bytes)).min(self.loader.byte_budget());
+            let Some(ticket) = self.loader.request(name, limit) else {
+                self.running = false;
+                self.queue.clear();
+                self.loaded.clear();
+                return Some(DependencyLoad::Failed(
+                    id,
+                    Outcome::Failed(std::io::Error::other("Dependency read submission rejected")),
+                ));
+            };
+            self.active = Some((id, ticket));
             None
         } else {
             self.running = false;
@@ -597,7 +605,10 @@ mod tests {
         let mut graph = DependencyGraph::default();
         graph.insert(id(1), vec![id(2)]);
         graph.insert(id(2), vec![]);
-        let mut loader = DependencyLoader::new(AsyncPackLoader::new(path.clone(), 1, 2).unwrap());
+        let mut pack = AsyncPackLoader::new(path.clone(), 1, 2).unwrap();
+        // Each entry fits, even though the requested per-asset limit is larger.
+        assert!(pack.set_byte_budget(1));
+        let mut loader = DependencyLoader::new(pack);
         loader.start(&graph, id(1), 32, |asset| Some(if asset == id(1) { "a" } else { "b" }.into())).unwrap();
         assert_eq!(
             loader.progress(),

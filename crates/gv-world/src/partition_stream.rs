@@ -398,7 +398,8 @@ impl PartitionStream {
     }
 
     /// Change the read reservation budget. Existing reads drain if it shrinks.
-    /// Each read reserves `max_asset` bytes until its completion is polled.
+    /// Reads reserve `max_asset` until the pack index is available, then
+    /// new requests reserve their decoded size until polled.
     pub fn set_in_flight_budget(&mut self, bytes: usize) -> bool {
         if bytes < self.max_asset {
             return false;
@@ -1044,8 +1045,8 @@ impl PartitionStream {
         // loader's reservation limit synchronized without cancelling reads.
         let budget = self.in_flight_budget.max(self.loader.reserved_bytes());
         self.loader.set_byte_budget(budget);
-        let available = (self.in_flight_budget.saturating_sub(self.loader.reserved_bytes()) / self.max_asset)
-            .min(self.loader.available_capacity());
+        let available =
+            if self.loader.reserved_bytes() > self.in_flight_budget { 0 } else { self.loader.available_capacity() };
         // Submit directly from the priority list to avoid allocating a
         // temporary candidate list on every streaming frame.
         let mut submitted = 0;
@@ -1255,6 +1256,49 @@ mod tests {
         assert_eq!(stream.stats().budget_blocked, 2);
         assert!(stream.set_resident_budget(12).unwrap().released.is_empty());
         assert_eq!(stream.stats().budget_blocked, 0);
+    }
+
+    #[test]
+    fn indexed_read_sizes_share_a_budget_and_stay_charged_until_polled() {
+        let path = std::env::temp_dir().join(format!(
+            "gv-index-budget-{}-{}.pack",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let entries = BTreeMap::from([
+            ("a".into(), vec![1; 1]),
+            ("b".into(), vec![2; 64]),
+            ("c".into(), vec![3; 192]),
+            ("d".into(), vec![4; 1]),
+        ]);
+        std::fs::write(&path, gv_assets::stream_pack::encode(&entries).unwrap()).unwrap();
+        let cell = Cell { x: 0, z: 0 };
+        let manifest = CellManifest { assets: entries.keys().cloned().collect(), ..Default::default() };
+        let partition = WorldPartition::new(DVec2::ZERO, 10., vec![(cell, manifest)]).unwrap();
+        let mut stream = PartitionStream::new(partition, path.clone(), 2, 4, 1024, 256).unwrap();
+        assert!(stream.set_in_flight_budget(256));
+        assert_eq!(stream.update(&[cell], 1, 0).unwrap().submitted, ["a"]);
+        assert_eq!(stream.in_flight_reserved_bytes(), 256);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while stream.pending_count() != 0 {
+            assert!(Instant::now() < deadline);
+            stream.update(&[cell], 0, 1).unwrap();
+            std::thread::yield_now();
+        }
+        assert_eq!(stream.update(&[cell], 4, 0).unwrap().submitted, ["b", "c"]);
+        assert_eq!(stream.in_flight_reserved_bytes(), 256);
+        stream.update(&[], 0, 0).unwrap();
+        assert_eq!(stream.in_flight_reserved_bytes(), 256);
+        while stream.pending_count() != 0 {
+            assert!(Instant::now() < deadline);
+            assert!(stream.update(&[], 0, 1).unwrap().loaded.is_empty());
+            std::thread::yield_now();
+        }
+        assert_eq!(stream.in_flight_reserved_bytes(), 0);
+        assert_eq!(stream.update(&[cell], 4, 0).unwrap().submitted, ["a", "b"]);
+        assert_eq!(stream.in_flight_reserved_bytes(), 65);
+        drop(stream);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

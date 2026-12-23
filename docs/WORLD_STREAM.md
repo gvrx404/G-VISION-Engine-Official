@@ -397,10 +397,12 @@ requested on subsequent updates. In-flight reads are outside this resident limit
 ### In-flight read reservations
 
 Use `set_in_flight_budget` to bound outstanding decoded payload reservations.
-Each pending read reserves the configured maximum asset size until polled,
-including cancelled reads. Shrinking the budget allows existing reads to drain.
-Stored compressed bytes and decoder overhead require additional memory.
-
+Until a worker opens the pack, requests reserve the configured maximum asset
+size. Once the validated index is available, new requests reserve their decoded
+size up to that limit. Missing entries still occupy a request slot. Each
+reservation stays charged through cancellation until the completion is polled.
+Shrinking the budget lets existing reads drain. Each worker uses at most 64 KiB
+of compressed input scratch in addition to decoder state and the output buffer.
 
 ### Camera corridor prefetch
 

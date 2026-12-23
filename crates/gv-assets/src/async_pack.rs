@@ -1,5 +1,5 @@
 //! Bounded background reads from a streaming pack.
-use crate::stream_pack::StreamPack;
+use crate::stream_pack::{PackIndex, StreamPack};
 use std::{
     collections::HashMap,
     fs::File,
@@ -8,7 +8,7 @@ use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender, TrySendError},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
     thread::{self, JoinHandle},
 };
@@ -77,10 +77,12 @@ impl Seek for PackReader {
 
 struct OpenPack {
     reader: PackReader,
-    index: crate::stream_pack::PackIndex,
+    index: PackIndex,
 }
 
 pub struct AsyncPackLoader {
+    // The frame thread never waits on file open or index parsing.
+    published_index: Arc<OnceLock<PackIndex>>,
     sender: Option<SyncSender<Request>>,
     completions: Receiver<Completion>,
     workers: Vec<JoinHandle<()>>,
@@ -129,12 +131,14 @@ impl AsyncPackLoader {
         let receiver = Arc::new(Mutex::new(receiver));
         let (done, completions) = mpsc::channel();
         let index = Arc::new(Mutex::new(None::<OpenPack>));
+        let published_index = Arc::new(OnceLock::new());
         let mut handles = Vec::new();
         for _ in 0..workers {
             let receiver = Arc::clone(&receiver);
             let done = done.clone();
             let path = path.clone();
             let index = Arc::clone(&index);
+            let published_index = Arc::clone(&published_index);
             handles.push(thread::spawn(move || {
                 // Each worker owns a logical seek position on the same file.
                 let mut pack: Option<StreamPack<PackReader>> = None;
@@ -159,6 +163,7 @@ impl AsyncPackLoader {
                                     let length = file.metadata()?.len();
                                     let reader = PackReader { file: Arc::new(Mutex::new(file)), position: 0, length };
                                     let opened = StreamPack::open(reader.clone())?;
+                                    let _ = published_index.set(opened.index());
                                     *shared = Some(OpenPack { reader, index: opened.index() });
                                 }
                                 let opened = shared.as_ref().unwrap();
@@ -191,6 +196,7 @@ impl AsyncPackLoader {
             }));
         }
         Some(Self {
+            published_index,
             sender: Some(sender),
             completions,
             workers: handles,
@@ -236,12 +242,21 @@ impl AsyncPackLoader {
         }
     }
 
+    /// Before the initial open, charge the full read limit. Once the worker
+    /// publishes the validated index, charge only the decoded payload size.
+    /// Missing entries consume a ticket but have no decoded payload.
+    pub fn reservation_for(&self, name: &str, limit: usize) -> usize {
+        let Some(index) = self.published_index.get() else { return limit };
+        index.entry_info(name).map_or(0, |entry| entry.raw_bytes.min(limit as u64) as usize)
+    }
+
     /// Submit only when the outstanding request budget permits it.
     pub fn request(&mut self, name: String, limit: usize) -> Option<Ticket> {
         if self.pending.len() >= self.capacity || !crate::stream_pack::valid_name(&name) {
             return None;
         }
-        let reserved = self.reserved_bytes.checked_add(limit)?;
+        let charge = self.reservation_for(&name, limit);
+        let reserved = self.reserved_bytes.checked_add(charge)?;
         if reserved > self.byte_budget {
             return None;
         }
@@ -252,7 +267,7 @@ impl AsyncPackLoader {
         match self.sender.as_ref()?.try_send(request) {
             Ok(()) => {
                 self.next = id;
-                self.pending.insert(ticket, Pending { cancelled, reserved: limit });
+                self.pending.insert(ticket, Pending { cancelled, reserved: charge });
                 self.reserved_bytes = reserved;
                 Some(ticket)
             }
