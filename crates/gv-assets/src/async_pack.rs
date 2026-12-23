@@ -30,17 +30,6 @@ pub struct Completion {
     pub outcome: Outcome,
 }
 
-// Large one-off assets should not permanently inflate every worker.
-const MAX_RETAINED_SCRATCH: usize = 8 * 1024 * 1024;
-
-fn trim_decode_scratch(scratch: &mut Vec<u8>) {
-    if scratch.capacity() > MAX_RETAINED_SCRATCH {
-        *scratch = Vec::new();
-    } else {
-        scratch.clear();
-    }
-}
-
 struct Pending {
     cancelled: Arc<AtomicBool>,
     reserved: usize,
@@ -185,7 +174,6 @@ impl AsyncPackLoader {
                             )?;
                             Ok(if found { Some(output) } else { None })
                         })();
-                        trim_decode_scratch(&mut decode_scratch);
                         if request.cancelled.load(Ordering::Acquire) {
                             Outcome::Cancelled
                         } else {
@@ -333,19 +321,6 @@ mod tests {
         collections::BTreeMap,
         time::{Duration, Instant},
     };
-
-    #[test]
-    fn worker_scratch_retention_is_bounded() {
-        let mut scratch = Vec::with_capacity(1024);
-        scratch.extend_from_slice(&[1, 2, 3]);
-        let capacity = scratch.capacity();
-        trim_decode_scratch(&mut scratch);
-        assert!(scratch.is_empty());
-        assert_eq!(scratch.capacity(), capacity);
-        scratch.reserve_exact(MAX_RETAINED_SCRATCH + 1);
-        trim_decode_scratch(&mut scratch);
-        assert_eq!(scratch.capacity(), 0);
-    }
 
     #[test]
     fn shutdown_rejects_requests_and_can_be_polled() {

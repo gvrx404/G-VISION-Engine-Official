@@ -5,6 +5,8 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
 };
 
+const BLOCK_BYTES: usize = 64 * 1024;
+
 /// Write a pack one entry at a time. Names must be sorted and unique.
 /// The destination is overwritten from its current position.
 pub fn write_generated<W: Write + Seek>(
@@ -82,7 +84,7 @@ pub fn encode(entries: &BTreeMap<String, Vec<u8>>) -> io::Result<Vec<u8>> {
 fn verify_checksum(bytes: &[u8], expected: Option<u32>, cancelled: &mut impl FnMut() -> bool) -> io::Result<()> {
     if let Some(expected) = expected {
         let mut hash = crc32fast::Hasher::new();
-        for chunk in bytes.chunks(64 * 1024) {
+        for chunk in bytes.chunks(BLOCK_BYTES) {
             if cancelled() {
                 return Err(io::Error::new(io::ErrorKind::Interrupted, "Pack checksum cancelled"));
             }
@@ -262,6 +264,7 @@ impl<R: Read + Seek> StreamPack<R> {
                 raw: u64::from_le_bytes(data[17..25].try_into().unwrap()),
             };
             if entry.offset.checked_add(entry.stored).is_none_or(|end| end > length)
+                || (entry.compressed && entry.stored == 0)
                 || (!entry.compressed && entry.raw != entry.stored)
                 || entries.insert(name, entry).is_some()
             {
@@ -288,15 +291,15 @@ impl<R: Read + Seek> StreamPack<R> {
         max_entry_bytes: usize,
         mut cancelled: impl FnMut() -> bool,
     ) -> io::Result<usize> {
-        let names: Vec<_> = self.entries.0.keys().cloned().collect();
+        let index = self.index();
         let mut output = Vec::new();
         let mut scratch = Vec::new();
-        for name in &names {
+        for name in index.0.keys() {
             if !self.read_entry_into_until(name, max_entry_bytes, &mut output, &mut scratch, &mut cancelled)? {
                 return Err(invalid());
             }
         }
-        Ok(names.len())
+        Ok(index.0.len())
     }
 
     /// Limit both stored and decoded allocation before reading a block.
@@ -346,45 +349,60 @@ impl<R: Read + Seek> StreamPack<R> {
             let stored_len = usize::try_from(entry.stored).map_err(|_| invalid())?;
             let raw_len = usize::try_from(entry.raw).map_err(|_| invalid())?;
             self.reader.seek(SeekFrom::Start(entry.offset))?;
-            let stored = if entry.compressed { &mut *scratch } else { &mut *output };
-            stored.try_reserve_exact(stored_len).map_err(io::Error::other)?;
-            stored.resize(stored_len, 0);
-            for chunk in stored.chunks_mut(64 * 1024) {
+            if !entry.compressed {
+                output.try_reserve_exact(raw_len).map_err(io::Error::other)?;
+                output.resize(raw_len, 0);
+                for chunk in output.chunks_mut(BLOCK_BYTES) {
+                    if cancelled() {
+                        return Err(interrupted());
+                    }
+                    self.reader.read_exact(chunk)?;
+                }
                 if cancelled() {
                     return Err(interrupted());
                 }
-                self.reader.read_exact(chunk)?;
-            }
-            if cancelled() {
-                return Err(interrupted());
-            }
-            if !entry.compressed {
                 verify_checksum(output, entry.checksum, &mut cancelled)?;
                 return Ok(true);
             }
+            // Refill only after the decoder consumes the previous block. It
+            // may need several output windows for a single block of input.
+            let window = stored_len.min(BLOCK_BYTES);
+            scratch.try_reserve_exact(window).map_err(io::Error::other)?;
+            scratch.resize(window, 0);
+            let mut remaining = stored_len;
+            let mut input = &[][..];
+            // One spare byte detects expansion beyond the declared raw size.
             let capacity = raw_len.checked_add(1).ok_or_else(invalid)?;
             output.try_reserve_exact(capacity).map_err(io::Error::other)?;
-            output.resize(capacity, 0);
             let mut decoder = Decompress::new(true);
             loop {
                 if cancelled() {
                     return Err(interrupted());
                 }
-                let input = decoder.total_in() as usize;
+                if input.is_empty() && remaining != 0 {
+                    let count = remaining.min(window);
+                    self.reader.read_exact(&mut scratch[..count])?;
+                    remaining -= count;
+                    input = &scratch[..count];
+                }
+                let before = decoder.total_in();
                 let written = decoder.total_out() as usize;
-                let end = written.saturating_add(64 * 1024).min(capacity);
+                let end = written.saturating_add(BLOCK_BYTES).min(capacity);
                 if written >= end {
                     return Err(invalid());
                 }
+                output.resize(end, 0);
                 let status = decoder
-                    .decompress(&scratch[input..], &mut output[written..end], FlushDecompress::None)
+                    .decompress(input, &mut output[written..end], FlushDecompress::None)
                     .map_err(|_| invalid())?;
                 if status == Status::StreamEnd {
                     break;
                 }
-                if decoder.total_in() as usize == input && decoder.total_out() as usize == written {
+                let consumed = (decoder.total_in() - before) as usize;
+                if consumed == 0 && decoder.total_out() as usize == written {
                     return Err(invalid());
                 }
+                input = &input[consumed..];
             }
             if decoder.total_in() != entry.stored || decoder.total_out() != entry.raw {
                 return Err(invalid());
@@ -463,6 +481,62 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn index_rejects_invalid_ranges_names_flags_and_sizes_before_loading() {
+        let bytes = encode(&BTreeMap::from([("a".into(), vec![1, 2]), ("b".into(), vec![3, 4])])).unwrap();
+        // Two 31-byte GVS2 index records with one-byte names.
+        let second = 8 + 31;
+        for (offset, value) in [
+            (second + 1, vec![b'a']),
+            (second + 1, vec![b'/']),
+            (second + 2, vec![2]),
+            (second + 3, 0u64.to_le_bytes().to_vec()),
+            (second + 3, 71u64.to_le_bytes().to_vec()),
+            (second + 3, u64::MAX.to_le_bytes().to_vec()),
+            (second + 19, 1u64.to_le_bytes().to_vec()),
+        ] {
+            let mut broken = bytes.clone();
+            broken[offset..offset + value.len()].copy_from_slice(&value);
+            assert!(StreamPack::open(Cursor::new(broken)).is_err(), "offset {offset}");
+        }
+        let mut empty_block = bytes;
+        empty_block[second + 2] = 1;
+        empty_block[second + 11..second + 19].fill(0);
+        assert!(StreamPack::open(Cursor::new(empty_block)).is_err());
+    }
+
+    #[test]
+    fn compressed_reads_refill_one_window_and_recover_after_cancellation() {
+        let mut state = 17u32;
+        let mut raw = Vec::new();
+        for _ in 0..(BLOCK_BYTES * 4) {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            raw.push(state as u8);
+        }
+        raw.resize(BLOCK_BYTES * 12, 42);
+        let entries = BTreeMap::from([("tile".into(), raw), ("tail".into(), vec![7])]);
+        let mut pack = StreamPack::open(Cursor::new(encode(&entries).unwrap())).unwrap();
+        let info = pack.entry_info("tile").unwrap();
+        assert!(info.compressed && info.stored_bytes > (BLOCK_BYTES * 3) as u64);
+        let mut scratch = Vec::new();
+        let mut output = Vec::new();
+        let mut checks = 0;
+        let error = pack
+            .read_entry_into_until("tile", BLOCK_BYTES * 12, &mut output, &mut scratch, || {
+                checks += 1;
+                checks == 4
+            })
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        assert!(output.is_empty());
+        assert!(pack.read_entry_into_until("tile", BLOCK_BYTES * 12, &mut output, &mut scratch, || false).unwrap());
+        assert_eq!(output, entries["tile"]);
+        assert!(scratch.capacity() <= BLOCK_BYTES);
+        assert_eq!(pack.read_entry("tail", 1).unwrap(), Some(vec![7]));
+    }
 
     #[test]
     fn entry_read_can_cancel_between_chunks() {
