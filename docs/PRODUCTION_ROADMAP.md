@@ -126,7 +126,7 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Asset reference counting
 - [ ] Asset unload scheduling
 - [ ] Asset memory budgets (in progress)
-- [ ] Asset priority queues
+- [x] Asset priority queues
 - [x] Pack index validation
 - [x] Pack compression
 - [ ] Pack encryption integration
@@ -143,7 +143,7 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Asset lifetime tests
 - [x] Pack corruption tests
 - [x] Asset streaming tests
-- [ ] Asset load benchmarks
+- [x] Asset load benchmarks
 
 ## Assets / Virtual textures
 

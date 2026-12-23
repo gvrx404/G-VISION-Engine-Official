@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="630" viewBox="0 0 1000 630" role="img" aria-label="G-VISION engine status map"><rect width="1000" height="630" fill="#000000"/><g font-family="Segoe UI,Arial,sans-serif"><text x="24.00" y="34.00" font-size="15" fill="#ffffff">G-VISION / ENGINE STATUS</text>
-<text x="24.00" y="65.00" font-size="23" fill="#ffffff">18.9% complete · 259/1370 tracked</text>
+<text x="24.00" y="65.00" font-size="23" fill="#ffffff">19.1% complete · 261/1370 tracked</text>
 <rect x="610.00" y="43.00" width="12.00" height="12.00" fill="#30c96b" stroke="#555555" stroke-width="0.7"/>
 <text x="628.00" y="54.00" font-size="12" fill="#dddddd">Complete</text>
 <rect x="730.00" y="43.00" width="12.00" height="12.00" fill="#e9bd42" stroke="#555555" stroke-width="0.7"/>
@@ -2349,8 +2349,8 @@
 <g><title>Asset memory budgets · partial</title>
 <rect x="586.90" y="293.81" width="14.52" height="14.52" fill="#e9bd42" stroke="none" stroke-width="0.7"/>
 </g>
-<g><title>Asset priority queues · planned</title>
-<rect x="602.42" y="293.81" width="14.52" height="14.52" fill="#101010" stroke="#404040" stroke-width="0.7"/>
+<g><title>Asset priority queues · done</title>
+<rect x="602.42" y="293.81" width="14.52" height="14.52" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
 <g><title>Pack index validation · done</title>
 <rect x="617.94" y="293.81" width="14.52" height="14.52" fill="#30c96b" stroke="none" stroke-width="0.7"/>
@@ -2400,8 +2400,8 @@
 <g><title>Asset streaming tests · done</title>
 <rect x="648.98" y="309.33" width="14.52" height="14.52" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
-<g><title>Asset load benchmarks · planned</title>
-<rect x="664.50" y="309.33" width="14.52" height="14.52" fill="#101010" stroke="#404040" stroke-width="0.7"/>
+<g><title>Asset load benchmarks · done</title>
+<rect x="664.50" y="309.33" width="14.52" height="14.52" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
 <g><title>Virtual texture asset format · planned</title>
 <rect x="478.27" y="324.85" width="14.52" height="14.52" fill="#101010" stroke="#404040" stroke-width="0.7"/>
@@ -4150,4 +4150,4 @@
 <g><title>Localization documentation · planned</title>
 <rect x="907.81" y="574.74" width="11.26" height="11.26" fill="#101010" stroke="#404040" stroke-width="0.7"/>
 </g>
-<text x="24.00" y="615.00" font-size="11" fill="#aaaaaa">Each square is a tracked deliverable · Source ced3884</text></g></svg>
+<text x="24.00" y="615.00" font-size="11" fill="#aaaaaa">Each square is a tracked deliverable · Source 97b2983</text></g></svg>

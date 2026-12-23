@@ -2097,7 +2097,7 @@
   ],
   "roadmap": {
     "total": 1370,
-    "done": 259,
+    "done": 261,
     "partial": 82,
     "productionTotal": 1204,
     "areas": [
@@ -2146,7 +2146,7 @@
       {
         "name": "Assets",
         "total": 76,
-        "done": 9,
+        "done": 11,
         "partial": 5,
         "groups": 3
       },
@@ -2219,6 +2219,11 @@
     ]
   },
   "commits": [
+    {
+      "hash": "97b2983",
+      "subject": "Reprioritize queued pack reads as the camera and terrain forecast move",
+      "date": "2026-12-24T05:29:04+05:30"
+    },
     {
       "hash": "ced3884",
       "subject": "Reserve indexed asset sizes for world streaming and bound dependency reads",
@@ -4420,7 +4425,7 @@
         },
         {
           "name": "Asset priority queues",
-          "status": "planned"
+          "status": "done"
         },
         {
           "name": "Pack index validation",
@@ -4488,7 +4493,7 @@
         },
         {
           "name": "Asset load benchmarks",
-          "status": "planned"
+          "status": "done"
         }
       ]
     },
@@ -7337,5 +7342,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "ced3884"
+  "head": "97b2983"
 }
