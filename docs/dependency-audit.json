@@ -1,0 +1,193 @@
+{
+  "scope": "direct normal dependency edges, including optional and target-specific declarations",
+  "workspace_edges": 24,
+  "external_edges": 37,
+  "packages": [
+    {
+      "package": "gv-assets",
+      "workspace": [],
+      "external": [
+        "base64",
+        "flate2",
+        "glam",
+        "gltf",
+        "image",
+        "uuid"
+      ]
+    },
+    {
+      "package": "gv-core",
+      "workspace": [],
+      "external": [
+        "glam",
+        "thiserror"
+      ]
+    },
+    {
+      "package": "gv-ecs",
+      "workspace": [],
+      "external": [
+        "glam",
+        "serde"
+      ]
+    },
+    {
+      "package": "gv-editor",
+      "workspace": [
+        "gv-assets",
+        "gv-jolt",
+        "gv-nav",
+        "gv-render",
+        "gv-render-wgpu",
+        "gv-terrain",
+        "gv-voxel"
+      ],
+      "external": [
+        "eframe",
+        "egui-wgpu",
+        "glam",
+        "percent-encoding",
+        "uuid",
+        "wgpu"
+      ]
+    },
+    {
+      "package": "gv-effekseer",
+      "workspace": [
+        "gv-effekseer-sys"
+      ],
+      "external": [
+        "glam"
+      ]
+    },
+    {
+      "package": "gv-effekseer-sys",
+      "workspace": [],
+      "external": []
+    },
+    {
+      "package": "gv-gameplay",
+      "workspace": [
+        "gv-ecs",
+        "gv-physics"
+      ],
+      "external": [
+        "glam",
+        "serde"
+      ]
+    },
+    {
+      "package": "gv-jobs",
+      "workspace": [],
+      "external": []
+    },
+    {
+      "package": "gv-jolt",
+      "workspace": [
+        "gv-jolt-sys",
+        "gv-terrain"
+      ],
+      "external": [
+        "glam"
+      ]
+    },
+    {
+      "package": "gv-jolt-sys",
+      "workspace": [],
+      "external": []
+    },
+    {
+      "package": "gv-nav",
+      "workspace": [
+        "gv-recast-sys"
+      ],
+      "external": [
+        "glam"
+      ]
+    },
+    {
+      "package": "gv-net",
+      "workspace": [
+        "gv-gameplay"
+      ],
+      "external": [
+        "glam",
+        "serde"
+      ]
+    },
+    {
+      "package": "gv-physics",
+      "workspace": [],
+      "external": [
+        "glam",
+        "serde"
+      ]
+    },
+    {
+      "package": "gv-recast-sys",
+      "workspace": [],
+      "external": []
+    },
+    {
+      "package": "gv-render",
+      "workspace": [],
+      "external": [
+        "glam"
+      ]
+    },
+    {
+      "package": "gv-render-wgpu",
+      "workspace": [
+        "gv-render",
+        "gv-terrain"
+      ],
+      "external": [
+        "bytemuck",
+        "glam",
+        "half",
+        "naga",
+        "pollster",
+        "thiserror",
+        "wgpu"
+      ]
+    },
+    {
+      "package": "gv-sandbox",
+      "workspace": [
+        "gv-core",
+        "gv-ecs",
+        "gv-gameplay",
+        "gv-net",
+        "gv-physics"
+      ],
+      "external": [
+        "glam"
+      ]
+    },
+    {
+      "package": "gv-terrain",
+      "workspace": [],
+      "external": [
+        "glam"
+      ]
+    },
+    {
+      "package": "gv-voxel",
+      "workspace": [],
+      "external": [
+        "glam"
+      ]
+    },
+    {
+      "package": "gv-world",
+      "workspace": [
+        "gv-assets",
+        "gv-jolt",
+        "gv-terrain"
+      ],
+      "external": [
+        "glam"
+      ]
+    }
+  ]
+}

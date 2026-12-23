@@ -1,0 +1,526 @@
+[
+  {
+    "name": "World traversal segment residency gate",
+    "status": "done"
+  },
+  {
+    "name": "World partition streaming diagnostics",
+    "status": "done"
+  },
+  {
+    "name": "Budgeted forward virtual page loading",
+    "status": "done"
+  },
+  {
+    "name": "Automatic forward virtual texture feedback",
+    "status": "done"
+  },
+  {
+    "name": "Forward mesh virtual texture sampling",
+    "status": "done"
+  },
+  {
+    "name": "Budgeted virtual page priority selection",
+    "status": "done"
+  },
+  {
+    "name": "Virtual page residency and request statistics",
+    "status": "done"
+  },
+  {
+    "name": "Ignore zero-count virtual page feedback",
+    "status": "done"
+  },
+  {
+    "name": "Virtual texture fractional mip feedback requests",
+    "status": "done"
+  },
+  {
+    "name": "Virtual texture gradient-based mip selection",
+    "status": "done"
+  },
+  {
+    "name": "Virtual texture fractional mip blending",
+    "status": "done"
+  },
+  {
+    "name": "Authored foliage normal and ORM maps",
+    "status": "done"
+  },
+  {
+    "name": "Foliage environment IBL and local reflection probes",
+    "status": "done"
+  },
+  {
+    "name": "Foliage clustered point lighting and point-shadow receiving",
+    "status": "done"
+  },
+  {
+    "name": "Foliage spot-shadow receiving and PCF",
+    "status": "done"
+  },
+  {
+    "name": "Foliage single spot-light shading",
+    "status": "done"
+  },
+  {
+    "name": "Foliage single point-light shading",
+    "status": "done"
+  },
+  {
+    "name": "Foliage directional PBR and shadow receiving",
+    "status": "done"
+  },
+  {
+    "name": "Two-sided foliage lighting",
+    "status": "done"
+  },
+  {
+    "name": "Nearest-ring streaming search",
+    "status": "done"
+  },
+  {
+    "name": "Bounded terrain request planning",
+    "status": "done"
+  },
+  {
+    "name": "Interactive world camera prediction and capture",
+    "status": "done"
+  },
+  {
+    "name": "Gameplay camera recording pipeline",
+    "status": "done"
+  },
+  {
+    "name": "Studio camera CSV capture",
+    "status": "done"
+  },
+  {
+    "name": "Camera forecast error reporting",
+    "status": "done"
+  },
+  {
+    "name": "Velocity prediction and teleport reset",
+    "status": "done"
+  },
+  {
+    "name": "Predicted partition prefetch",
+    "status": "done"
+  },
+  {
+    "name": "Continuous camera traversal",
+    "status": "done"
+  },
+  {
+    "name": "16 km integrated traversal",
+    "status": "done"
+  },
+  {
+    "name": "Balanced terrain quadtree",
+    "status": "done"
+  },
+  {
+    "name": "Terrain LOD skirts",
+    "status": "done"
+  },
+  {
+    "name": "Terrain LOD edge stitching",
+    "status": "done"
+  },
+  {
+    "name": "Persistent height edits",
+    "status": "done"
+  },
+  {
+    "name": "Compressed streaming packs",
+    "status": "done"
+  },
+  {
+    "name": "Async region loading",
+    "status": "partial"
+  },
+  {
+    "name": "World traversal gate",
+    "status": "partial"
+  },
+  {
+    "name": "Sparse material residency",
+    "status": "partial"
+  },
+  {
+    "name": "GPU virtual page sampling",
+    "status": "partial"
+  },
+  {
+    "name": "Road and river ribbons",
+    "status": "partial"
+  },
+  {
+    "name": "Procedural instance scatter",
+    "status": "partial"
+  },
+  {
+    "name": "Terrain forward rendering",
+    "status": "partial"
+  },
+  {
+    "name": "World runtime coordination",
+    "status": "partial"
+  },
+  {
+    "name": "Interactive terrain viewport",
+    "status": "done"
+  },
+  {
+    "name": "Heightfield collision streaming",
+    "status": "partial"
+  },
+  {
+    "name": "Voxel transition meshes",
+    "status": "partial"
+  },
+  {
+    "name": "Async collision cooking and revision checks",
+    "status": "done"
+  },
+  {
+    "name": "Collision capacity deferral and cancellation",
+    "status": "done"
+  },
+  {
+    "name": "Vegetation slope and elevation rules",
+    "status": "done"
+  },
+  {
+    "name": "Vegetation cache invalidation",
+    "status": "done"
+  },
+  {
+    "name": "Vegetation distance LOD batching",
+    "status": "done"
+  },
+  {
+    "name": "Standalone foliage alpha and shadow depth",
+    "status": "done"
+  },
+  {
+    "name": "Foliage mipmaps and wind",
+    "status": "done"
+  },
+  {
+    "name": "Foliage motion history rejection",
+    "status": "done"
+  },
+  {
+    "name": "Streamed vegetation GPU motion test",
+    "status": "done"
+  },
+  {
+    "name": "Foliage forward PBR and shadow receiving",
+    "status": "partial"
+  },
+  {
+    "name": "Production world rendering and simulation gate",
+    "status": "partial"
+  },
+  {
+    "name": "World partition manifest codec",
+    "status": "done"
+  },
+  {
+    "name": "Cell dependency closure queries",
+    "status": "done"
+  },
+  {
+    "name": "Partition asset streaming and residency budgets",
+    "status": "done"
+  },
+  {
+    "name": "Partition entity batch activation",
+    "status": "done"
+  },
+  {
+    "name": "Partition mesh decoding and forward upload",
+    "status": "done"
+  },
+  {
+    "name": "Current-revision terrain collision readiness",
+    "status": "done"
+  },
+  {
+    "name": "Traversal asset and collision readiness gate",
+    "status": "done"
+  },
+  {
+    "name": "Streamed terrain traversal collision lifecycle test",
+    "status": "done"
+  },
+  {
+    "name": "Traversal resource blocker diagnostics",
+    "status": "done"
+  },
+  {
+    "name": "Guarded integrated traversal diagnostic",
+    "status": "done"
+  },
+  {
+    "name": "Guarded paced RTX 3050 traversal smoke benchmark",
+    "status": "done"
+  },
+  {
+    "name": "Continuous guarded RTX 3050 traversal benchmark",
+    "status": "done"
+  },
+  {
+    "name": "16 km paced guarded RTX 3050 traversal",
+    "status": "done"
+  },
+  {
+    "name": "Heading camera GPU timing validation",
+    "status": "partial"
+  },
+  {
+    "name": "Terrain visibility range hysteresis",
+    "status": "done"
+  },
+  {
+    "name": "Scene upload profiling and snapshot comparison",
+    "status": "done"
+  },
+  {
+    "name": "Reusable GPU mesh buffer allocations",
+    "status": "done"
+  },
+  {
+    "name": "Terrain LOD update cadence",
+    "status": "done"
+  },
+  {
+    "name": "Priority-based resident asset eviction",
+    "status": "done"
+  },
+  {
+    "name": "Streamed native navigation tile activation",
+    "status": "done"
+  },
+  {
+    "name": "Explicit cross-tile navigation routing",
+    "status": "done"
+  },
+  {
+    "name": "Background navigation tile baking and cancellation",
+    "status": "done"
+  },
+  {
+    "name": "Streamed authored navigation links",
+    "status": "done"
+  },
+  {
+    "name": "Navigation chain and link density benchmark",
+    "status": "done"
+  },
+  {
+    "name": "Bounded streamed navigation route cache",
+    "status": "done"
+  },
+  {
+    "name": "Shared navigation junction endpoints",
+    "status": "done"
+  },
+  {
+    "name": "Navigation search query budgets and diagnostics",
+    "status": "done"
+  },
+  {
+    "name": "Navigation distance lower bound pruning",
+    "status": "done"
+  },
+  {
+    "name": "Navigation goal bound pruning",
+    "status": "done"
+  },
+  {
+    "name": "Navigation invalid endpoint rejection test",
+    "status": "done"
+  },
+  {
+    "name": "Indexed voxel surface extraction",
+    "status": "done"
+  },
+  {
+    "name": "Balanced voxel LOD seam planning",
+    "status": "done"
+  },
+  {
+    "name": "Distance-based balanced voxel LOD selection",
+    "status": "done"
+  },
+  {
+    "name": "Budgeted voxel mesh runtime queue",
+    "status": "done"
+  },
+  {
+    "name": "Background voxel mesh workers and stale result rejection",
+    "status": "done"
+  },
+  {
+    "name": "Voxel forward renderer batch upload",
+    "status": "done"
+  },
+  {
+    "name": "Voxel draws combined with partition scenes",
+    "status": "done"
+  },
+  {
+    "name": "Voxel scene terrain LOD and visibility controls",
+    "status": "done"
+  },
+  {
+    "name": "Shared voxel normals across chunk boundaries",
+    "status": "done"
+  },
+  {
+    "name": "Field gradient normals for mixed voxel LODs",
+    "status": "done"
+  },
+  {
+    "name": "Shared voxel field gradient sampling cache",
+    "status": "done"
+  },
+  {
+    "name": "Spatial voxel edit invalidation",
+    "status": "done"
+  },
+  {
+    "name": "Incremental scene triangle index uploads",
+    "status": "done"
+  },
+  {
+    "name": "Spline corridor grading and channel cutting",
+    "status": "done"
+  },
+  {
+    "name": "Persistent undoable corridor edits",
+    "status": "done"
+  },
+  {
+    "name": "Spline ribbon forward scene rendering",
+    "status": "done"
+  },
+  {
+    "name": "Combined path voxel and terrain LOD scenes",
+    "status": "done"
+  },
+  {
+    "name": "Reusable immutable scene geometry fingerprints",
+    "status": "done"
+  },
+  {
+    "name": "Scene geometry fingerprint CPU benchmark",
+    "status": "done"
+  },
+  {
+    "name": "Combined scene GPU timing benchmark",
+    "status": "done"
+  },
+  {
+    "name": "Combined benchmark with streamed ECS instances",
+    "status": "done"
+  },
+  {
+    "name": "Geometry-only scene update fast path",
+    "status": "done"
+  },
+  {
+    "name": "Vertex-only scene edits skip index processing",
+    "status": "done"
+  },
+  {
+    "name": "Closed-boundary terrain water redistribution",
+    "status": "done"
+  },
+  {
+    "name": "Simulated water mesh generation with wet-cell filtering",
+    "status": "done"
+  },
+  {
+    "name": "Dynamic water mesh GPU footprint updates",
+    "status": "done"
+  },
+  {
+    "name": "Budgeted partition water tile activation and snapshots",
+    "status": "done"
+  },
+  {
+    "name": "Aligned cross-tile water edge exchange",
+    "status": "done"
+  },
+  {
+    "name": "Deterministic budgeted water tile ticking",
+    "status": "done"
+  },
+  {
+    "name": "Cached budgeted cross-tile water exchange scheduling",
+    "status": "done"
+  },
+  {
+    "name": "Runnable water streaming and conservation benchmark",
+    "status": "done"
+  },
+  {
+    "name": "Water tile snapshot persistence across streaming eviction",
+    "status": "done"
+  },
+  {
+    "name": "Bounded disk storage for water snapshots",
+    "status": "done"
+  },
+  {
+    "name": "End-to-end water snapshot restart demonstration",
+    "status": "done"
+  },
+  {
+    "name": "Water snapshot integrity checks and revision isolation",
+    "status": "done"
+  },
+  {
+    "name": "Explicit legacy water snapshot migration",
+    "status": "done"
+  },
+  {
+    "name": "Explicit water snapshot recovery and removal",
+    "status": "done"
+  },
+  {
+    "name": "Streaming request latency percentiles",
+    "status": "done"
+  },
+  {
+    "name": "In-flight streaming read age diagnostics",
+    "status": "done"
+  },
+  {
+    "name": "Streaming diagnostics in partition inspector",
+    "status": "done"
+  },
+  {
+    "name": "Partition inspector sample terrain generator",
+    "status": "done"
+  },
+  {
+    "name": "GPU preview of streamed partition sample",
+    "status": "done"
+  },
+  {
+    "name": "Interactive streamed partition sample viewport",
+    "status": "done"
+  },
+  {
+    "name": "Resident terrain triangle height sampling and camera follow",
+    "status": "done"
+  },
+  {
+    "name": "Procedural terrain detail texture in World View",
+    "status": "done"
+  }
+]

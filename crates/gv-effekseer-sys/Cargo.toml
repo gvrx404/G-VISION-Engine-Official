@@ -1,0 +1,17 @@
+[package]
+name = "gv-effekseer-sys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+links = "gv_effekseer"
+build = "build.rs"
+
+[features]
+default = []
+native = ["dep:cc", "dep:bindgen"]
+
+[build-dependencies]
+cc = { version = "1", features = ["parallel"], optional = true }
+bindgen = { version = "0.72", optional = true }
+

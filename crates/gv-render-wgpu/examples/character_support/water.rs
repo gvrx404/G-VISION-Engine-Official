@@ -1,0 +1,84 @@
+//! Animated water sampled from the engine's shared analytic surface.
+use glam::{DVec2, DVec3};
+use gv_render_wgpu::MeshVertex;
+use gv_terrain::water::{WaterSurface, WaterVertices, Wave};
+
+pub struct IslandWater {
+    surface: WaterSurface,
+    samples: WaterVertices,
+    pub vertices: Vec<MeshVertex>,
+    pub indices: Vec<u32>,
+}
+
+const CELLS: [u32; 2] = [128, 128];
+
+impl IslandWater {
+    pub fn new() -> Option<Self> {
+        let surface = WaterSurface::new(
+            -3.,
+            vec![
+                Wave { direction: DVec2::new(1., 0.3), amplitude: 0.10, wavelength: 7., speed: 1.5, phase: 0. },
+                Wave { direction: DVec2::new(-0.4, 1.), amplitude: 0.045, wavelength: 3.5, speed: 1.9, phase: 1. },
+                Wave { direction: DVec2::new(0.7, 1.), amplitude: 0.018, wavelength: 1.8, speed: 2.3, phase: 0.7 },
+            ],
+        )?;
+        let mesh = surface.grid(DVec2::splat(-40.), DVec2::splat(40.), CELLS, DVec3::ZERO, 0.)?;
+        let vertices = mesh
+            .positions
+            .iter()
+            .zip(&mesh.normals)
+            .map(|(&position, &normal)| {
+                let depth = (-3. - crate::island::surface(position[0] as f64, position[2] as f64).height as f32)
+                    .clamp(0., 2.)
+                    / 2.;
+                let color = glam::Vec3::new(0.10, 0.39, 0.34).lerp(glam::Vec3::new(0.018, 0.12, 0.17), depth);
+                MeshVertex {
+                    position,
+                    normal,
+                    material: [color.x, color.y, color.z, 0.],
+                    alpha: [1., 0.],
+                    pbr: [0.05, 0.18],
+                    map_factors: [1., 0.],
+                    ..bytemuck::Zeroable::zeroed()
+                }
+            })
+            .collect();
+        Some(Self { surface, samples: WaterVertices::default(), vertices, indices: mesh.indices })
+    }
+
+    pub fn update(&mut self, seconds: f64) -> Option<()> {
+        self.surface.grid_vertices_into(
+            DVec2::splat(-40.),
+            DVec2::splat(40.),
+            CELLS,
+            DVec3::ZERO,
+            seconds,
+            &mut self.samples,
+        )?;
+        for ((vertex, position), normal) in
+            self.vertices.iter_mut().zip(&self.samples.positions).zip(&self.samples.normals)
+        {
+            vertex.position = *position;
+            vertex.normal = *normal;
+        }
+        Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn animation_preserves_topology_and_changes_surface() {
+        let mut water = IslandWater::new().unwrap();
+        let indices = water.indices.clone();
+        let before = water.vertices[1000].position;
+        water.update(1.).unwrap();
+        assert_ne!(before, water.vertices[1000].position);
+        assert_eq!(indices, water.indices);
+        assert!(water.indices.iter().all(|&i| (i as usize) < water.vertices.len()));
+        assert!(water.vertices.iter().all(|v| (glam::Vec3::from_array(v.normal).length() - 1.).abs() < 0.001));
+        assert!(water.update(f64::NAN).is_none());
+    }
+}

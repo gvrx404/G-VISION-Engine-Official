@@ -1,0 +1,13 @@
+[package]
+name = "gv-effekseer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+native = ["dep:gv-effekseer-sys", "gv-effekseer-sys/native"]
+
+[dependencies]
+gv-effekseer-sys = { path = "../gv-effekseer-sys", optional = true }
+glam.workspace = true

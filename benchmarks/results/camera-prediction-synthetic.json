@@ -1,0 +1,10 @@
+{
+  "source": "synthetic turn, stop and teleport",
+  "horizon_seconds": 0.5,
+  "samples": 601,
+  "evaluated": 539,
+  "skipped": 60,
+  "mean_error_m": 0.803097,
+  "p95_error_m": 4.808326,
+  "max_error_m": 8.485281
+}

@@ -1,0 +1,56 @@
+{
+  "profile": "release",
+  "results": [
+    {
+      "tiles": 32,
+      "links": 31,
+      "links_per_edge": 1,
+      "workers": 4,
+      "queries": 10,
+      "route_points": 126,
+      "bake_wall_ms": 4.679,
+      "route_p50_ms": 0.066,
+      "route_p95_ms": 0.103,
+      "pass": true
+    },
+    {
+      "tiles": 128,
+      "links": 127,
+      "links_per_edge": 1,
+      "workers": 4,
+      "queries": 10,
+      "route_points": 510,
+      "bake_wall_ms": 13.809,
+      "route_p50_ms": 0.221,
+      "route_p95_ms": 0.327,
+      "pass": true
+    },
+    {
+      "tiles": 512,
+      "links": 511,
+      "links_per_edge": 1,
+      "workers": 4,
+      "queries": 10,
+      "route_points": 2046,
+      "bake_wall_ms": 51.998,
+      "route_p50_ms": 0.963,
+      "route_p95_ms": 1.428,
+      "pass": true
+    },
+    {
+      "tiles": 128,
+      "links": 1016,
+      "links_per_edge": 8,
+      "workers": 4,
+      "queries": 10,
+      "route_points": 510,
+      "bake_wall_ms": 14.982,
+      "route_p50_ms": 7.026,
+      "route_p95_ms": 7.243,
+      "pass": true
+    }
+  ],
+  "workload": "synthetic chain of 10m tiles",
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "cpu": "AMD Ryzen 5 7600X 6-Core Processor"
+}

@@ -1,0 +1,33 @@
+{
+  "benchmark": "cpu_animation_pose_and_palette",
+  "profile": "release",
+  "unit": "microseconds_per_frame",
+  "cases": [
+    {
+      "joints": 64,
+      "iterations": 2000,
+      "rounds": 7,
+      "allocating": 1.995,
+      "reusable": 1.889
+    },
+    {
+      "joints": 256,
+      "iterations": 500,
+      "rounds": 7,
+      "allocating": 7.614,
+      "reusable": 7.474
+    },
+    {
+      "joints": 1024,
+      "iterations": 125,
+      "rounds": 7,
+      "allocating": 72.353,
+      "reusable": 30.074
+    }
+  ],
+  "environment": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "cpu": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+    "measurement": "synthetic single-thread CPU, median of 7 rounds, alternating order"
+  }
+}

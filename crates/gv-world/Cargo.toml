@@ -1,0 +1,33 @@
+[package]
+name = "gv-world"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+gv-ecs = { path = "../gv-ecs" }
+gv-assets = { path = "../gv-assets" }
+gv-terrain = { path = "../gv-terrain" }
+gv-physics = { path = "../gv-physics" }
+gv-jolt = { path = "../gv-jolt", optional = true }
+gv-nav = { path = "../gv-nav", optional = true }
+gv-jobs = { path = "../gv-jobs", optional = true }
+
+[features]
+async-collision = ["dep:gv-jobs"]
+physics = ["dep:gv-jolt", "gv-jolt/terrain", "dep:gv-jobs"]
+navigation = ["dep:gv-nav", "gv-nav/native", "dep:gv-jobs"]
+
+[[example]]
+name = "collision_benchmark"
+required-features = ["physics"]
+
+[[example]]
+name = "async_collision_benchmark"
+required-features = ["physics"]
+
+[[example]]
+name = "navigation_stream_benchmark"
+required-features = ["navigation"]

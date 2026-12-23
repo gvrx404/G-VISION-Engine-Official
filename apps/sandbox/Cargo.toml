@@ -1,0 +1,23 @@
+[package]
+name = "gv-sandbox"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+jolt = ["dep:gv-jolt", "gv-jolt/native", "gv-gameplay/jolt"]
+
+[dependencies]
+gv-jolt = { path = "../../crates/gv-jolt", optional = true }
+glam.workspace = true
+gv-core = { path = "../../crates/gv-core" }
+gv-ecs = { path = "../../crates/gv-ecs" }
+gv-gameplay = { path = "../../crates/gv-gameplay" }
+gv-net = { path = "../../crates/gv-net" }
+gv-physics = { path = "../../crates/gv-physics" }
+
+[[example]]
+name = "jolt_gameplay"
+required-features = ["jolt"]
+

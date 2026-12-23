@@ -1,0 +1,25 @@
+{
+  "profile": "release",
+  "os": "Windows 11",
+  "cpu": "AMD Ryzen 5 7600X",
+  "radius": 64,
+  "iterations": 100,
+  "scenario": "empty stream, simplified full-sort reference",
+  "results": [
+    {
+      "budget": 0,
+      "legacy_ms": 0.457832,
+      "ring_ms": 1.5e-05
+    },
+    {
+      "budget": 8,
+      "legacy_ms": 0.41153,
+      "ring_ms": 0.000264
+    },
+    {
+      "budget": 64,
+      "legacy_ms": 0.423517,
+      "ring_ms": 0.001607
+    }
+  ]
+}

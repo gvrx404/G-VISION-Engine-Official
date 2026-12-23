@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>G-VISION | Engine Observatory</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
+  <style>
+    .map-cells .map-cell.planned { background: #555d68; border: 1px solid #707984; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="brand"><img class="brand-logo" src="/g-vision-logo.png" alt="G-VISION Game Engine"><small>ENGINE OBSERVATORY</small></div>
+      <div class="live"><i></i><span id="connection">Connecting</span></div>
+    </header>
+    <section class="hero">
+      <div><div class="eyebrow">ENGINE DEVELOPMENT / STATUS</div><h1>Mission control</h1>
+      <p>A live view of the engine's development milestones.</p></div>
+      <div class="meter" id="meter"><div><strong id="percent">—</strong><small>COMPLETE</small></div></div>
+    </section>
+    <p><a class="history-link" href="./history.html">View progress history →</a></p>
+    <section class="metrics">
+      <article><small>Milestones complete</small><strong id="completed">—</strong></article>
+      <article><small>In progress</small><strong id="partial">—</strong></article>
+      <article><small>Git branch</small><strong id="branch">—</strong></article>
+      <article><small>Working tree</small><strong id="tree">—</strong></article>
+    </section>
+    <section class="panel">
+      <div class="section-head"><div><div class="eyebrow">ENGINE / STATUS MAP</div><h2>Development map</h2></div>
+      <div class="legend"><span><i class="done"></i>Complete</span><span><i class="partial"></i>In progress</span><span><i class="planned"></i>Remaining</span></div></div>
+      <p>Each square represents one tracked deliverable. Select a square to expand its details.</p>
+      <div id="status-map" class="status-map"></div>
+    </section>
+    <footer>Local read-only dashboard · Refreshes every 10 seconds · Overall percentage counts prototype milestones and production deliverables equally. Partial items are separate. Evidence checks confirm file presence only.</footer>
+  </main>
+</body>
+</html>

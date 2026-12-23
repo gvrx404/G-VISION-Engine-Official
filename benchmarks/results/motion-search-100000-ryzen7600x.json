@@ -1,0 +1,12 @@
+{
+  "frames": 100000,
+  "queries": 256,
+  "build_ms": 19.111,
+  "indexed_ms": 1.938,
+  "linear_ms": 137.791,
+  "pass": true,
+  "profile": "release",
+  "cpu": "AMD Ryzen 5 7600X",
+  "command": "cargo run --release --locked -p gv-animation --example motion_search_benchmark -- 100000 256",
+  "notes": "Single synthetic locomotion run. Tree build is timed separately; indexed and linear matches were identical."
+}

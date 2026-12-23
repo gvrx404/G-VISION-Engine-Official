@@ -1,0 +1,419 @@
+# World streaming runtime
+
+`gv_world::WorldStream` coordinates region requests, bounded activation,
+resident terrain data and persistent height edits. Call `update` with a camera
+position and submission and activation budgets. The returned changes identify
+regions to install or release in rendering and physics systems.
+
+`update_with_prefetch` accepts an optional predicted camera position. Current
+camera requests take priority and predictions are clamped to the keep radius.
+`stats` reports resident, pending and retrying counts. The interactive viewport
+shows these counts in its window title.
+
+`surface` samples height and the upward component of the rendered triangle
+normal. `scatter_region` uses those samples for deterministic vegetation
+placement with species rules and a caller-supplied density mask. Load the
+neighboring terrain before scattering to preserve spacing across boundaries.
+Holes and nonresident regions reject candidates. Regenerate affected scatter
+after terrain edits or changes to neighboring residency.
+
+`vegetation::VegetationCache` tracks these changes and rebuilds a configurable
+number of regions per update. Pass all load, unload and edit notifications.
+Cached instances remain available while dirty, so callers can check `is_dirty`
+before displaying them. Call `invalidate_all` when the density mask changes.
+
+`draw_batches` groups clean instances by asset variant and distance LOD. It
+returns origin-relative positions, rotations and scales for renderer upload.
+Thresholds must increase and remain below the maximum draw distance. This
+CPU grouping does not perform frustum culling or issue GPU draws.
+
+`gv_render_wgpu::instanced_mesh::InstancedMesh` draws indexed geometry with
+per-instance transforms. Create one mesh per variant and LOD, then map each
+`DrawInstance` to `MeshInstance` using its position, rotation and scale.
+Upload the instances, set the origin-relative camera matrix and call `draw`
+inside a pass with matching color and depth formats. The local GPU test checks
+two distinct instance positions by reading back the rendered texture.
+
+`set_texture` accepts an sRGB RGBA texture and alpha cutoff. Both the color
+pass and `draw_shadow` discard pixels below the cutoff. Set the shadow camera
+separately and call `draw_shadow` inside a depth-only pass. The GPU test checks
+opaque and transparent shadow depth readbacks.
+
+This standalone path uses vertex colors and simple directional lighting.
+Forward PBR, shadow receiving and temporal AA integration remain open.
+Foliage textures generate a full mip chain with alpha-weighted linear color
+and approximate cutout coverage preservation. Coverage can only be approximated
+at small mip sizes. Texture uploads are limited to 16 megapixels and 8,192
+pixels per dimension.
+
+`set_wind` enables height-based foliage bending in both color and shadow
+passes. Strength ranges from 0 to 2 and local mesh Y=0 is the ground plane.
+Use the same wind time and origin for both passes. Origin rebasing can shift
+the spatial phase. Lighting normals follow the bend using its local Jacobian.
+`set_motion_history` supplies the previous view-projection, view and wind.
+`draw_motion` writes previous-minus-current UV, previous view depth and
+validity to an RGBA16Float attachment. It tests against the current depth
+buffer without writing depth. Use `upload_with_history` to supply previous
+instance transforms in the same order as the current transforms. Plain `upload`
+assumes stationary instances. Match instance identities across frames and use
+a common origin for both matrices. Newly spawned instances and LOD changes
+can be marked invalid with `upload_with_validity`. Invalid instances write
+zero motion validity so temporal reprojection can reject their history.
+`VegetationHistory::update` tracks visible instances by world XZ, variant and
+LOD, and produces current and previous transforms with validity flags.
+It converts both transforms to the current origin. Reset history after camera
+cuts or changes to the scatter seed or asset definitions.
+Enable `gv-render-wgpu/world-vegetation` and pass each history batch to
+`InstancedMesh::upload_vegetation` for GPU upload with validity flags.
+The `streamed_vegetation_reaches_gpu_motion_pass` test loads a terrain pack,
+builds vegetation history and verifies motion output through GPU readback.
+
+Regions use square unit-spaced samples with shared border rows. Pack entries
+use `region_entry` names and contain GVT1 payloads. Missing entries are remembered
+until they leave the keep radius. Invalid payloads and IO failures can be retried.
+
+`height` samples the terrain's triangle diagonal and returns no value for holes
+or nonresident regions. `brush` and `undo` return resident regions requiring
+render and collision refresh. Apply undo records in reverse order.
+
+The runtime test loads a real pack, checks shared-border edits and undo, and
+verifies unloading. Height edits can be encoded through `HeightEdits` for
+external persistence. The full world traversal gate remains open.
+`save_edits` writes via a temporary file and rename. `load_edits` limits the
+number of samples and refreshes resident regions only after validation.
+
+The optional `physics` feature provides `WorldPhysics`, which queues loaded
+and edited regions for native collision installation under a per-update budget.
+Unloaded regions release their colliders immediately. Failed installs retain
+the previous collider and are retried in round-robin key order. The queue uses
+an ordered set and visits at most the requested number of entries per update,
+avoiding a full queue sort each frame. Individual native installs can still
+exceed a frame budget. Call `clear` before discarding
+the bridge. The native integration test verifies edited ray hits and unload.
+
+Invalid payloads and IO failures use exponential retry delays measured in
+updates. Missing entries remain suppressed until they leave the keep radius.
+
+Run the square traversal stress test with
+`cargo run --locked --release -p gv-world --example traverse_world`.
+The default generates 63,504 regions and traverses a 16 km square in a
+continuous serpentine route at one 64 m region per 16.67 ms frame. This takes
+about 17 minutes after pack generation. Use `-- --side 8` for a small check.
+`--fast` disables pacing and changes the IO workload. The report measures
+world streaming update work and missing center regions. It excludes GPU
+rendering, collision cooking and allocator overhead. It cannot establish the
+complete production world gate on its own.
+
+Progress messages include cumulative missing centers, hitches and peak
+resident regions. Set `GV_TRAVERSAL_LOG` to append these messages to a file.
+Unpaced traversal can outrun asynchronous IO, so use paced runs to evaluate
+the specified movement rate.
+
+Add `-- --prefetch --laps 3` to exercise predicted loading and repeated routes.
+Alternate laps reverse direction to keep the route continuous. The Windows
+soak runner builds the release example and writes a report and progress log
+under `target/soak/`.
+
+```powershell
+.\tools\bench\run_world_soak.ps1 -Laps 35
+```
+
+At the default size and frame pacing, 35 laps take approximately 10 hours and
+7 minutes after generation. This is a CPU streaming soak. GPU and collision
+costs require separate tests. Results are only available after the run ends.
+
+See [world partition manifests](WORLD_PARTITION.md) for cell indexing and dependency queries.
+
+### Paced traversal acceptance check
+
+Run `python tools/benchmarks/world_stream_gate.py --output target/world-stream-gate.json`.
+The default check traverses a 24×24 region square twice with prefetch enabled.
+It requires zero missing center regions and hitches, at most 25 resident
+regions and p95 update work at or below 4 ms. Limits can be configured with
+`--side`, `--laps`, `--max-p95-ms` and `--max-regions`. The script exits
+nonzero when a check fails.
+
+The [local Windows result](../benchmarks/results/world-stream-ryzen7600x.json)
+passed with p95 0.179 ms, zero missing centers, zero hitches and 16 peak
+resident regions. This is a paced CPU streaming check over 1.536 km per side.
+It excludes rendering, physics and total process memory. The full 16 km CPU traversal result is recorded below.
+
+The [16 km CPU traversal](../benchmarks/results/world-stream-16km-ryzen7600x.json)
+passed on Windows with 62,500 paced frames, zero missing centers, zero hitches,
+16 peak resident regions and p95 update work of 0.085 ms. Maximum update work
+was 5.923 ms. Elapsed traversal time was about 17.7 minutes after generation.
+This covers one lap with prefetch. Integrated rendering, physics and total
+process memory still require production validation.
+
+### Integrated streaming smoke benchmark
+
+Run `cargo run --locked --release -q -p gv-render-wgpu --features world-physics --example integrated_world_benchmark`.
+This combines partition IO, terrain activation, native collision installation,
+ray queries, forward rendering and GPU synchronization in a 4×4 region scene.
+The first five of 80 frames are warmup. Wall timing includes the update and
+synchronized render. Process working set is sampled after each frame on Windows
+and RSS on Linux. Other platforms report no process-memory value. The sampled
+peak excludes GPU VRAM and does not capture allocations between samples.
+
+The [local RTX 3050 result](../benchmarks/results/integrated-world-rtx3050.json)
+recorded p95 1.209 ms, 79 collision hits and 187,478,016 sampled process bytes.
+This is a small smoke workload. A paced 16 km integrated run and production
+memory limits remain to be validated.
+
+### Integrated 16 km traversal
+
+Run `cargo run --locked --release -q -p gv-render-wgpu --features world-physics --example integrated_world_traversal -- --side 250`.
+The benchmark generates a 250 Ã— 250 region pack and traverses region centers in
+serpentine order at one region per frame. It streams terrain asynchronously,
+cooks collision on workers, steps Jolt each frame for broadphase maintenance,
+raycasts the current region, and synchronizes a 256 Ã— 256 forward render.
+Terrain rendering is limited to 64 m from the camera and uses a 16 m initial
+LOD distance with a maximum stride of 8. The generated pack may require about
+1 GB of temporary disk space. `--reuse-pack PATH` reads an existing immutable
+pack and leaves it untouched. `--physics-only` omits rendering and
+`--unpaced` disables pacing for diagnostics.
+
+The [local 16 km integrated result](../benchmarks/results/integrated-traversal-16km-rtx3050.json)
+passed 62,500 frames with zero missing centers, collision misses or work
+times above 16.667 ms. P95 work was 6.601 ms and maximum work was 11.272 ms.
+Peak resident terrain was 20 regions. Process working set was sampled every
+60 frames, peaking at 165,031,936 bytes. This excludes GPU VRAM and may miss
+short allocation spikes. Wall work includes synchronized rendering and
+physics. This synthetic center-to-center traversal does not establish
+production visual quality, continuous movement, console performance or
+performance equivalence with commercial engines.
+
+### Continuous camera traversal
+
+Add `--steps-per-cell 64` to interpolate between adjacent region centers
+at 1 m per frame. At the 60 Hz pacing target this is 60 m/s. The default
+of 1 retains the center-to-center stress test. The path turns at row ends
+and remains inside the generated terrain.
+
+The [local continuous result](../benchmarks/results/integrated-continuous-rtx3050.json)
+covered an 8 Ã— 8 region scene with 4,033 frames. It passed with zero
+missing terrain, collision misses or work-budget overruns. P95 work was
+8.819 ms, maximum 13.208 ms and sampled process working set peaked at
+142,057,472 bytes. This measures synthetic terrain movement with the same
+render and memory limits as the integrated traversal. Camera rotation,
+production assets and console hardware remain untested.
+
+### Guarded traversal
+
+Add --guard-traversal to hold the camera at its last accepted position until
+the segment assets and terrain colliders are ready. The benchmark reports
+blocked steps and whether it reached the requested endpoint. While blocked,
+streaming also retains the accepted position.
+
+The [local guarded RTX 3050 result](../benchmarks/results/integrated-guarded-rtx3050.json)
+used a paced release build, a 4 x 4 synthetic region grid and velocity prefetch.
+All 121 frames passed with zero collision misses, blocked steps or work-budget
+overruns. P95 work was 2.432 ms. This run did not exercise a blocked move.
+
+The [continuous guarded result](../benchmarks/results/integrated-guarded-continuous-rtx3050.json)
+covered 1,009 paced frames on an 8 x 8 synthetic grid with velocity prefetch.
+P95 work was 9.855 ms, maximum 12.182 ms, with zero collision misses,
+blocked steps or work-budget overruns. Blocked and unknown movement decisions
+are covered by a separate deterministic unit test.
+
+The [16 km guarded result](../benchmarks/results/integrated-guarded-16km-rtx3050.json)
+passed 62,500 paced center-to-center frames on RTX 3050. P95 work was
+7.093 ms and maximum work was 13.627 ms. The run recorded zero blocked steps,
+missing terrain, collision misses or hitches, with 20 peak resident regions.
+Sampled process memory peaked at 167,272,448 bytes, excluding GPU VRAM.
+This synthetic test does not establish console performance or production quality.
+
+### Camera heading traversal
+
+Use --follow-heading to turn the view toward accepted movement, at up to
+180 degrees per second. The benchmark logs stage timings for frames exceeding
+16.667 ms. The [RTX 3050 heading run](../benchmarks/results/integrated-heading-rtx3050.json)
+completed 1,009 frames with zero collision misses and 12 work-budget overruns.
+P95 was 10.233 ms and maximum was 35.492 ms. The run failed the timing gate.
+Scene synchronization and synchronized rendering both contributed to slow
+frames. Further profiling is needed to separate GPU work from scheduling.
+
+Terrain range selection retains previously visible regions through the
+configured hysteresis margin. This reduces boundary toggling. The [follow-up
+heading run](../benchmarks/results/integrated-heading-range-hysteresis-rtx3050.json)
+still exceeded the timing gate on 9 of 1,009 frames, with p95 10.262 ms and
+maximum 27.595 ms. Timing varies between runs, so the hitch count alone does
+not establish a performance improvement. Collision checks passed.
+
+Scene snapshot comparison now skips identical blocks of 64 vertices. The
+[upload profile](../benchmarks/results/integrated-heading-upload-profile-rtx3050.json)
+recorded 372 full uploads and 3 vertex updates in 1,009 frames. The run had
+4 timing overruns, p95 9.310 ms and maximum 42.651 ms. The timing gate remains
+failed. Full uploads are the next optimization target.
+
+Mesh uploads reuse existing vertex, previous-position and index buffer
+allocations when capacity permits. Buffers grow to a power-of-two capacity
+within device limits. Full data writes still occur on topology changes.
+The [buffer reuse run](../benchmarks/results/integrated-heading-buffer-reuse-rtx3050.json)
+recorded 372 full uploads, 11 timing overruns and zero collision misses across
+1,009 frames. P95 was 6.917 ms. The timing gate remains failed and allocation
+reuse can retain extra GPU memory.
+
+### Terrain LOD update cadence
+
+The optional LOD interval reevaluates existing region strides every N scene
+sync calls. New regions are evaluated immediately. The default is one call.
+A larger interval can delay detail refinement by up to N - 1 calls.
+
+Run the heading benchmark with --lod-interval 8. The [local result](../benchmarks/results/integrated-heading-lod-cadence-rtx3050.json)
+recorded 235 full uploads versus 372 in the preceding interval-one run.
+Three frames exceeded the timing budget, so the timing gate remains failed.
+This single run does not establish a stable timing improvement.
+
+### Cell map
+
+Append --map 2 to the cell inspection command for a live 5 x 5 map.
+Radius values range from 0 to 8. The map updates when asset states change
+and exits when all selected cells are ready or a blocker is detected.
+
+Use --watch 2 to keep the map open. Enter w, , s or d and press
+Enter to move the selected cell. Enter q to quit. Movement outside the
+manifest is ignored.
+
+### Cell inspection
+
+Inspect a cell and its dependencies with
+cargo run --locked -p gv-world --example partition_inspect -- MANIFEST.gwp PACK.gvs CELL_X CELL_Z.
+The command prints asset state changes and exits when ready, blocked or timed
+out. The manifest uses GWP1 and the asset pack uses GVS1.
+
+### Predicted partition prefetch
+
+`PartitionStream::update_camera_with_prefetch` prioritizes current camera
+cells, then adds cells around a caller-supplied predicted position. Invalid
+predictions leave the stream unchanged. Prefetch can increase residency and
+uses the existing IO and byte budgets.
+
+Run the continuous benchmark with `--side 8 --steps-per-cell 16 --prefetch-frames 64`.
+The [local result](../benchmarks/results/integrated-prefetch-rtx3050.json)
+passed 1,009 frames with zero missing terrain, collision misses or budget
+overruns. P95 work was 9.626 ms with 40 peak resident regions and
+144,699,392 sampled process bytes. The benchmark uses a known path for
+prediction. Real camera prediction errors and console budgets remain untested.
+
+### Camera velocity prediction
+
+`CameraPredictor` estimates horizontal velocity from timed samples and
+supports exponential smoothing, a maximum lookahead distance and resets
+after teleports or long sample gaps. Invalid samples leave history unchanged.
+On discontinuity, pass no predicted position to partition streaming.
+Call `reset` when switching cameras or rebasing coordinates.
+
+The [local velocity prefetch result](../benchmarks/results/integrated-velocity-prefetch-rtx3050.json)
+passed 1,009 frames with zero collision misses or budget overruns, p95
+9.728 ms and 35 peak resident regions. Run with
+`--side 8 --steps-per-cell 16 --velocity-prefetch`. The benchmark uses
+fixed sample intervals and a synthetic path. Prediction accuracy under
+real player input remains unmeasured.
+
+### Measuring camera prediction error
+
+Run `cargo run --locked --release -q -p gv-world --example camera_prediction_report`
+for a synthetic turn, stop and teleport trajectory. Supply a CSV path as the
+final argument to evaluate recorded camera positions. The CSV header is
+`seconds,x,z`, with strictly increasing timestamps in seconds and horizontal
+positions in meters. Use `-` to read standard input.
+
+The report compares forecasts against interpolated future positions and skips
+forecasts crossing discontinuities or the end of the recording. The
+[synthetic result](../benchmarks/results/camera-prediction-synthetic.json)
+has 539 evaluated forecasts and p95 error of 4.808326 m at a 0.5 s horizon.
+Player recordings remain necessary to assess real input accuracy.
+
+### Studio camera capture
+
+In G-VISION Studio select **Capture camera**, orbit or zoom the viewport,
+then select **Stop camera capture**. Studio writes a new CSV in its current
+working directory and displays the saved path. The capture records horizontal
+eye positions in meters with elapsed timestamps. Files are created locally
+without overwriting existing recordings.
+
+Evaluate the file using
+`cargo run --locked --release -q -p gv-world --example camera_prediction_report -- PATH`.
+Studio orbit capture provides real editor input. Gameplay camera recordings
+and production prediction accuracy remain to be validated.
+
+### Gameplay camera recording
+
+The sandbox can export its ECS camera trajectory with
+`cargo run --locked -p gv-sandbox -- --camera-recording camera.csv`.
+The destination must be a new file. Pass it to the camera prediction report
+described above. Sandbox timestamps use simulation ticks at 60 Hz.
+
+The [sandbox result](../benchmarks/results/gameplay-camera-sandbox.json)
+recorded 120 ticks and evaluated 89 forecasts with p95 error of 1.434383 m.
+This uses scripted movement and a simulated camera. Live player-input
+recordings and production camera behavior remain unvalidated.
+
+### Interactive world camera
+
+The World View example uses measured camera motion for prefetch. Run
+`cargo run --locked -p gv-render-wgpu --example world_view`.
+Move with WASD and turn with arrow keys. Press F10 to start or stop a
+timestamped CSV capture. The terminal prints the file path under `target`.
+Use that path with the camera prediction report command above.
+
+The viewer smoke test passed locally. Manual player-input capture and
+production gameplay accuracy remain unmeasured.
+
+### Bounded request planning
+
+The terrain planner retains only the requested nearest candidates in a bounded
+heap. Zero-budget updates skip the load-area scan. Prefetch filters against
+the camera keep radius before selecting candidates. Ordering remains squared
+distance followed by coordinates.
+
+Run `cargo run --locked --release -q -p gv-terrain --example stream_planner_benchmark`.
+The [local result](../benchmarks/results/stream-planner-bounded.json) compared
+an empty radius-64 stream with a simplified full-sort reference over 100
+iterations. At budget 8 the measured mean was 0.030 ms versus 0.448 ms.
+These timings cover planning only and depend on hardware and residency.
+
+### Nearest-ring request search
+
+The planner visits square rings around the request center and stops when
+unvisited cells cannot outrank the current candidates. Distance ties retain
+coordinate ordering. Tests compare the results with a full sort, including
+filtered prefetch and world boundaries.
+
+The [local radius-64 result](../benchmarks/results/stream-planner-rings.json)
+measured 0.000264 ms per plan at budget 8 against 0.411530 ms for a simplified
+full-sort reference. This empty-stream microbenchmark excludes IO and
+resident-region workloads.
+
+## Runtime resident budget
+
+`PartitionStream::set_resident_budget` changes the resident payload limit at
+runtime. Shrinking releases lower-priority assets first. Propagate the returned
+`released` names to runtime resource owners. The limit must be at least the
+configured maximum asset size. Growing the budget allows blocked assets to be
+requested on subsequent updates. In-flight reads are outside this resident limit.
+
+### In-flight read reservations
+
+Use `set_in_flight_budget` to bound outstanding decoded payload reservations.
+Each pending read reserves the configured maximum asset size until polled,
+including cancelled reads. Shrinking the budget allows existing reads to drain.
+Stored compressed bytes and decoder overhead require additional memory.
+
+
+### Camera corridor prefetch
+
+Run the integrated traversal diagnostic with `--corridor-prefetch` to enable velocity prediction and request intermediate cells along the predicted path. The JSON report includes `corridor_prefetch`. This mode can be combined with `--guard-traversal`.
+
+Example
+
+```sh
+cargo run --release --locked -p gv-render-wgpu --features world-physics --example integrated_world_traversal -- --side 8 --steps-per-cell 16 --corridor-prefetch
+```
+
+Validate guarded physics-only corridor traversal with the report gate. The default build is release; use `--debug` for a quick smoke check.
+
+```sh
+python tools/benchmarks/corridor_traversal_gate.py --output benchmarks/results/corridor-traversal.json
+```

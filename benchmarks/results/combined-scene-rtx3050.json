@@ -1,0 +1,27 @@
+{
+  "workload": "Two terrain regions, one spline ribbon, 16641 voxel vertices, empty ECS, 256x256 headless",
+  "results": [
+    {
+      "edited": false,
+      "samples": 20,
+      "rebuilds_including_warmup": 1,
+      "prepare_p50_ms": 0.0,
+      "sync_p50_ms": 0.0014,
+      "wall_p50_ms": 0.2201,
+      "wall_p95_ms": 0.2366
+    },
+    {
+      "edited": true,
+      "samples": 20,
+      "rebuilds_including_warmup": 22,
+      "prepare_p50_ms": 0.3229,
+      "sync_p50_ms": 1.168,
+      "wall_p50_ms": 1.5566,
+      "wall_p95_ms": 1.6798
+    }
+  ],
+  "cpu": "AMD Ryzen 5 7600X 6-Core Processor",
+  "profile": "release",
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "gpu": "NVIDIA GeForce RTX 3050"
+}

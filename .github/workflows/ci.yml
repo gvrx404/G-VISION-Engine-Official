@@ -1,0 +1,53 @@
+name: ci
+
+on:
+  push:
+    paths-ignore:
+      - docs/progress-status.svg
+      - docs/progress-overview.svg
+      - docs/PRODUCTION_ROADMAP.md
+      - progress.html
+      - progress-data.json
+      - history.html
+      - history.json
+  pull_request:
+
+concurrency:
+  # GitHub replaces pending runs in a shared group even when cancellation
+  # is disabled. Give each main push its own group so every commit is checked.
+  group: ci-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.run_id || 'shared' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_BUILD_JOBS: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --all -- --check
+      - run: python -m unittest discover -s tools/benchmarks -p "test_*.py"
+      - run: python -m unittest discover -s tools/release -p "test_*.py"
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo build --locked -p gv-net --bin gv-server
+      - run: python tools/release/smoke.py
+      - run: cargo test --locked -p gv-world --features async-collision --lib
+      - run: cargo test --locked -p gv-gameplay --features streamed-collision
+      - run: cargo test --locked -p gv-gameplay --features async-streamed-collision --lib
+      - run: cargo clippy --locked -p gv-gameplay --features async-streamed-collision --all-targets -- -D warnings
+      - run: cargo test --locked -p gv-render-wgpu --features world-partition --lib
+      - run: cargo test --locked -p gv-render-wgpu --features gameplay-lod --lib
+      - run: cargo clippy --locked -p gv-render-wgpu --features gameplay-lod --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo test --locked -p gv-render-wgpu --example switchyard
+      - run: git clone --depth 1 --branch v1.6.0 https://github.com/recastnavigation/recastnavigation.git third_party/recastnavigation
+      - run: cargo test --locked -p gv-nav --features native
+      - run: cargo run --locked -p gv-nav --features native --example bake
+

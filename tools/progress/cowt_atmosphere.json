@@ -1,0 +1,50 @@
+[
+  {
+    "name": "Spherical scattering reference",
+    "status": "done"
+  },
+  {
+    "name": "HDR sky background",
+    "status": "done"
+  },
+  {
+    "name": "Solar cycle interpolation",
+    "status": "partial"
+  },
+  {
+    "name": "Raymarched cloud layer",
+    "status": "partial"
+  },
+  {
+    "name": "Cloud temporal reprojection",
+    "status": "partial"
+  },
+  {
+    "name": "Height fog and shafts",
+    "status": "partial"
+  },
+  {
+    "name": "Rain and snow sprites",
+    "status": "partial"
+  },
+  {
+    "name": "Wind advection",
+    "status": "partial"
+  },
+  {
+    "name": "Wet surface response",
+    "status": "partial"
+  },
+  {
+    "name": "Weather snapshot encoding",
+    "status": "done"
+  },
+  {
+    "name": "24-hour visual gate",
+    "status": "partial"
+  },
+  {
+    "name": "Per-effect GPU costs",
+    "status": "partial"
+  }
+]

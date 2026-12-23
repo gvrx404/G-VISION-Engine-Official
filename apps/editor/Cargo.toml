@@ -1,0 +1,32 @@
+[package]
+name = "gv-editor"
+default-run = "gv-editor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+eframe = {version="0.38.1",default-features=false,features=["wgpu","default_fonts","x11","wayland"]}
+egui-wgpu = "0.38.1"
+glam.workspace = true
+uuid.workspace = true
+gv-core = {path="../../crates/gv-core"}
+gv-terrain = {path="../../crates/gv-terrain"}
+gv-voxel = {path="../../crates/gv-voxel"}
+gv-nav = {path="../../crates/gv-nav",optional=true}
+gv-jolt = {path="../../crates/gv-jolt",optional=true}
+gv-physics = {path="../../crates/gv-physics"}
+gv-render = {path="../../crates/gv-render"}
+gv-render-wgpu = {path="../../crates/gv-render-wgpu",features=["asset-skinning"]}
+gv-assets = {path="../../crates/gv-assets"}
+gv-animation = {path="../../crates/gv-animation"}
+gv-audio = {path="../../crates/gv-audio",optional=true,features=["device-output"]}
+wgpu.workspace = true
+
+[features]
+audio = ["dep:gv-audio"]
+native = ["dep:gv-nav", "dep:gv-jolt", "gv-nav/native", "gv-jolt/native"]
+
+[dev-dependencies]
+pollster.workspace = true

@@ -1,0 +1,21 @@
+[package]
+name = "gv-nav"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+native = ["dep:gv-recast-sys", "gv-recast-sys/native"]
+
+[dependencies]
+gv-recast-sys = { path = "../gv-recast-sys", optional = true }
+glam.workspace = true
+
+[dev-dependencies]
+gv-terrain = {path="../gv-terrain"}
+gv-voxel = {path="../gv-voxel"}
+
+[[example]]
+name = "bake"
+required-features = ["native"]

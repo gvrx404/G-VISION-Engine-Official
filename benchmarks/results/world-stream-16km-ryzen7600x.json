@@ -1,0 +1,26 @@
+{
+  "os": "Windows-11-10.0.26300-SP0",
+  "build": "release",
+  "workload": {
+    "regions_per_side": 250,
+    "laps": 1,
+    "span_m": 16000,
+    "frames": 62500,
+    "paced": true,
+    "prefetch": true,
+    "missing_center": 0,
+    "hitches": 0,
+    "peak_regions": 16,
+    "p95_work_ms": 0.085,
+    "max_work_ms": 5.923,
+    "elapsed_ms": 1063977.782
+  },
+  "limits": {
+    "max_p95_ms": 4.0,
+    "max_regions": 25,
+    "missing_center": 0,
+    "hitches": 0
+  },
+  "pass": true,
+  "errors": []
+}

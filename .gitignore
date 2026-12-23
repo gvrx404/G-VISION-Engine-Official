@@ -1,0 +1,14 @@
+/target/
+/third_party/recastnavigation/
+/third_party/JoltPhysics/
+/third_party/Effekseer/
+/.cargo/
+*.pdb
+*.exe
+
+
+__pycache__/
+*.pyc
+/.pages/
+/assets/*/
+!/assets/meshes/

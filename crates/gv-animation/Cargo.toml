@@ -1,0 +1,10 @@
+[package]
+name = "gv-animation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,496 @@
+use eframe::egui;
+use glam::{Mat4, Vec3};
+use gv_assets::mesh::{MaterialTexture, MeshSection, Wrap};
+use gv_render::{Camera, RenderBackend, RenderGraph};
+use gv_render_wgpu::{
+    BoxInstance, ForwardRenderer, GpuContext, MeshDraw, MeshTexture, MeshVertex, PointLight, SpotLight,
+};
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
+
+const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+pub const DEFAULT_LIGHTS: ViewportLights = ViewportLights {
+    sun: [-0.55, 0.83, 0.42, 1.],
+    ambient: 1.,
+    shadow_bias: 0.00065,
+    shadow_radius: 1,
+    exposure_ev: 0.,
+    tone_mapper: gv_render_wgpu::ToneMapper::Filmic,
+    point: None,
+    spot: None,
+};
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct ViewportLights {
+    pub sun: [f32; 4],
+    pub ambient: f32,
+    pub shadow_bias: f32,
+    pub shadow_radius: u32,
+    pub exposure_ev: f32,
+    pub tone_mapper: gv_render_wgpu::ToneMapper,
+    pub point: Option<PointLight>,
+    pub spot: Option<SpotLight>,
+}
+
+/// Viewport measurements. Submission time is CPU wall time, not GPU execution time.
+#[derive(Debug, Clone, Copy)]
+pub struct ViewportStats {
+    pub size: [u32; 2],
+    pub hdr_depth_bytes: Option<u64>,
+    pub last_submit_time: Option<Duration>,
+}
+
+pub struct GpuViewport {
+    renderer: ForwardRenderer,
+    ui_renderer: egui_wgpu::RenderState,
+    target: wgpu::Texture,
+    size: [u32; 2],
+    requested_size: Option<[u32; 2]>,
+    texture: Option<egui::TextureId>,
+    previous_boxes: Vec<BoxInstance>,
+    previous_camera: [f32; 16],
+    previous_lights: Option<ViewportLights>,
+    mesh_dirty: bool,
+    mesh_textures: HashMap<usize, (Weak<MaterialTexture>, MeshTexture)>,
+    last_frame: Instant,
+    last_submit_time: Option<Duration>,
+}
+
+fn attachments(renderer: &ForwardRenderer, size: [u32; 2]) -> wgpu::Texture {
+    let [width, height] = size;
+    renderer.gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Studio viewport"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    })
+}
+
+impl GpuViewport {
+    /// Set an explicit offscreen render resolution for the Studio viewport.
+    pub fn set_render_resolution(&mut self, size: [u32; 2]) {
+        if size.iter().all(|v| *v > 0 && *v <= 4096) {
+            self.requested_size = Some(size);
+        }
+    }
+
+    /// Apply a renderer preset and invalidate the cached viewport when it changes.
+    pub fn set_render_quality(&mut self, quality: gv_render_wgpu::RenderQuality) {
+        if self.renderer.render_sampling() != quality.into() {
+            self.renderer.set_render_quality(quality);
+            self.mesh_dirty = true;
+        }
+    }
+
+    pub fn upload_skin(
+        &mut self,
+        geometry: gv_assets::gltf_skeleton::ImportedSkinnedGeometry,
+    ) -> Result<gv_render_wgpu::asset_skinning::ImportedSkinning, String> {
+        let skin = gv_render_wgpu::asset_skinning::ImportedSkinning::new(&self.renderer.gpu, geometry)
+            .map_err(|e| e.to_string())?;
+        self.upload_mesh(&skin.render_vertices(), &skin.mesh.indices, &skin.mesh.sections)?;
+        Ok(skin)
+    }
+
+    pub fn update_skin_clip(
+        &mut self,
+        skin: &gv_render_wgpu::asset_skinning::ImportedSkinning,
+        clip: &gv_animation::AnimationClip,
+        time: f32,
+    ) -> Result<(), String> {
+        skin.update_clip(&self.renderer.gpu.queue, clip, time, gv_animation::Playback::Clamp)
+            .map_err(|e| e.to_string())?;
+        self.mesh_dirty = true;
+        Ok(())
+    }
+    pub fn update_skin_lod(
+        &mut self,
+        skin: &gv_render_wgpu::asset_skinning::ImportedSkinning,
+        evaluator: &mut gv_render_wgpu::asset_skinning::SkinLodEvaluator,
+        clip: &gv_animation::AnimationClip,
+        time: f32,
+    ) -> Result<(), String> {
+        evaluator
+            .update(skin, &self.renderer.gpu.queue, clip, time, gv_animation::Playback::Clamp)
+            .map_err(|e| e.to_string())?;
+        self.mesh_dirty = true;
+        Ok(())
+    }
+
+    pub fn viewport_stats(&self) -> ViewportStats {
+        ViewportStats {
+            size: self.size,
+            hdr_depth_bytes: self.renderer.attachment_pool_bytes().ok(),
+            last_submit_time: self.last_submit_time,
+        }
+    }
+
+    pub fn mesh_visibility_stats(&self) -> gv_render_wgpu::MeshVisibilityStats {
+        self.renderer.mesh_visibility_stats()
+    }
+
+    pub fn box_visibility_stats(&self) -> gv_render_wgpu::BoxVisibilityStats {
+        self.renderer.box_visibility_stats()
+    }
+
+    pub fn new(ui_renderer: &egui_wgpu::RenderState) -> Result<Self, String> {
+        let gpu = GpuContext {
+            instance: ui_renderer.instance.clone(),
+            adapter: ui_renderer.adapter.clone(),
+            device: ui_renderer.device.clone(),
+            queue: ui_renderer.queue.clone(),
+        };
+        let size = [640, 400];
+        let renderer =
+            ForwardRenderer::new(gpu, wgpu::TextureFormat::Rgba8Unorm, size[0], size[1]).map_err(|e| e.to_string())?;
+        let target = attachments(&renderer, size);
+        Ok(Self {
+            renderer,
+            ui_renderer: ui_renderer.clone(),
+            target,
+            size,
+            requested_size: None,
+            texture: None,
+            previous_boxes: Vec::new(),
+            previous_camera: [f32::NAN; 16],
+            previous_lights: None,
+            mesh_dirty: false,
+            mesh_textures: HashMap::new(),
+            last_frame: Instant::now() - Duration::from_secs(1),
+            last_submit_time: None,
+        })
+    }
+
+    pub fn upload_mesh(
+        &mut self,
+        vertices: &[MeshVertex],
+        indices: &[u32],
+        sections: &[MeshSection],
+    ) -> Result<(), String> {
+        let mut textures = HashMap::new();
+        let mut draws = Vec::with_capacity(sections.len());
+        let mut texture_bytes = 0;
+        for section in sections {
+            let base_color = lookup_material_texture(
+                section.base_color.as_ref(),
+                &self.renderer,
+                &self.mesh_textures,
+                &mut textures,
+                &mut texture_bytes,
+            )?;
+            let metallic_roughness = lookup_material_texture(
+                section.metallic_roughness.as_ref(),
+                &self.renderer,
+                &self.mesh_textures,
+                &mut textures,
+                &mut texture_bytes,
+            )?;
+            let emissive = lookup_material_texture(
+                section.emissive.as_ref(),
+                &self.renderer,
+                &self.mesh_textures,
+                &mut textures,
+                &mut texture_bytes,
+            )?;
+            let normal_map = lookup_material_texture(
+                section.normal_map.as_ref(),
+                &self.renderer,
+                &self.mesh_textures,
+                &mut textures,
+                &mut texture_bytes,
+            )?;
+            let ambient_occlusion = lookup_material_texture(
+                section.ambient_occlusion.as_ref(),
+                &self.renderer,
+                &self.mesh_textures,
+                &mut textures,
+                &mut texture_bytes,
+            )?;
+            draws.push(MeshDraw {
+                indices: section.indices.clone(),
+                base_color,
+                metallic_roughness,
+                emissive,
+                normal_map,
+                ambient_occlusion,
+            });
+        }
+        self.renderer.upload_mesh_draws(vertices, indices, draws).map_err(|e| e.to_string())?;
+        self.mesh_textures = textures;
+        self.mesh_dirty = true;
+        Ok(())
+    }
+
+    pub fn render(
+        &mut self,
+        ctx: &egui::Context,
+        boxes: &[BoxInstance],
+        view: Mat4,
+        eye: Vec3,
+        viewport: [f32; 2],
+        lights: ViewportLights,
+    ) -> Result<Option<egui::TextureId>, String> {
+        self.render_with_skin(ctx, boxes, view, eye, viewport, lights, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_with_skin(
+        &mut self,
+        ctx: &egui::Context,
+        boxes: &[BoxInstance],
+        view: Mat4,
+        eye: Vec3,
+        viewport: [f32; 2],
+        lights: ViewportLights,
+        skin: Option<&gv_render_wgpu::asset_skinning::ImportedSkinning>,
+    ) -> Result<Option<egui::TextureId>, String> {
+        let [distance, aspect] = viewport;
+        if !distance.is_finite() || distance <= 0. || !aspect.is_finite() || aspect <= 0. {
+            return Err("Viewport distance and aspect must be finite and positive".into());
+        }
+        let height = 400;
+        let width = ((height as f32 * aspect.clamp(0.5, 2.5) / 64.).round() as u32 * 64).clamp(256, 1024);
+        let size = self.requested_size.unwrap_or([width, height]);
+        let [width, height] = size;
+        let resized = size != self.size;
+        let half_height = distance / 1.7;
+        let projection =
+            Mat4::orthographic_rh(-half_height * aspect, half_height * aspect, -half_height, half_height, 0.01, 10000.);
+        let camera_key = (projection * view).to_cols_array();
+        let changed = resized
+            || self.mesh_dirty
+            || self.texture.is_none()
+            || self.previous_boxes != boxes
+            || self.previous_camera != camera_key;
+        let changed = changed || self.previous_lights != Some(lights);
+        if !changed {
+            return Ok(self.texture);
+        }
+        if let Some(remaining) = FRAME_INTERVAL.checked_sub(self.last_frame.elapsed()) {
+            ctx.request_repaint_after(remaining);
+            return Ok(self.texture);
+        }
+        let submit_started = Instant::now();
+        if resized {
+            self.renderer.resize(width, height).map_err(|e| e.to_string())?;
+            self.target = attachments(&self.renderer, size);
+            self.size = size;
+        }
+        self.renderer.upload(boxes).map_err(|e| e.to_string())?;
+        let sun = lights.sun;
+        self.renderer
+            .set_sun_light(Vec3::from_array([sun[0], sun[1], sun[2]]), Vec3::new(1.85, 1.52, 1.18) * sun[3])
+            .map_err(|e| e.to_string())?;
+        self.renderer.set_point_light(lights.point).map_err(|e| e.to_string())?;
+        self.renderer.set_ambient_intensity(lights.ambient).map_err(|e| e.to_string())?;
+        self.renderer.set_shadow_bias(lights.shadow_bias).map_err(|e| e.to_string())?;
+        self.renderer.set_shadow_filter_radius(lights.shadow_radius).map_err(|e| e.to_string())?;
+        self.renderer.set_exposure_ev(lights.exposure_ev).map_err(|e| e.to_string())?;
+        self.renderer.set_tone_mapper(lights.tone_mapper);
+        self.renderer.set_spot_light(lights.spot).map_err(|e| e.to_string())?;
+        if let Some(skin) = skin {
+            self.renderer.update_imported_skin(skin).map_err(|e| e.to_string())?;
+        }
+        let output = self.target.create_view(&Default::default());
+        {
+            let mut frame = self.renderer.frame(&output);
+            frame.begin_frame(Camera { view, projection, position: eye }).map_err(|e| e.to_string())?;
+            frame.execute(&RenderGraph::forward()).map_err(|e| e.to_string())?;
+            frame.end_frame().map_err(|e| e.to_string())?;
+        }
+        if resized || self.texture.is_none() {
+            let view = self.target.create_view(&Default::default());
+            let mut ui_renderer = self.ui_renderer.renderer.write();
+            if let Some(texture) = self.texture {
+                ui_renderer.update_egui_texture_from_wgpu_texture(
+                    &self.renderer.gpu.device,
+                    &view,
+                    wgpu::FilterMode::Linear,
+                    texture,
+                );
+            } else {
+                self.texture = Some(ui_renderer.register_native_texture(
+                    &self.renderer.gpu.device,
+                    &view,
+                    wgpu::FilterMode::Linear,
+                ));
+            }
+        }
+        self.previous_boxes = boxes.to_vec();
+        self.previous_camera = camera_key;
+        self.previous_lights = Some(lights);
+        self.mesh_dirty = false;
+        self.last_submit_time = Some(submit_started.elapsed());
+        self.last_frame = Instant::now();
+        ctx.request_repaint();
+        Ok(self.texture)
+    }
+}
+
+impl Drop for GpuViewport {
+    fn drop(&mut self) {
+        if let Some(texture) = self.texture {
+            self.ui_renderer.renderer.write().free_texture(&texture);
+        }
+    }
+}
+
+fn lookup_material_texture(
+    source: Option<&Arc<MaterialTexture>>,
+    renderer: &ForwardRenderer,
+    old: &HashMap<usize, (Weak<MaterialTexture>, MeshTexture)>,
+    current: &mut HashMap<usize, (Weak<MaterialTexture>, MeshTexture)>,
+    texture_bytes: &mut usize,
+) -> Result<Option<MeshTexture>, String> {
+    let Some(source) = source else { return Ok(None) };
+    let key = Arc::as_ptr(source) as usize;
+    if let Some((_, texture)) = current.get(&key) {
+        return Ok(Some(texture.clone()));
+    }
+    let [width, height] = source.size;
+    let mip_bytes = if source.linear_mip.is_some() {
+        let levels = width.max(height).ilog2() + 1;
+        (1..levels).map(|level| (width >> level).max(1) as usize * (height >> level).max(1) as usize * 4).sum::<usize>()
+    } else {
+        0
+    };
+    *texture_bytes += source.rgba.len() + mip_bytes;
+    if *texture_bytes > 256 * 1024 * 1024 {
+        return Err("Scene material textures exceed 256 MiB".into());
+    }
+    let texture = match old.get(&key) {
+        Some((weak, cached)) if weak.upgrade().as_ref().is_some_and(|existing| Arc::ptr_eq(existing, source)) => {
+            cached.clone()
+        }
+        _ => upload_material_texture(renderer, source)?,
+    };
+    current.insert(key, (Arc::downgrade(source), texture.clone()));
+    Ok(Some(texture))
+}
+
+fn upload_material_texture(renderer: &ForwardRenderer, texture: &MaterialTexture) -> Result<MeshTexture, String> {
+    let [address_mode_u, address_mode_v] = texture.wrap.map(|mode| match mode {
+        Wrap::Repeat => wgpu::AddressMode::Repeat,
+        Wrap::Mirror => wgpu::AddressMode::MirrorRepeat,
+        Wrap::Clamp => wgpu::AddressMode::ClampToEdge,
+    });
+    let filter = |linear| if linear { wgpu::FilterMode::Linear } else { wgpu::FilterMode::Nearest };
+    let sampler = wgpu::SamplerDescriptor {
+        address_mode_u,
+        address_mode_v,
+        min_filter: filter(texture.linear_min),
+        mag_filter: filter(texture.linear_mag),
+        mipmap_filter: if texture.linear_mip == Some(true) {
+            wgpu::MipmapFilterMode::Linear
+        } else {
+            wgpu::MipmapFilterMode::Nearest
+        },
+        lod_max_clamp: if texture.linear_mip.is_some() { 32. } else { 0. },
+        ..Default::default()
+    };
+    let result = if texture.srgb {
+        renderer.create_mesh_texture(texture.size, &texture.rgba, &sampler)
+    } else {
+        renderer.create_material_data_texture(texture.size, &texture.rgba, &sampler)
+    };
+    result.map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn imported_skin_renders_in_preview() {
+        let source = r#"{
+          "asset":{"version":"2.0"},
+          "nodes":[{},{"mesh":0,"skin":0}],"skins":[{"joints":[0]}],
+          "meshes":[{"primitives":[{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}}]}],
+          "buffers":[{"byteLength":60,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAA/wAAAP8AAAD/AAAA"}],
+          "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":12},{"buffer":0,"byteOffset":48,"byteLength":12}],
+          "accessors":[
+            {"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+            {"bufferView":1,"componentType":5121,"count":3,"type":"VEC4"},
+            {"bufferView":2,"componentType":5121,"normalized":true,"count":3,"type":"VEC4"}
+          ]
+        }"#;
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let state = pollster::block_on(egui_wgpu::RenderState::create(
+            &egui_wgpu::WgpuConfiguration::default(),
+            &instance,
+            None,
+            egui_wgpu::RendererOptions::default(),
+        ))
+        .unwrap();
+        let mut viewport = GpuViewport::new(&state).unwrap();
+        let geometry = gv_assets::gltf_skeleton::import_skinned_primitive(source.as_bytes(), 0, 0, 0).unwrap();
+        let skin = viewport.upload_skin(geometry).unwrap();
+        let eye = Vec3::new(2., 2., 4.);
+        let view = Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y);
+        let texture = viewport
+            .render_with_skin(&egui::Context::default(), &[], view, eye, [3., 1.5], DEFAULT_LIGHTS, Some(&skin))
+            .unwrap();
+        assert!(texture.is_some());
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn renders_and_reuses_viewport_texture() {
+        let ctx = egui::Context::default();
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let state = pollster::block_on(egui_wgpu::RenderState::create(
+            &egui_wgpu::WgpuConfiguration::default(),
+            &instance,
+            None,
+            egui_wgpu::RendererOptions::default(),
+        ))
+        .unwrap();
+        let mut viewport = GpuViewport::new(&state).unwrap();
+        let eye = Vec3::new(4., 3., 6.);
+        let view = Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y);
+        let boxes = [BoxInstance {
+            center: [0., 0., 0.],
+            half_size: [0.5, 1., 0.5],
+            material: [0.3, 0.6, 0.8, 0.],
+            rotation: glam::Quat::from_rotation_y(0.5).to_array(),
+        }];
+        let first = viewport.render(&ctx, &boxes, view, eye, [10., 1.6], DEFAULT_LIGHTS).unwrap().unwrap();
+        let stats = viewport.box_visibility_stats();
+        assert_eq!(stats.total, 1);
+        assert_eq!(stats.opaque, 1);
+        assert_eq!(stats.shadow, 1);
+        let second = viewport.render(&ctx, &boxes, view, eye, [10., 1.6], DEFAULT_LIGHTS).unwrap().unwrap();
+        assert_eq!(first, second);
+        std::thread::sleep(FRAME_INTERVAL);
+        assert_eq!(viewport.render(&ctx, &boxes, view, eye, [10., 2.], DEFAULT_LIGHTS).unwrap(), Some(first));
+        assert_eq!(viewport.size, [832, 400]);
+        let lit = ViewportLights {
+            sun: DEFAULT_LIGHTS.sun,
+            ambient: 0.5,
+            shadow_bias: 0.001,
+            shadow_radius: 2,
+            exposure_ev: 1.5,
+            tone_mapper: gv_render_wgpu::ToneMapper::Reinhard,
+            point: Some(PointLight { position: Vec3::new(1., 2., 1.), radiance: Vec3::splat(4.), radius: 8. }),
+            spot: Some(SpotLight {
+                position: Vec3::new(0., 3., 3.),
+                direction: Vec3::new(0., -1., -1.),
+                radiance: Vec3::splat(3.),
+                range: 8.,
+                inner_angle: 0.3,
+                outer_angle: 0.6,
+            }),
+        };
+        std::thread::sleep(FRAME_INTERVAL);
+        assert_eq!(viewport.render(&ctx, &boxes, view, eye, [10., 2.], lit).unwrap(), Some(first));
+        assert!(viewport.previous_lights == Some(lit));
+        drop(viewport);
+        assert!(state.renderer.read().texture(&first).is_none());
+    }
+}

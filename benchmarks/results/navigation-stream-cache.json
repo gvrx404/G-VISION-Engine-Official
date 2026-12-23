@@ -1,0 +1,64 @@
+{
+  "cpu": "AMD Ryzen 5 7600X 6-Core Processor",
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "results": [
+    {
+      "tiles": 32,
+      "links": 31,
+      "links_per_edge": 1,
+      "workers": 4,
+      "queries": 10,
+      "route_points": 126,
+      "bake_wall_ms": 4.64,
+      "route_p50_ms": 0.054,
+      "route_p95_ms": 0.089,
+      "warm_p50_ms": 0.0002,
+      "warm_p95_ms": 0.0026,
+      "pass": true
+    },
+    {
+      "tiles": 128,
+      "links": 127,
+      "links_per_edge": 1,
+      "workers": 4,
+      "queries": 10,
+      "route_points": 510,
+      "bake_wall_ms": 13.783,
+      "route_p50_ms": 0.22,
+      "route_p95_ms": 0.335,
+      "warm_p50_ms": 0.0003,
+      "warm_p95_ms": 0.0024,
+      "pass": true
+    },
+    {
+      "tiles": 512,
+      "links": 511,
+      "links_per_edge": 1,
+      "workers": 4,
+      "queries": 10,
+      "route_points": 2046,
+      "bake_wall_ms": 51.05,
+      "route_p50_ms": 0.94,
+      "route_p95_ms": 1.728,
+      "warm_p50_ms": 0.0012,
+      "warm_p95_ms": 0.0048,
+      "pass": true
+    },
+    {
+      "tiles": 128,
+      "links": 1016,
+      "links_per_edge": 8,
+      "workers": 4,
+      "queries": 10,
+      "route_points": 510,
+      "bake_wall_ms": 14.042,
+      "route_p50_ms": 7.268,
+      "route_p95_ms": 7.545,
+      "warm_p50_ms": 0.0005,
+      "warm_p95_ms": 0.0035,
+      "pass": true
+    }
+  ],
+  "profile": "release",
+  "workload": "synthetic chain of 10m tiles"
+}

@@ -1,0 +1,27 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3050",
+  "cpu": "AMD Ryzen 5 7600X 6-Core Processor",
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "profile": "release",
+  "workload": "Two terrain regions, one spline ribbon, 16641 voxel vertices, 256 streamed ECS instances sharing one triangle mesh, 256x256 headless",
+  "results": [
+    {
+      "edited": false,
+      "samples": 20,
+      "rebuilds_including_warmup": 1,
+      "prepare_p50_ms": 0.0,
+      "sync_p50_ms": 0.0188,
+      "wall_p50_ms": 0.2444,
+      "wall_p95_ms": 0.2502
+    },
+    {
+      "edited": true,
+      "samples": 20,
+      "rebuilds_including_warmup": 22,
+      "prepare_p50_ms": 0.3661,
+      "sync_p50_ms": 0.1793,
+      "wall_p50_ms": 0.554,
+      "wall_p95_ms": 0.5938
+    }
+  ]
+}

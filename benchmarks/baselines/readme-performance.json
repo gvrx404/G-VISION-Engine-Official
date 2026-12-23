@@ -1,0 +1,31 @@
+{
+  "world": {
+    "side": 32,
+    "frames": 3072,
+    "p95_work_ms": 0.156,
+    "peak_working_set_bytes": 7389184,
+    "peak_sampled_private_bytes": 4427776,
+    "missing_center": 0,
+    "hitches": 0,
+    "source": "tools/bench/measure_world.ps1 -Side 32 -Laps 3",
+    "notes": "Windows release build, synthetic terrain, concurrent CPU soak. Memory includes generation."
+  },
+  "gpu": {
+    "device": "NVIDIA RTX 3050",
+    "workload": "1,001,000 synthetic triangles",
+    "p95_ms": 0.882688,
+    "source": "benchmarks/baselines/instance-gate-rtx3050.json"
+  },
+  "mesh_updates": {
+    "vertices": 99999,
+    "partial_vertices": 256,
+    "full_p95_ms": 2.8044,
+    "partial_p95_ms": 0.2008,
+    "source": "cargo run --locked --release -p gv-render-wgpu --example mesh_update_benchmark"
+  },
+  "host": {
+    "cpu": "AMD Ryzen 5 7600X",
+    "os_reported_ram_bytes": 7472062464,
+    "os": "Windows 11"
+  }
+}

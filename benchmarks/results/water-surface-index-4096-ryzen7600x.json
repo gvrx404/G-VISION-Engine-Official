@@ -1,0 +1,12 @@
+{
+  "tiles": 4096,
+  "queries": 10000,
+  "index_build_ms": 0.197,
+  "indexed_ms": 2.993,
+  "scan_ms": 238.751,
+  "pass": true,
+  "profile": "release",
+  "cpu": "AMD Ryzen 5 7600X",
+  "command": "cargo run --release --locked -p gv-world --example water_surface_benchmark -- 64",
+  "notes": "Synthetic nonoverlapping tiles and deterministic query positions. Single run; index construction timed separately."
+}

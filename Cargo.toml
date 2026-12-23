@@ -1,0 +1,41 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/gv-core",
+    "crates/gv-ecs",
+    "crates/gv-jobs",
+    "crates/gv-assets",
+    "crates/gv-render",
+    "crates/gv-render-wgpu",
+    "crates/gv-physics",
+    "crates/gv-net",
+    "crates/gv-gameplay",
+    "crates/gv-animation",
+    "crates/gv-audio",
+    "crates/gv-terrain",
+    "crates/gv-world",
+    "crates/gv-voxel",
+    "crates/gv-jolt-sys",
+    "crates/gv-jolt",
+    "crates/gv-effekseer",
+    "crates/gv-recast-sys",
+    "crates/gv-nav",
+    "crates/gv-effekseer-sys",
+    "apps/sandbox",
+    "apps/editor",
+]
+
+[workspace.package]
+edition = "2021"
+license = "MIT OR Apache-2.0"
+version = "0.1.0"
+rust-version = "1.95"
+
+[workspace.dependencies]
+glam = { version = "0.30", features = ["serde"] }
+serde = { version = "1.0.230", features = ["derive"] }
+thiserror = "2.0.20"
+pollster = "0.4"
+wgpu = "30.0.1"
+uuid = { version = "1.24", features = ["v4", "serde"] }
+

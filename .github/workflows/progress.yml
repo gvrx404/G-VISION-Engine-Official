@@ -1,0 +1,75 @@
+name: Progress publisher
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - docs/progress-status.svg
+      - docs/progress-overview.svg
+      - docs/PRODUCTION_ROADMAP.md
+      - progress.html
+      - progress-data.json
+      - history.html
+      - history.json
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: progress-publisher-main
+  # Allow an active publication to finish during rapid pushes.
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Generate and publish updated panel
+        run: |
+          git config user.name "gvrx404"
+          git config user.email "113084091+gvrx404@users.noreply.github.com"
+          for attempt in 1 2 3 4; do
+            python tools/progress/render_status.py
+            python tools/progress/history.py
+            python tools/progress/build_site.py
+            git add docs/progress-status.svg docs/progress-overview.svg docs/PRODUCTION_ROADMAP.md progress.html progress-data.json history.html history.json
+            if git diff --cached --quiet; then
+              exit 0
+            fi
+            git commit -m "Update engine progress panel [skip ci]"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            git fetch origin main
+            git switch --detach FETCH_HEAD
+          done
+          echo "Progress publication could not acquire main after four attempts." >&2
+          exit 1
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .pages
+      - uses: actions/upload-artifact@v7
+        with:
+          name: engine-progress-dashboard
+          path: .pages
+          include-hidden-files: true
+  deploy:
+    needs: publish
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy progress dashboard
+        id: deployment
+        uses: actions/deploy-pages@v4

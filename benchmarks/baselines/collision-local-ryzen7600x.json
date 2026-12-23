@@ -1,0 +1,9 @@
+{
+  "cpu": "AMD Ryzen 5 7600X 6-Core Processor",
+  "platform": "Windows release",
+  "scope": "Synchronous terrain mesh generation and Jolt installation or replacement; removal measured separately",
+  "results": [
+    { "side": 65, "samples": 32, "install_p95_ms": 3.025, "install_max_ms": 3.162, "replace_p95_ms": 3.195, "replace_max_ms": 3.598, "remove_p95_ms": 0.027, "remove_max_ms": 0.028 },
+    { "side": 129, "samples": 32, "install_p95_ms": 12.395, "install_max_ms": 12.491, "replace_p95_ms": 12.517, "replace_max_ms": 13.423, "remove_p95_ms": 0.024, "remove_max_ms": 0.026 }
+  ]
+}

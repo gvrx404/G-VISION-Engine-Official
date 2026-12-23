@@ -1,0 +1,2061 @@
+//! Upload streamed ECS mesh instances to the forward renderer's mesh batch.
+use crate::{ForwardRenderer, GpuError, MeshDraw, MeshTexture, MeshVertex};
+use gv_assets::mesh::{MaterialTexture, Mesh, Wrap};
+use gv_ecs::{Entity, Transform, World};
+use gv_world::{partition_entities::MeshAsset, partition_stream::PartitionStream, partition_terrain::PartitionTerrain};
+use std::{
+    collections::{HashMap, HashSet},
+    hash::{Hash, Hasher},
+    sync::Arc,
+};
+
+type TerrainSource<'a> = (&'a PartitionTerrain, glam::DVec3, Option<(glam::DVec3, PartitionTerrainLod, f64)>);
+
+#[derive(Clone)]
+struct SceneGeometry<'a> {
+    vertices: &'a [MeshVertex],
+    indices: &'a [u32],
+    ranges: Vec<std::ops::Range<u32>>,
+    cached_fingerprint: Option<u64>,
+    cached_index_fingerprint: Option<u64>,
+}
+
+impl SceneGeometry<'_> {
+    fn index_fingerprint(&self) -> u64 {
+        if let Some(hash) = self.cached_index_fingerprint {
+            return hash;
+        }
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        self.indices.hash(&mut hash);
+        hash.finish()
+    }
+
+    fn fingerprint(&self) -> u64 {
+        if let Some(hash) = self.cached_fingerprint {
+            return hash;
+        }
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        bytemuck::cast_slice::<_, u8>(self.vertices).hash(&mut hash);
+        self.indices.hash(&mut hash);
+        self.ranges.hash(&mut hash);
+        hash.finish()
+    }
+}
+
+/// Borrowed immutable geometry with a fingerprint computed once. Recreate
+/// after changing the underlying batch. The borrow prevents mutation while
+/// the prepared geometry is in use.
+#[derive(Clone)]
+pub struct PreparedSceneGeometry<'a>(SceneGeometry<'a>);
+
+impl<'a> PreparedSceneGeometry<'a> {
+    /// Return the cached content fingerprint without scanning the geometry.
+    pub fn fingerprint(&self) -> u64 {
+        self.0.fingerprint()
+    }
+
+    pub fn new(vertices: &'a [MeshVertex], indices: &'a [u32], ranges: Vec<std::ops::Range<u32>>) -> Option<Self> {
+        if vertices.len() > 2_000_000
+            || indices.len() > 6_000_000
+            || indices.iter().any(|&i| i as usize >= vertices.len())
+            || vertices.iter().flat_map(|v| v.position).any(|v| !v.is_finite())
+        {
+            return None;
+        }
+        let mut cursor = 0;
+        for range in &ranges {
+            if range.start != cursor
+                || range.end <= cursor
+                || range.end as usize > indices.len()
+                || !range.end.is_multiple_of(3)
+            {
+                return None;
+            }
+            cursor = range.end;
+        }
+        if cursor as usize != indices.len() {
+            return None;
+        }
+        let mut geometry =
+            SceneGeometry { vertices, indices, ranges, cached_fingerprint: None, cached_index_fingerprint: None };
+        geometry.cached_fingerprint = Some(geometry.fingerprint());
+        geometry.cached_index_fingerprint = Some(geometry.index_fingerprint());
+        Some(Self(geometry))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct TerrainMeshKey {
+    fingerprint: u64,
+    origin: [u64; 3],
+    stride: u32,
+    skirt: u32,
+}
+
+struct CachedTerrainMesh {
+    key: TerrainMeshKey,
+    vertices: Vec<MeshVertex>,
+    indices: Vec<u32>,
+    last_used: u64,
+}
+
+fn snapshot_bytes(vertices: usize, indices: usize, draws: usize) -> Option<usize> {
+    vertices
+        .checked_mul(std::mem::size_of::<MeshVertex>())?
+        .checked_add(indices.checked_mul(std::mem::size_of::<u32>())?)?
+        .checked_add(draws.checked_mul(std::mem::size_of::<std::ops::Range<u32>>())?)
+}
+
+struct SceneBatchSnapshot {
+    vertices: Vec<MeshVertex>,
+    indices: Vec<u32>,
+    draws: Vec<std::ops::Range<u32>>,
+}
+
+struct GeometrySpan {
+    vertices: std::ops::Range<usize>,
+    indices: std::ops::Range<usize>,
+    ranges: Vec<std::ops::Range<u32>>,
+    fingerprint: u64,
+    index_fingerprint: u64,
+}
+
+fn changed_ranges(current: &[MeshVertex], previous: &[MeshVertex]) -> Option<Vec<std::ops::Range<usize>>> {
+    if current.len() != previous.len() {
+        return None;
+    }
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    const CHUNK: usize = 64;
+    for (chunk, (new, old)) in current.chunks(CHUNK).zip(previous.chunks(CHUNK)).enumerate() {
+        if bytemuck::cast_slice::<_, u8>(new) == bytemuck::cast_slice::<_, u8>(old) {
+            continue;
+        }
+        for (offset, (new, old)) in new.iter().zip(old).enumerate() {
+            if bytemuck::bytes_of(new) == bytemuck::bytes_of(old) {
+                continue;
+            }
+            let i = chunk * CHUNK + offset;
+            if let Some(last) = ranges.last_mut().filter(|r| i <= r.end.saturating_add(32)) {
+                last.end = i + 1;
+            } else {
+                ranges.push(i..i + 1);
+            }
+        }
+    }
+    Some(ranges)
+}
+
+fn changed_index_ranges(current: &[u32], previous: &[u32]) -> Option<Vec<std::ops::Range<usize>>> {
+    if current.len() != previous.len() || !current.len().is_multiple_of(3) {
+        return None;
+    }
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    for (triangle, (new, old)) in current.as_chunks::<3>().0.iter().zip(previous.as_chunks::<3>().0).enumerate() {
+        if new == old {
+            continue;
+        }
+        let start = triangle * 3;
+        if let Some(last) = ranges.last_mut().filter(|r| start <= r.end.saturating_add(24)) {
+            last.end = start + 3;
+        } else {
+            ranges.push(start..start + 3);
+        }
+    }
+    Some(ranges)
+}
+
+struct CachedInstance {
+    name: String,
+    transform: Transform,
+    vertices: Vec<MeshVertex>,
+    last_used: u64,
+}
+
+struct CachedMesh {
+    mesh: Mesh,
+    textures: HashMap<usize, MeshTexture>,
+}
+
+fn region_in_range(region: &gv_terrain::TerrainRegion, camera: glam::DVec3, radius: f64) -> bool {
+    let span = f64::from(region.resolution.x - 1);
+    let x = f64::from(region.id.0.x) * span;
+    let z = f64::from(region.id.0.y) * span;
+    let dx = (x - camera.x).max(0.).max(camera.x - x - span);
+    let dz = (z - camera.z).max(0.).max(camera.z - z - span);
+    dx.hypot(dz) <= radius
+}
+
+fn region_in_range_with_hysteresis(
+    region: &gv_terrain::TerrainRegion,
+    camera: glam::DVec3,
+    radius: f64,
+    margin: f64,
+    previously_visible: bool,
+) -> bool {
+    let keep_radius = if previously_visible { radius * (1. + margin) } else { radius };
+    region_in_range(region, camera, keep_radius)
+}
+
+fn terrain_in_frustum(surface: Option<gv_terrain::TerrainBounds>, planes: &[glam::DVec4; 6], skirt: f64) -> bool {
+    let Some(mut surface) = surface else { return false };
+    surface.min.y -= skirt.max(0.);
+    surface.intersects_frustum(planes).unwrap_or(true)
+}
+
+fn camera_requires_lod_refresh(previous: Option<glam::DVec3>, camera: glam::DVec3, distance: f64) -> bool {
+    previous.is_none_or(|previous| {
+        let delta = camera - previous;
+        delta.length() > distance
+    })
+}
+
+/// Distance-based sampling for streamed terrain regions.
+#[derive(Debug, Clone, Copy)]
+pub struct PartitionTerrainLod {
+    /// Distance at which sampling changes from stride 1 to stride 2.
+    pub first_distance: f64,
+    /// Maximum power-of-two sample stride, up to 64.
+    pub max_stride: u32,
+    /// Vertical skirts conceal cracks between regions of different strides.
+    pub skirt_depth: f32,
+}
+
+/// Terrain detail and visibility settings for a scene containing voxel draws.
+#[derive(Debug, Clone, Copy)]
+pub struct SceneTerrainDetail {
+    pub camera: glam::DVec3,
+    pub lod: PartitionTerrainLod,
+    pub hysteresis: f64,
+    pub radius: Option<f64>,
+}
+
+impl PartitionTerrainLod {
+    fn valid(self) -> bool {
+        self.first_distance.is_finite()
+            && self.first_distance > 0.
+            && self.max_stride.is_power_of_two()
+            && self.max_stride <= 64
+            && self.skirt_depth.is_finite()
+            && self.skirt_depth > 0.
+    }
+
+    fn stride(
+        self,
+        region: &gv_terrain::TerrainRegion,
+        camera: glam::DVec3,
+        previous: Option<u32>,
+        hysteresis: f64,
+    ) -> u32 {
+        let span = f64::from(region.resolution.x - 1);
+        let x = f64::from(region.id.0.x) * span;
+        let z = f64::from(region.id.0.y) * span;
+        let dx = (x - camera.x).max(0.).max(camera.x - x - span);
+        let dz = (z - camera.z).max(0.).max(camera.z - z - span);
+        let distance = dx.hypot(dz);
+        let span_samples = region.resolution.x - 1;
+        let mut stride = previous
+            .filter(|&s| s.is_power_of_two() && s <= self.max_stride && span_samples.is_multiple_of(s))
+            .unwrap_or(1);
+        while stride > 1 {
+            let boundary = self.first_distance * f64::from(stride / 2);
+            if distance >= boundary * (1. - hysteresis) {
+                break;
+            }
+            stride /= 2;
+        }
+        while stride < self.max_stride && span_samples.is_multiple_of(stride * 2) {
+            let boundary = self.first_distance * f64::from(stride);
+            if distance < boundary * (1. + hysteresis) {
+                break;
+            }
+            stride *= 2;
+        }
+        stride
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct SceneUpdate {
+    pub rebuilt: bool,
+    /// The scene submitted a full batch instead of updating existing ranges.
+    /// The renderer may still reuse buffer allocations and index data.
+    pub full_upload: bool,
+    /// Bytes submitted for a full batch, including previous positions.
+    pub full_upload_bytes: usize,
+    /// Vertex and index payload bytes submitted through in-place updates.
+    /// Deferred previous-position writes after rendering are excluded.
+    pub partial_upload_bytes: usize,
+    /// Vertex ranges were written into the existing batch allocation.
+    pub vertex_update: bool,
+    /// Triangle indices were updated in place.
+    pub index_update: bool,
+    pub instances: usize,
+    pub rejected: Vec<String>,
+}
+
+/// Owns the forward renderer's mesh batch. Use one instance per renderer.
+#[derive(Default)]
+pub struct PartitionScene {
+    stream_id: Option<u64>,
+    hierarchy: gv_ecs::hierarchy::HierarchyCache,
+    cache: HashMap<String, CachedMesh>,
+    instance_vertices: HashMap<Entity, CachedInstance>,
+    instance_bytes: usize,
+    instance_budget: Option<usize>,
+    instance_clock: u64,
+    rejected: HashSet<String>,
+    previous: Option<Vec<(Entity, Transform, String, bool)>>,
+    terrain_key: Option<u64>,
+    geometry_key: Option<u64>,
+    terrain_strides: HashMap<gv_terrain::RegionId, u32>,
+    terrain_meshes: HashMap<gv_terrain::RegionId, CachedTerrainMesh>,
+    terrain_bounds: HashMap<gv_terrain::RegionId, (u64, Option<gv_terrain::TerrainBounds>)>,
+    terrain_frustum: Option<[glam::DVec4; 6]>,
+    terrain_bytes: usize,
+    terrain_budget: Option<usize>,
+    terrain_clock: u64,
+    lod_update_interval: Option<u32>,
+    lod_tick: u64,
+    last_lod_camera: Option<glam::DVec3>,
+    batch_snapshot: Option<SceneBatchSnapshot>,
+    geometry_spans: Vec<GeometrySpan>,
+    snapshot_budget: Option<usize>,
+}
+
+fn upload_texture(renderer: &ForwardRenderer, source: &MaterialTexture) -> Result<MeshTexture, GpuError> {
+    let [address_mode_u, address_mode_v] = source.wrap.map(|mode| match mode {
+        Wrap::Repeat => wgpu::AddressMode::Repeat,
+        Wrap::Mirror => wgpu::AddressMode::MirrorRepeat,
+        Wrap::Clamp => wgpu::AddressMode::ClampToEdge,
+    });
+    let filter = |linear| if linear { wgpu::FilterMode::Linear } else { wgpu::FilterMode::Nearest };
+    let sampler = wgpu::SamplerDescriptor {
+        address_mode_u,
+        address_mode_v,
+        min_filter: filter(source.linear_min),
+        mag_filter: filter(source.linear_mag),
+        mipmap_filter: if source.linear_mip == Some(true) {
+            wgpu::MipmapFilterMode::Linear
+        } else {
+            wgpu::MipmapFilterMode::Nearest
+        },
+        lod_max_clamp: if source.linear_mip.is_some() { 32. } else { 0. },
+        ..Default::default()
+    };
+    if source.srgb {
+        renderer.create_mesh_texture(source.size, &source.rgba, &sampler)
+    } else {
+        renderer.create_material_data_texture(source.size, &source.rgba, &sampler)
+    }
+}
+
+impl CachedMesh {
+    fn load(renderer: &ForwardRenderer, name: &str, bytes: &[u8]) -> Result<Self, GpuError> {
+        let mesh = if name.ends_with(".obj") {
+            let source = std::str::from_utf8(bytes).map_err(|_| GpuError::Frame("invalid OBJ encoding"))?;
+            gv_assets::mesh::import_obj(source).map_err(|_| GpuError::Frame("invalid OBJ mesh"))?
+        } else if name.ends_with(".glb") || name.ends_with(".gltf") {
+            gv_assets::gltf_mesh::import_gltf(bytes).map_err(|_| GpuError::Frame("invalid embedded glTF mesh"))?
+        } else {
+            return Err(GpuError::Frame("unsupported streamed mesh format"));
+        };
+        let mut textures = HashMap::new();
+        for section in &mesh.sections {
+            for source in [
+                &section.base_color,
+                &section.metallic_roughness,
+                &section.emissive,
+                &section.normal_map,
+                &section.ambient_occlusion,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let key = Arc::as_ptr(source) as usize;
+                if let std::collections::hash_map::Entry::Vacant(entry) = textures.entry(key) {
+                    entry.insert(upload_texture(renderer, source)?);
+                }
+            }
+        }
+        Ok(Self { mesh, textures })
+    }
+
+    fn texture(&self, source: &Option<Arc<MaterialTexture>>) -> Option<MeshTexture> {
+        source.as_ref().and_then(|s| self.textures.get(&(Arc::as_ptr(s) as usize))).cloned()
+    }
+}
+
+/// Build forward vertices and indices for a sampled terrain region.
+/// Coarse quads containing holes are omitted. Positive skirt depth adds
+/// boundary skirts. Positions are relative to the supplied world origin.
+pub fn build_partition_terrain_mesh(
+    region: &gv_terrain::TerrainRegion,
+    origin: glam::DVec3,
+    stride: u32,
+    skirt: f32,
+) -> Result<(Vec<MeshVertex>, Vec<u32>), GpuError> {
+    let [w, h] = region.resolution.to_array();
+    let count = u64::from(w) * u64::from(h);
+    if !origin.is_finite()
+        || !skirt.is_finite()
+        || skirt < 0.
+        || w < 2
+        || h < 2
+        || w != h
+        || count > 2_000_000
+        || stride == 0
+        || (w - 1) % stride != 0
+        || region.heights.len() != count as usize
+        || region.holes.len() != count as usize
+        || region.heights.iter().any(|v| !v.is_finite())
+    {
+        return Err(GpuError::Frame("invalid streamed terrain"));
+    }
+    let span = f64::from(w - 1);
+    let anchor = glam::DVec3::new(f64::from(region.id.0.x) * span, 0., f64::from(region.id.0.y) * span);
+    let relative = (anchor - origin).as_vec3();
+    if !relative.is_finite() {
+        return Err(GpuError::Frame("invalid terrain position"));
+    }
+    let n = (w - 1) / stride + 1;
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let height = |x: u32, z: u32| region.heights[(z * w + x) as usize];
+    for z in 0..n {
+        for x in 0..n {
+            let sx = x * stride;
+            let sz = z * stride;
+            let x0 = sx.saturating_sub(1);
+            let x1 = (sx + 1).min(w - 1);
+            let z0 = sz.saturating_sub(1);
+            let z1 = (sz + 1).min(h - 1);
+            let dx = (height(x1, sz) - height(x0, sz)) / (x1 - x0) as f32;
+            let dz = (height(sx, z1) - height(sx, z0)) / (z1 - z0) as f32;
+            let position = relative + glam::Vec3::new(sx as f32, height(sx, sz), sz as f32);
+            let normal = glam::Vec3::new(-dx, 1., -dz).normalize_or_zero();
+            if !position.is_finite() || !normal.is_finite() {
+                return Err(GpuError::Frame("invalid terrain vertex"));
+            }
+            vertices.push(MeshVertex {
+                position: position.to_array(),
+                normal: normal.to_array(),
+                material: [0.25, 0.38, 0.18, 0.],
+                alpha: [1., 0.],
+                pbr: [0., 0.9],
+                ..bytemuck::Zeroable::zeroed()
+            });
+        }
+    }
+    let mut edges = Vec::new();
+    for z in 0..n - 1 {
+        for x in 0..n - 1 {
+            let sx = x * stride;
+            let sz = z * stride;
+            if (sz..sz + stride).any(|iz| (sx..sx + stride).any(|ix| region.holes[(iz * w + ix) as usize])) {
+                continue;
+            }
+            let a = z * n + x;
+            let b = a + n;
+            indices.extend([a, b, b + 1, a, b + 1, a + 1]);
+            if skirt > 0. {
+                if x == 0 {
+                    edges.push((a, b));
+                }
+                if x == n - 2 {
+                    edges.push((b + 1, a + 1));
+                }
+                if z == 0 {
+                    edges.push((a + 1, a));
+                }
+                if z == n - 2 {
+                    edges.push((b, b + 1));
+                }
+            }
+        }
+    }
+    for (a, b) in edges {
+        let start = vertices.len() as u32;
+        let va = vertices[a as usize];
+        let vb = vertices[b as usize];
+        let mut low_a = va;
+        let mut low_b = vb;
+        low_a.position[1] -= skirt;
+        low_b.position[1] -= skirt;
+        if !low_a.position[1].is_finite() || !low_b.position[1].is_finite() {
+            return Err(GpuError::Frame("invalid terrain skirt"));
+        }
+        vertices.extend([va, vb, low_a, low_b]);
+        let side = (glam::Vec3::from_array(low_a.position) - glam::Vec3::from_array(va.position))
+            .cross(glam::Vec3::from_array(vb.position) - glam::Vec3::from_array(va.position))
+            .normalize_or_zero()
+            .to_array();
+        for vertex in &mut vertices[start as usize..] {
+            vertex.normal = side;
+        }
+        indices.extend([start, start + 2, start + 1, start + 1, start + 2, start + 3]);
+    }
+    Ok((vertices, indices))
+}
+
+impl PartitionScene {
+    /// Set terrain culling from an origin-relative view-projection matrix.
+    /// The origin must be the same world-space origin used for rendering.
+    pub fn set_terrain_view_projection(&mut self, matrix: glam::Mat4, origin: glam::DVec3) -> Result<(), GpuError> {
+        let planes = gv_render::frustum::Frustum::from_matrix(matrix)
+            .and_then(|frustum| frustum.world_planes(origin))
+            .ok_or(GpuError::Frame("invalid terrain view projection"))?;
+        self.set_terrain_frustum(Some(planes))
+    }
+
+    /// Set inward-facing world-space planes for optional terrain culling.
+    /// A point is inside a plane when dot(normal, point) + d is nonnegative.
+    pub fn set_terrain_frustum(&mut self, planes: Option<[glam::DVec4; 6]>) -> Result<(), GpuError> {
+        if planes
+            .as_ref()
+            .is_some_and(|planes| planes.iter().any(|p| !p.is_finite() || p.truncate().length_squared() == 0.))
+        {
+            return Err(GpuError::Frame("invalid terrain frustum"));
+        }
+        self.terrain_frustum = planes;
+        if planes.is_none() {
+            self.terrain_bounds.clear();
+        }
+        Ok(())
+    }
+
+    /// Rebuild the forward mesh batch when instances or residency change.
+    /// Mesh references whose bytes are not resident are skipped until loaded.
+    pub fn sync(
+        &mut self,
+        renderer: &mut ForwardRenderer,
+        stream: &PartitionStream,
+        world: &World,
+    ) -> Result<SceneUpdate, GpuError> {
+        self.sync_excluding(renderer, stream, world, &HashSet::new())
+    }
+
+    /// Synchronize the forward batch while omitting entities drawn by another pass.
+    /// The exclusion set is reflected in the cached scene signature.
+    pub fn sync_excluding(
+        &mut self,
+        renderer: &mut ForwardRenderer,
+        stream: &PartitionStream,
+        world: &World,
+        excluded: &HashSet<Entity>,
+    ) -> Result<SceneUpdate, GpuError> {
+        self.sync_internal(renderer, stream, world, excluded, None, None, None)
+    }
+
+    /// Draw partition terrain and ECS meshes in the same forward batch.
+    /// The origin must match the one used when synchronizing ECS transforms.
+    pub fn sync_with_terrain(
+        &mut self,
+        renderer: &mut ForwardRenderer,
+        stream: &PartitionStream,
+        world: &World,
+        excluded: &HashSet<Entity>,
+        terrain: &PartitionTerrain,
+        origin: glam::DVec3,
+    ) -> Result<SceneUpdate, GpuError> {
+        if !origin.is_finite() {
+            return Err(GpuError::Frame("invalid terrain origin"));
+        }
+        self.sync_internal(renderer, stream, world, excluded, Some((terrain, origin, None)), None, None)
+    }
+
+    /// Select a sample stride per region using the camera's world position.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_with_terrain_lod(
+        &mut self,
+        renderer: &mut ForwardRenderer,
+        stream: &PartitionStream,
+        world: &World,
+        excluded: &HashSet<Entity>,
+        terrain: &PartitionTerrain,
+        origin: glam::DVec3,
+        camera: glam::DVec3,
+        lod: PartitionTerrainLod,
+    ) -> Result<SceneUpdate, GpuError> {
+        if !origin.is_finite() || !camera.is_finite() || !lod.valid() {
+            return Err(GpuError::Frame("invalid terrain LOD settings"));
+        }
+        self.sync_internal(
+            renderer,
+            stream,
+            world,
+            excluded,
+            Some((terrain, origin, Some((camera, lod, 0.)))),
+            None,
+            None,
+        )
+    }
+
+    /// Use a fractional distance margin around each LOD threshold.
+    /// A margin of 0.1 delays transitions by ten percent in either direction.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_with_terrain_lod_hysteresis(
+        &mut self,
+        renderer: &mut ForwardRenderer,
+        stream: &PartitionStream,
+        world: &World,
+        excluded: &HashSet<Entity>,
+        terrain: &PartitionTerrain,
+        origin: glam::DVec3,
+        camera: glam::DVec3,
+        lod: PartitionTerrainLod,
+        hysteresis: f64,
+    ) -> Result<SceneUpdate, GpuError> {
+        if !origin.is_finite()
+            || !camera.is_finite()
+            || !lod.valid()
+            || !hysteresis.is_finite()
+            || !(0. ..1.).contains(&hysteresis)
+        {
+            return Err(GpuError::Frame("invalid terrain LOD settings"));
+        }
+        self.sync_internal(
+            renderer,
+            stream,
+            world,
+            excluded,
+            Some((terrain, origin, Some((camera, lod, hysteresis)))),
+            None,
+            None,
+        )
+    }
+
+    /// Restrict rendered terrain to regions within a horizontal camera radius.
+    /// Previously visible regions are retained through radius * (1 + hysteresis).
+    /// Streaming and collision residency remain controlled independently.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_with_terrain_lod_range(
+        &mut self,
+        renderer: &mut ForwardRenderer,
+        stream: &PartitionStream,
+        world: &World,
+        excluded: &HashSet<Entity>,
+        terrain: &PartitionTerrain,
+        origin: glam::DVec3,
+        camera: glam::DVec3,
+        lod: PartitionTerrainLod,
+        hysteresis: f64,
+        radius: f64,
+    ) -> Result<SceneUpdate, GpuError> {
+        if !origin.is_finite()
+            || !camera.is_finite()
+            || !lod.valid()
+            || !hysteresis.is_finite()
+            || !(0. ..1.).contains(&hysteresis)
+            || !radius.is_finite()
+            || radius <= 0.
+        {
+            return Err(GpuError::Frame("invalid terrain range settings"));
+        }
+        self.sync_internal(
+            renderer,
+            stream,
+            world,
+            excluded,
+            Some((terrain, origin, Some((camera, lod, hysteresis)))),
+            Some(radius),
+            None,
+        )
+    }
+
+    /// Synchronize immutable prepared batches with terrain detail. Fingerprints
+    /// are reused across frames while the borrowed geometry remains unchanged.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_with_prepared_geometry(
+        &mut self,
+        renderer: &mut ForwardRenderer,
+        stream: &PartitionStream,
+        world: &World,
+        excluded: &HashSet<Entity>,
+        terrain: &PartitionTerrain,
+        origin: glam::DVec3,
+        detail: SceneTerrainDetail,
+        batches: &[PreparedSceneGeometry<'_>],
+    ) -> Result<SceneUpdate, GpuError> {
+        if !origin.is_finite()
+            || !detail.camera.is_finite()
+            || !detail.lod.valid()
+            || !(0. ..1.).contains(&detail.hysteresis)
+            || detail.radius.is_some_and(|r| !r.is_finite() || r <= 0.)
+        {
+            return Err(GpuError::Frame("invalid terrain detail settings"));
+        }
+        let geometry: Vec<_> = batches.iter().map(|batch| batch.0.clone()).collect();
+        self.sync_internal(
+            renderer,
+            stream,
+            world,
+            excluded,
+            Some((terrain, origin, Some((detail.camera, detail.lod, detail.hysteresis)))),
+            detail.radius,
+            Some(&geometry),
+        )
+    }
+
+    /// Combine spline ribbon draws with streamed ECS meshes and optional terrain.
+    pub fn sync_with_paths(
+        &mut self,
+        renderer: &mut ForwardRenderer,
+        stream: &PartitionStream,
+        world: &World,
+        excluded: &HashSet<Entity>,
+        terrain: Option<(&PartitionTerrain, glam::DVec3)>,
+        paths: &crate::path_mesh::PathBatch,
+    ) -> Result<SceneUpdate, GpuError> {
+        if terrain.is_some_and(|(_, origin)| !origin.is_finite()) {
+            return Err(GpuError::Frame("invalid terrain origin"));
+        }
+        let geometry = SceneGeometry {
+            vertices: &paths.vertices,
+            indices: &paths.indices,
+            ranges: paths.paths.clone(),
+            cached_fingerprint: None,
+            cached_index_fingerprint: None,
+        };
+        self.sync_internal(
+            renderer,
+            stream,
+            world,
+            excluded,
+            terrain.map(|(t, o)| (t, o, None)),
+            None,
+            Some(std::slice::from_ref(&geometry)),
+        )
+    }
+
+    /// Combine voxel draws with streamed ECS meshes and optional partition terrain.
+    /// The voxel batch must use the same floating origin as the scene.
+    #[cfg(feature = "voxel-surfaces")]
+    pub fn sync_with_voxels(
+        &mut self,
+        renderer: &mut ForwardRenderer,
+        stream: &PartitionStream,
+        world: &World,
+        excluded: &HashSet<Entity>,
+        terrain: Option<(&PartitionTerrain, glam::DVec3)>,
+        voxels: &crate::voxel_surface::VoxelBatch,
+    ) -> Result<SceneUpdate, GpuError> {
+        if terrain.is_some_and(|(_, origin)| !origin.is_finite()) {
+            return Err(GpuError::Frame("invalid terrain origin"));
+        }
+        let voxels = SceneGeometry {
+            vertices: &voxels.vertices,
+            indices: &voxels.indices,
+            ranges: voxels.chunks.iter().map(|(_, range)| range.clone()).collect(),
+            cached_fingerprint: None,
+            cached_index_fingerprint: None,
+        };
+        let terrain = terrain.map(|(terrain, origin)| (terrain, origin, None));
+        self.sync_internal(renderer, stream, world, excluded, terrain, None, Some(std::slice::from_ref(&voxels)))
+    }
+
+    /// Combine voxel draws with distance-selected terrain and optional range culling.
+    #[cfg(feature = "voxel-surfaces")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_with_voxels_and_terrain_detail(
+        &mut self,
+        renderer: &mut ForwardRenderer,
+        stream: &PartitionStream,
+        world: &World,
+        excluded: &HashSet<Entity>,
+        terrain: &PartitionTerrain,
+        origin: glam::DVec3,
+        detail: SceneTerrainDetail,
+        voxels: &crate::voxel_surface::VoxelBatch,
+    ) -> Result<SceneUpdate, GpuError> {
+        if !origin.is_finite()
+            || !detail.camera.is_finite()
+            || !detail.lod.valid()
+            || !(0. ..1.).contains(&detail.hysteresis)
+            || detail.radius.is_some_and(|r| !r.is_finite() || r <= 0.)
+        {
+            return Err(GpuError::Frame("invalid terrain detail settings"));
+        }
+        let voxels = SceneGeometry {
+            vertices: &voxels.vertices,
+            indices: &voxels.indices,
+            ranges: voxels.chunks.iter().map(|(_, range)| range.clone()).collect(),
+            cached_fingerprint: None,
+            cached_index_fingerprint: None,
+        };
+        self.sync_internal(
+            renderer,
+            stream,
+            world,
+            excluded,
+            Some((terrain, origin, Some((detail.camera, detail.lod, detail.hysteresis)))),
+            detail.radius,
+            Some(std::slice::from_ref(&voxels)),
+        )
+    }
+
+    /// Combine path ribbons, voxel surfaces, ECS meshes and distance-selected
+    /// terrain. Both supplied batches must share the scene's floating origin.
+    #[cfg(feature = "voxel-surfaces")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_with_paths_voxels_and_terrain_detail(
+        &mut self,
+        renderer: &mut ForwardRenderer,
+        stream: &PartitionStream,
+        world: &World,
+        excluded: &HashSet<Entity>,
+        terrain: &PartitionTerrain,
+        origin: glam::DVec3,
+        detail: SceneTerrainDetail,
+        paths: &crate::path_mesh::PathBatch,
+        voxels: &crate::voxel_surface::VoxelBatch,
+    ) -> Result<SceneUpdate, GpuError> {
+        if !origin.is_finite()
+            || !detail.camera.is_finite()
+            || !detail.lod.valid()
+            || !(0. ..1.).contains(&detail.hysteresis)
+            || detail.radius.is_some_and(|r| !r.is_finite() || r <= 0.)
+        {
+            return Err(GpuError::Frame("invalid terrain detail settings"));
+        }
+        let geometry = [
+            SceneGeometry {
+                vertices: &paths.vertices,
+                indices: &paths.indices,
+                ranges: paths.paths.clone(),
+                cached_fingerprint: None,
+                cached_index_fingerprint: None,
+            },
+            SceneGeometry {
+                vertices: &voxels.vertices,
+                indices: &voxels.indices,
+                ranges: voxels.chunks.iter().map(|(_, range)| range.clone()).collect(),
+                cached_fingerprint: None,
+                cached_index_fingerprint: None,
+            },
+        ];
+        self.sync_internal(
+            renderer,
+            stream,
+            world,
+            excluded,
+            Some((terrain, origin, Some((detail.camera, detail.lod, detail.hysteresis)))),
+            detail.radius,
+            Some(&geometry),
+        )
+    }
+
+    fn update_geometry_only(
+        &mut self,
+        renderer: &mut ForwardRenderer,
+        geometry: &[SceneGeometry<'_>],
+        key: Option<u64>,
+        instances: usize,
+    ) -> Result<Option<SceneUpdate>, GpuError> {
+        let Some(snapshot) = self.batch_snapshot.as_ref() else { return Ok(None) };
+        if self.geometry_spans.len() != geometry.len() {
+            return Ok(None);
+        }
+        for (span, batch) in self.geometry_spans.iter().zip(geometry) {
+            if span.vertices.len() != batch.vertices.len()
+                || span.indices.len() != batch.indices.len()
+                || span.ranges != batch.ranges
+            {
+                return Ok(None);
+            }
+            if (span.index_fingerprint != batch.index_fingerprint()
+                && batch.indices.iter().any(|&i| i as usize >= batch.vertices.len()))
+                || (span.fingerprint != batch.fingerprint()
+                    && batch.cached_fingerprint.is_none()
+                    && batch.vertices.iter().flat_map(|v| v.position).any(|v| !v.is_finite()))
+            {
+                return Err(GpuError::Frame("invalid scene geometry index"));
+            }
+        }
+        let mut vertex_updates = Vec::new();
+        let mut index_updates = Vec::new();
+        let mut changed = Vec::new();
+        for (batch_index, (span, batch)) in self.geometry_spans.iter().zip(geometry).enumerate() {
+            let fingerprint = batch.fingerprint();
+            if span.fingerprint == fingerprint {
+                continue;
+            }
+            let old_vertices = &snapshot.vertices[span.vertices.clone()];
+            for range in changed_ranges(batch.vertices, old_vertices).expect("equal vertex counts") {
+                vertex_updates.push((span.vertices.start + range.start, &batch.vertices[range]));
+            }
+            let index_fingerprint = batch.index_fingerprint();
+            if index_fingerprint != span.index_fingerprint {
+                let indices: Vec<_> = batch.indices.iter().map(|i| i + span.vertices.start as u32).collect();
+                for range in changed_index_ranges(&indices, &snapshot.indices[span.indices.clone()])
+                    .expect("equal triangle counts")
+                {
+                    index_updates.push((span.indices.start + range.start, indices[range].to_vec()));
+                }
+            }
+            changed.push((batch_index, fingerprint, index_fingerprint));
+        }
+        let vertex_update = !vertex_updates.is_empty();
+        let index_update = !index_updates.is_empty();
+        let partial_upload_bytes =
+            vertex_updates.iter().map(|(_, vertices)| std::mem::size_of_val(*vertices)).sum::<usize>()
+                + index_updates.iter().map(|(_, indices)| std::mem::size_of_val(indices.as_slice())).sum::<usize>();
+        let updates: Vec<_> = index_updates.iter().map(|(start, indices)| (*start, indices.as_slice())).collect();
+        renderer.update_mesh_index_ranges(&updates)?;
+        renderer.update_mesh_vertex_ranges(&vertex_updates)?;
+        let snapshot = self.batch_snapshot.as_mut().unwrap();
+        for &(start, vertices) in &vertex_updates {
+            snapshot.vertices[start..start + vertices.len()].copy_from_slice(vertices);
+        }
+        for (start, indices) in &index_updates {
+            snapshot.indices[*start..*start + indices.len()].copy_from_slice(indices);
+        }
+        for (batch_index, fingerprint, index_fingerprint) in changed {
+            let span = &mut self.geometry_spans[batch_index];
+            span.fingerprint = fingerprint;
+            span.index_fingerprint = index_fingerprint;
+        }
+        self.geometry_key = key;
+        Ok(Some(SceneUpdate {
+            rebuilt: true,
+            vertex_update,
+            index_update,
+            partial_upload_bytes,
+            instances,
+            rejected: Vec::new(),
+            ..Default::default()
+        }))
+    }
+
+    fn bind_stream(&mut self, id: u64) {
+        if self.stream_id == Some(id) {
+            return;
+        }
+        self.stream_id = Some(id);
+        self.cache.clear();
+        self.rejected.clear();
+        self.instance_vertices.clear();
+        self.instance_bytes = 0;
+        self.previous = None;
+        self.batch_snapshot = None;
+        self.geometry_spans.clear();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sync_internal(
+        &mut self,
+        renderer: &mut ForwardRenderer,
+        stream: &PartitionStream,
+        world: &World,
+        excluded: &HashSet<Entity>,
+        terrain: Option<TerrainSource<'_>>,
+        radius: Option<f64>,
+        voxels: Option<&[SceneGeometry<'_>]>,
+    ) -> Result<SceneUpdate, GpuError> {
+        self.bind_stream(stream.id());
+        let geometry_key = voxels.map(|batches| {
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            for batch in batches {
+                batch.fingerprint().hash(&mut hash);
+            }
+            hash.finish()
+        });
+        let interval = u64::from(self.lod_update_interval.unwrap_or(1));
+        let camera = terrain.and_then(|(_, _, lod)| lod.map(|(camera, settings, _)| (camera, settings)));
+        let camera_jump = camera.is_some_and(|(camera, settings)| {
+            camera_requires_lod_refresh(self.last_lod_camera, camera, settings.first_distance)
+        });
+        self.last_lod_camera = camera.map(|(camera, _)| camera);
+        let update_lod = camera_jump || self.lod_tick.is_multiple_of(interval);
+        self.lod_tick = self.lod_tick.wrapping_add(1);
+        if self.terrain_frustum.is_some() {
+            let mut resident = HashSet::new();
+            if let Some((terrain, _, _)) = terrain {
+                for (region, fingerprint) in terrain.regions_with_fingerprints() {
+                    resident.insert(region.id);
+                    let entry =
+                        self.terrain_bounds.entry(region.id).or_insert_with(|| (fingerprint, region.surface_bounds()));
+                    if entry.0 != fingerprint {
+                        *entry = (fingerprint, region.surface_bounds());
+                    }
+                }
+            }
+            self.terrain_bounds.retain(|id, _| resident.contains(id));
+        }
+        let bounds = &self.terrain_bounds;
+        let frustum = self.terrain_frustum;
+        let previous_strides = &self.terrain_strides;
+        let strides: HashMap<_, _> = terrain
+            .into_iter()
+            .flat_map(|(terrain, _, lod)| {
+                terrain
+                    .regions()
+                    .filter(move |region| {
+                        if let Some(planes) = frustum {
+                            if let Some((_, surface)) = bounds.get(&region.id) {
+                                let skirt = lod.map_or(0., |(_, settings, _)| f64::from(settings.skirt_depth));
+                                if !terrain_in_frustum(*surface, &planes, skirt) {
+                                    return false;
+                                }
+                            }
+                        }
+                        radius.is_none_or(|radius| {
+                            lod.is_some_and(|(camera, _, margin)| {
+                                region_in_range_with_hysteresis(
+                                    region,
+                                    camera,
+                                    radius,
+                                    margin,
+                                    previous_strides.contains_key(&region.id),
+                                )
+                            })
+                        })
+                    })
+                    .map(move |region| {
+                        let stride = lod.map_or(1, |(camera, settings, margin)| {
+                            let previous = previous_strides.get(&region.id).copied();
+                            if !update_lod {
+                                if let Some(stride) = previous.filter(|&s| {
+                                    s <= settings.max_stride && (region.resolution.x - 1).is_multiple_of(s)
+                                }) {
+                                    return stride;
+                                }
+                            }
+                            settings.stride(region, camera, previous, margin)
+                        });
+                        (region.id, stride)
+                    })
+            })
+            .collect();
+        let terrain_key = terrain.map(|(terrain, origin, lod)| {
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            for v in origin.to_array() {
+                v.to_bits().hash(&mut hash);
+            }
+            if let Some((_, settings, _)) = lod {
+                settings.skirt_depth.to_bits().hash(&mut hash);
+            }
+            for (region, fingerprint) in
+                terrain.regions_with_fingerprints().filter(|(r, _)| strides.contains_key(&r.id))
+            {
+                fingerprint.hash(&mut hash);
+                region.id.hash(&mut hash);
+                strides.get(&region.id).hash(&mut hash);
+            }
+            hash.finish()
+        });
+        self.cache.retain(|name, _| stream.asset(name).is_some());
+        self.rejected.retain(|name| stream.asset(name).is_some());
+        let matrices = self.hierarchy.update(world).ok_or(GpuError::Frame("invalid ECS hierarchy"))?;
+        let mut instances = Vec::new();
+        for (entity, _, asset) in world.pairs::<Transform, MeshAsset>() {
+            if excluded.contains(&entity) {
+                continue;
+            }
+            let transform = matrices
+                .get(&entity)
+                .copied()
+                .and_then(gv_ecs::hierarchy::positive_trs)
+                .ok_or(GpuError::Frame("unsupported streamed mesh world transform"))?;
+            instances.push((entity, transform, asset.0.clone(), stream.asset(&asset.0).is_some()));
+        }
+        instances.sort_unstable_by_key(|(entity, _, _, _)| entity.0);
+        if self.previous.as_ref() == Some(&instances)
+            && self.terrain_key == terrain_key
+            && self.geometry_key == geometry_key
+        {
+            return Ok(SceneUpdate { instances: instances.len(), ..Default::default() });
+        }
+        if self.previous.as_ref() == Some(&instances) && self.terrain_key == terrain_key {
+            if let Some(geometry) = voxels {
+                if let Some(update) = self.update_geometry_only(renderer, geometry, geometry_key, instances.len())? {
+                    return Ok(update);
+                }
+            }
+        }
+        let removed: Vec<_> = self.terrain_meshes.keys().filter(|id| !strides.contains_key(id)).copied().collect();
+        for id in removed {
+            self.remove_terrain_mesh(id);
+        }
+        let live_instances: HashSet<_> = instances.iter().map(|(entity, _, _, _)| *entity).collect();
+        let removed: Vec<_> = self.instance_vertices.keys().filter(|e| !live_instances.contains(e)).copied().collect();
+        for entity in removed {
+            self.remove_instance(entity);
+        }
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        let mut draws: Vec<MeshDraw> = Vec::new();
+        let mut rejected = Vec::new();
+        for (entity, transform, name, _) in &instances {
+            let Some(bytes) = stream.asset(name) else { continue };
+            if self.rejected.contains(name) {
+                continue;
+            }
+            if !self.cache.contains_key(name) {
+                match CachedMesh::load(renderer, name, bytes) {
+                    Ok(mesh) => {
+                        self.cache.insert(name.clone(), mesh);
+                    }
+                    Err(_) => {
+                        self.rejected.insert(name.clone());
+                        rejected.push(name.clone());
+                        continue;
+                    }
+                }
+            }
+            if !transform.translation.is_finite()
+                || !transform.rotation.is_finite()
+                || (transform.rotation.length_squared() - 1.).abs() > 0.001
+                || !transform.scale.is_finite()
+                || transform.scale.min_element() <= 0.
+            {
+                return Err(GpuError::Frame("invalid streamed mesh transform"));
+            }
+            let mesh = &self.cache[name].mesh;
+            if vertices.len() + mesh.vertices.len() > 2_000_000 || indices.len() + mesh.indices.len() > 6_000_000 {
+                return Err(GpuError::Frame("streamed mesh batch exceeds renderer limits"));
+            }
+            let offset = vertices.len() as u32;
+            let first = indices.len() as u32;
+            self.instance_clock = self.instance_clock.saturating_add(1);
+            let hit = self
+                .instance_vertices
+                .get(entity)
+                .is_some_and(|entry| entry.name == *name && entry.transform == *transform);
+            if hit {
+                let entry = self.instance_vertices.get_mut(entity).unwrap();
+                entry.last_used = self.instance_clock;
+                vertices.extend_from_slice(&entry.vertices);
+            } else {
+                let mut transformed = Vec::with_capacity(mesh.vertices.len());
+                for v in &mesh.vertices {
+                    let position = transform.translation + transform.rotation * (v.position * transform.scale);
+                    let normal = (transform.rotation * (v.normal / transform.scale)).normalize_or_zero();
+                    if !position.is_finite() || !normal.is_finite() {
+                        return Err(GpuError::Frame("invalid streamed vertex"));
+                    }
+                    transformed.push(MeshVertex {
+                        position: position.to_array(),
+                        normal: normal.to_array(),
+                        material: [v.color.x, v.color.y, v.color.z, 0.],
+                        uv: v.uv.to_array(),
+                        uv_mr: v.uv_mr.to_array(),
+                        uv_emissive: v.uv_emissive.to_array(),
+                        uv_normal: v.uv_normal.to_array(),
+                        uv_occlusion: v.uv_occlusion.to_array(),
+                        map_factors: v.map_factors,
+                        alpha: v.alpha,
+                        double_sided: u32::from(v.double_sided),
+                        emissive: v.emissive.to_array(),
+                        pbr: v.pbr,
+                    });
+                }
+                vertices.extend_from_slice(&transformed);
+                self.remove_instance(*entity);
+                let bytes = std::mem::size_of_val(transformed.as_slice());
+                let budget = self.instance_budget.unwrap_or(64 * 1024 * 1024);
+                if budget > 0 && bytes <= budget {
+                    self.trim_instances(budget - bytes);
+                    self.instance_bytes += bytes;
+                    self.instance_vertices.insert(
+                        *entity,
+                        CachedInstance {
+                            name: name.clone(),
+                            transform: *transform,
+                            vertices: transformed,
+                            last_used: self.instance_clock,
+                        },
+                    );
+                }
+            }
+            let cached = &self.cache[name];
+            let mesh = &cached.mesh;
+            indices.extend(mesh.indices.iter().map(|i| i + offset));
+            if mesh.sections.is_empty() {
+                draws.push(MeshDraw {
+                    indices: first..indices.len() as u32,
+                    base_color: None,
+                    metallic_roughness: None,
+                    emissive: None,
+                    normal_map: None,
+                    ambient_occlusion: None,
+                });
+            } else {
+                for section in &mesh.sections {
+                    draws.push(MeshDraw {
+                        indices: first + section.indices.start..first + section.indices.end,
+                        base_color: cached.texture(&section.base_color),
+                        metallic_roughness: cached.texture(&section.metallic_roughness),
+                        emissive: cached.texture(&section.emissive),
+                        normal_map: cached.texture(&section.normal_map),
+                        ambient_occlusion: cached.texture(&section.ambient_occlusion),
+                    });
+                }
+            }
+        }
+        if let Some((terrain, origin, lod)) = terrain {
+            for region in terrain.regions().filter(|r| strides.contains_key(&r.id)) {
+                let stride = strides[&region.id];
+                let skirt = lod.map_or(0., |(_, settings, _)| settings.skirt_depth);
+                let key = TerrainMeshKey {
+                    fingerprint: terrain
+                        .region_fingerprint(region.id)
+                        .ok_or(GpuError::Frame("missing terrain signature"))?,
+                    origin: origin.to_array().map(f64::to_bits),
+                    stride,
+                    skirt: skirt.to_bits(),
+                };
+                self.terrain_clock = self.terrain_clock.saturating_add(1);
+                let hit = self.terrain_meshes.get(&region.id).is_some_and(|cached| cached.key == key);
+                let uncached;
+                let cached = if hit {
+                    let cached = self.terrain_meshes.get_mut(&region.id).unwrap();
+                    cached.last_used = self.terrain_clock;
+                    &*cached
+                } else {
+                    let (vertices, indices) = build_partition_terrain_mesh(region, origin, stride, skirt)?;
+                    self.remove_terrain_mesh(region.id);
+                    let bytes = std::mem::size_of_val(vertices.as_slice()) + std::mem::size_of_val(indices.as_slice());
+                    let budget = self.terrain_budget.unwrap_or(128 * 1024 * 1024);
+                    let entry = CachedTerrainMesh { key, vertices, indices, last_used: self.terrain_clock };
+                    if budget > 0 && bytes <= budget {
+                        self.trim_terrain_meshes(budget - bytes);
+                        self.terrain_bytes += bytes;
+                        self.terrain_meshes.insert(region.id, entry);
+                        &self.terrain_meshes[&region.id]
+                    } else {
+                        uncached = entry;
+                        &uncached
+                    }
+                };
+                if cached.indices.is_empty() {
+                    continue;
+                }
+                if vertices.len() + cached.vertices.len() > 2_000_000
+                    || indices.len() + cached.indices.len() > 6_000_000
+                {
+                    return Err(GpuError::Frame("streamed terrain exceeds renderer limits"));
+                }
+                let offset = vertices.len() as u32;
+                let first = indices.len() as u32;
+                vertices.extend_from_slice(&cached.vertices);
+                indices.extend(cached.indices.iter().map(|i| i + offset));
+                draws.push(MeshDraw {
+                    indices: first..indices.len() as u32,
+                    base_color: None,
+                    metallic_roughness: None,
+                    emissive: None,
+                    normal_map: None,
+                    ambient_occlusion: None,
+                });
+            }
+        }
+        let mut geometry_spans = Vec::new();
+        for voxels in voxels.into_iter().flatten() {
+            if vertices.len().checked_add(voxels.vertices.len()).is_none_or(|n| n > 2_000_000)
+                || indices.len().checked_add(voxels.indices.len()).is_none_or(|n| n > 6_000_000)
+                || voxels.indices.iter().any(|&i| i as usize >= voxels.vertices.len())
+            {
+                return Err(GpuError::Frame("invalid scene geometry batch"));
+            }
+            let mut cursor = 0;
+            for range in &voxels.ranges {
+                if range.start != cursor
+                    || range.end <= cursor
+                    || range.end as usize > voxels.indices.len()
+                    || !range.end.is_multiple_of(3)
+                {
+                    return Err(GpuError::Frame("invalid scene geometry draw range"));
+                }
+                cursor = range.end;
+            }
+            if cursor as usize != voxels.indices.len() {
+                return Err(GpuError::Frame("incomplete scene geometry draw ranges"));
+            }
+            let base = vertices.len() as u32;
+            let first = indices.len() as u32;
+            vertices.extend_from_slice(voxels.vertices);
+            indices.extend(voxels.indices.iter().map(|i| i + base));
+            for range in &voxels.ranges {
+                draws.push(MeshDraw {
+                    indices: first + range.start..first + range.end,
+                    base_color: None,
+                    metallic_roughness: None,
+                    emissive: None,
+                    normal_map: None,
+                    ambient_occlusion: None,
+                });
+            }
+            geometry_spans.push(GeometrySpan {
+                vertices: base as usize..vertices.len(),
+                indices: first as usize..indices.len(),
+                ranges: voxels.ranges.clone(),
+                fingerprint: voxels.fingerprint(),
+                index_fingerprint: voxels.index_fingerprint(),
+            });
+        }
+        // Transforms may change while the ordered mesh identities and material
+        // bindings remain stable. Verify topology separately before updating.
+        let budget = self.snapshot_budget.unwrap_or(128 * 1024 * 1024);
+        let track_batch = !indices.is_empty()
+            && budget > 0
+            && snapshot_bytes(vertices.capacity(), indices.capacity(), draws.len()).is_some_and(|n| n <= budget);
+        let same_bindings = self.previous.as_ref().is_some_and(|previous| {
+            previous.len() == instances.len()
+                && previous.iter().zip(&instances).all(|((a, _, name_a, resident_a), (b, _, name_b, resident_b))| {
+                    a == b && name_a == name_b && resident_a == resident_b
+                })
+        });
+        let ranges = self
+            .batch_snapshot
+            .as_ref()
+            .filter(|old| track_batch && same_bindings && old.draws.iter().eq(draws.iter().map(|draw| &draw.indices)))
+            .and_then(|old| {
+                Some((changed_ranges(&vertices, &old.vertices)?, changed_index_ranges(&indices, &old.indices)?))
+            });
+        let vertex_update = ranges.as_ref().is_some_and(|(vertices, _)| !vertices.is_empty());
+        let index_update = ranges.as_ref().is_some_and(|(_, indices)| !indices.is_empty());
+        let full_upload = ranges.is_none();
+        let mut full_upload_bytes = 0;
+        let mut partial_upload_bytes = 0;
+        if let Some((ranges, index_ranges)) = ranges {
+            partial_upload_bytes =
+                ranges.iter().map(|range| range.len() * std::mem::size_of::<MeshVertex>()).sum::<usize>()
+                    + index_ranges.iter().map(|range| range.len() * std::mem::size_of::<u32>()).sum::<usize>();
+            let updates: Vec<_> = index_ranges.iter().map(|r| (r.start, &indices[r.clone()])).collect();
+            renderer.update_mesh_index_ranges(&updates)?;
+            let updates: Vec<_> = ranges.iter().map(|r| (r.start, &vertices[r.clone()])).collect();
+            renderer.update_mesh_vertex_ranges(&updates)?;
+            let snapshot = self.batch_snapshot.as_mut().unwrap();
+            snapshot.vertices = vertices;
+            snapshot.indices = indices;
+            if snapshot_bytes(snapshot.vertices.capacity(), snapshot.indices.capacity(), snapshot.draws.capacity())
+                .is_none_or(|bytes| bytes > budget)
+            {
+                self.batch_snapshot = None;
+            }
+        } else {
+            let draw_ranges = if track_batch { draws.iter().map(|d| d.indices.clone()).collect() } else { Vec::new() };
+            let prefix = self.batch_snapshot.as_ref().map_or(0, |old| {
+                old.vertices
+                    .iter()
+                    .zip(&vertices)
+                    .take_while(|(a, b)| bytemuck::bytes_of(*a) == bytemuck::bytes_of(*b))
+                    .count()
+            });
+            full_upload_bytes = renderer.upload_mesh_draws_with_prefix(&vertices, &indices, draws, prefix)?;
+            self.batch_snapshot = track_batch.then_some(SceneBatchSnapshot { vertices, indices, draws: draw_ranges });
+            if self.scene_snapshot_bytes() > budget {
+                self.batch_snapshot = None;
+            }
+        }
+        let count = instances.len();
+        self.previous = Some(instances);
+        self.terrain_key = terrain_key;
+        self.geometry_key = geometry_key;
+        self.geometry_spans = if self.batch_snapshot.is_some() { geometry_spans } else { Vec::new() };
+        self.terrain_strides = strides;
+        Ok(SceneUpdate {
+            rebuilt: true,
+            full_upload,
+            full_upload_bytes,
+            partial_upload_bytes,
+            vertex_update,
+            index_update,
+            instances: count,
+            rejected,
+        })
+    }
+
+    /// Limit retained CPU scene snapshots used for vertex-range updates.
+    /// Zero disables snapshots and forces full uploads on scene changes.
+    pub fn set_scene_snapshot_budget(&mut self, bytes: usize) {
+        self.snapshot_budget = Some(bytes);
+        if self.scene_snapshot_bytes() > bytes || bytes == 0 {
+            self.batch_snapshot = None;
+        }
+    }
+
+    /// Retained vertex, index and draw-range allocation capacity in bytes.
+    pub fn scene_snapshot_bytes(&self) -> usize {
+        self.batch_snapshot
+            .as_ref()
+            .and_then(|s| snapshot_bytes(s.vertices.capacity(), s.indices.capacity(), s.draws.capacity()))
+            .unwrap_or(0)
+    }
+
+    fn remove_terrain_mesh(&mut self, id: gv_terrain::RegionId) {
+        if let Some(entry) = self.terrain_meshes.remove(&id) {
+            self.terrain_bytes -=
+                std::mem::size_of_val(entry.vertices.as_slice()) + std::mem::size_of_val(entry.indices.as_slice());
+        }
+    }
+
+    fn trim_terrain_meshes(&mut self, target: usize) {
+        while self.terrain_bytes > target {
+            let Some((&id, _)) = self.terrain_meshes.iter().min_by_key(|(id, entry)| (entry.last_used, id.0.x, id.0.y))
+            else {
+                break;
+            };
+            self.remove_terrain_mesh(id);
+        }
+    }
+
+    /// Reevaluate existing terrain LODs every `frames` sync calls. New regions
+    /// are evaluated immediately. Camera jumps beyond the first LOD distance
+    /// also force reevaluation. Values are clamped to 1..=60.
+    pub fn set_terrain_lod_update_interval(&mut self, frames: u32) {
+        self.lod_update_interval = Some(frames.clamp(1, 60));
+        self.lod_tick = 0;
+    }
+
+    /// Set the CPU terrain geometry cache budget in bytes. Zero disables caching.
+    pub fn set_terrain_cache_budget(&mut self, bytes: usize) {
+        self.terrain_budget = Some(bytes);
+        self.trim_terrain_meshes(bytes);
+        if bytes == 0 {
+            self.terrain_meshes.clear();
+        }
+    }
+
+    /// Cached terrain vertex and index payload bytes.
+    pub fn terrain_cache_bytes(&self) -> usize {
+        self.terrain_bytes
+    }
+
+    fn remove_instance(&mut self, entity: Entity) {
+        if let Some(entry) = self.instance_vertices.remove(&entity) {
+            self.instance_bytes -= std::mem::size_of_val(entry.vertices.as_slice());
+        }
+    }
+
+    fn trim_instances(&mut self, target: usize) {
+        while self.instance_bytes > target {
+            let Some((&entity, _)) =
+                self.instance_vertices.iter().min_by_key(|(entity, entry)| (entry.last_used, entity.0))
+            else {
+                break;
+            };
+            self.remove_instance(entity);
+        }
+    }
+
+    /// Set the CPU transformed-vertex cache budget. Zero disables caching.
+    pub fn set_instance_cache_budget(&mut self, bytes: usize) {
+        self.instance_budget = Some(bytes);
+        self.trim_instances(bytes);
+        if bytes == 0 {
+            self.instance_vertices.clear();
+        }
+    }
+
+    /// Bytes of transformed vertex payload currently cached.
+    pub fn instance_cache_bytes(&self) -> usize {
+        self.instance_bytes
+    }
+
+    /// Release the batch and cached GPU textures before changing renderers.
+    pub fn clear(&mut self, renderer: &mut ForwardRenderer) -> Result<(), GpuError> {
+        renderer.upload_mesh(&[], &[])?;
+        *self = Self::default();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec3;
+    use gv_world::{
+        partition::{Cell, CellManifest, WorldPartition},
+        partition_entities::{encode, EntityRecord, PartitionEntities},
+    };
+    use std::{
+        collections::BTreeMap,
+        time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    };
+
+    #[test]
+    fn switching_streams_invalidates_asset_dependent_scene_state() {
+        let mut scene = PartitionScene::default();
+        scene.bind_stream(1);
+        scene.previous = Some(Vec::new());
+        scene.instance_vertices.insert(
+            Entity(1),
+            CachedInstance {
+                name: "mesh.obj".into(),
+                transform: Transform::default(),
+                vertices: Vec::new(),
+                last_used: 0,
+            },
+        );
+        scene.rejected.insert("broken.obj".into());
+        scene.bind_stream(1);
+        assert!(scene.previous.is_some());
+        assert!(scene.instance_vertices.contains_key(&Entity(1)));
+        scene.bind_stream(2);
+        assert!(scene.previous.is_none());
+        assert!(scene.instance_vertices.is_empty());
+        assert!(scene.rejected.is_empty());
+        assert_eq!(scene.instance_cache_bytes(), 0);
+    }
+
+    #[test]
+    fn terrain_render_radius_uses_region_bounds() {
+        use gv_terrain::{IVec2Compat, RegionId, TerrainRegion};
+        let region = TerrainRegion::new(RegionId(IVec2Compat { x: -1, y: 2 }), glam::UVec2::splat(65));
+        assert!(region_in_range(&region, glam::DVec3::new(0., 1000., 160.), 0.));
+        assert!(region_in_range(&region, glam::DVec3::new(3., 0., 124.), 5.));
+        assert!(!region_in_range(&region, glam::DVec3::new(4., 0., 124.), 5.));
+    }
+
+    #[test]
+    fn prepared_geometry_distinguishes_vertex_and_index_changes() {
+        let vertices = vec![<MeshVertex as bytemuck::Zeroable>::zeroed(); 3];
+        let mut moved = vertices.clone();
+        moved[0].position[0] = 1.;
+        let indices = [0, 1, 2];
+        let reversed = [2, 1, 0];
+        let make = |v, i| PreparedSceneGeometry::new(v, i, std::iter::once(0..3).collect()).unwrap();
+        let a = make(&vertices, &indices);
+        let b = make(&moved, &indices);
+        let c = make(&vertices, &reversed);
+        assert_ne!(a.fingerprint(), b.fingerprint());
+        assert_eq!(a.0.index_fingerprint(), b.0.index_fingerprint());
+        assert_ne!(a.0.index_fingerprint(), c.0.index_fingerprint());
+    }
+
+    #[test]
+    fn index_ranges_are_triangle_aligned() {
+        let old = vec![0; 90];
+        let mut new = old.clone();
+        new[1] = 1;
+        new[9] = 2;
+        new[84] = 3;
+        assert_eq!(changed_index_ranges(&new, &old).unwrap(), vec![0..12, 84..87]);
+        assert!(changed_index_ranges(&new[..87], &old).is_none());
+    }
+
+    #[test]
+    fn snapshot_budget_calculation_is_checked() {
+        assert_eq!(
+            snapshot_bytes(2, 3, 1),
+            Some(
+                2 * std::mem::size_of::<MeshVertex>()
+                    + 3 * std::mem::size_of::<u32>()
+                    + std::mem::size_of::<std::ops::Range<u32>>()
+            )
+        );
+        assert!(snapshot_bytes(usize::MAX, 1, 1).is_none());
+    }
+
+    #[test]
+    fn terrain_cache_budget_accounts_for_vertices_and_indices() {
+        use gv_terrain::{IVec2Compat, RegionId};
+        let mut scene = PartitionScene::default();
+        let vertex: MeshVertex = bytemuck::Zeroable::zeroed();
+        let size = std::mem::size_of::<MeshVertex>() + 3 * std::mem::size_of::<u32>();
+        let key = TerrainMeshKey { fingerprint: 1, origin: [0; 3], stride: 1, skirt: 0 };
+        let a = RegionId(IVec2Compat { x: 0, y: 0 });
+        let b = RegionId(IVec2Compat { x: 1, y: 0 });
+        for (id, last_used) in [(a, 1), (b, 2)] {
+            scene
+                .terrain_meshes
+                .insert(id, CachedTerrainMesh { key, vertices: vec![vertex], indices: vec![0; 3], last_used });
+            scene.terrain_bytes += size;
+        }
+        scene.set_terrain_cache_budget(size);
+        assert!(!scene.terrain_meshes.contains_key(&a));
+        assert!(scene.terrain_meshes.contains_key(&b));
+        assert_eq!(scene.terrain_cache_bytes(), size);
+        scene.set_terrain_cache_budget(0);
+        assert!(scene.terrain_meshes.is_empty());
+        assert_eq!(scene.terrain_cache_bytes(), 0);
+    }
+
+    #[test]
+    fn instance_cache_budget_evicts_least_recently_used() {
+        let mut world = World::new();
+        let a = world.spawn();
+        let b = world.spawn();
+        let mut scene = PartitionScene::default();
+        let size = std::mem::size_of::<MeshVertex>();
+        scene.set_instance_cache_budget(size * 2);
+        let transform = Transform::default();
+        let vertex: MeshVertex = bytemuck::Zeroable::zeroed();
+        for entity in [a, b] {
+            scene.instance_clock += 1;
+            scene.instance_vertices.insert(
+                entity,
+                CachedInstance {
+                    name: "mesh".into(),
+                    transform,
+                    vertices: vec![vertex],
+                    last_used: scene.instance_clock,
+                },
+            );
+            scene.instance_bytes += size;
+        }
+        scene.set_instance_cache_budget(size);
+        assert!(scene.instance_vertices.contains_key(&b));
+        assert!(!scene.instance_vertices.contains_key(&a));
+        assert_eq!(scene.instance_cache_bytes(), size);
+        scene.set_instance_cache_budget(0);
+        assert!(scene.instance_vertices.is_empty());
+        assert_eq!(scene.instance_cache_bytes(), 0);
+    }
+
+    #[test]
+    fn changed_vertex_ranges_coalesce_and_validate_lengths() {
+        let vertex: MeshVertex = bytemuck::Zeroable::zeroed();
+        let old = vec![vertex; 100];
+        let mut new = old.clone();
+        assert!(changed_ranges(&new, &old).unwrap().is_empty());
+        new[1].position[0] = 1.;
+        new[20].position[0] = 2.;
+        new[80].position[0] = 3.;
+        assert_eq!(changed_ranges(&new, &old).unwrap(), vec![1..21, 80..81]);
+        assert!(changed_ranges(&new[..99], &old).is_none());
+        let mut boundary = old.clone();
+        boundary[63].position[0] = 1.;
+        boundary[64].position[0] = 1.;
+        boundary[99].position[0] = 1.;
+        assert_eq!(changed_ranges(&boundary, &old).unwrap(), vec![63..65, 99..100]);
+    }
+
+    #[test]
+    fn camera_jump_forces_lod_refresh() {
+        let previous = Some(glam::DVec3::ZERO);
+        assert!(camera_requires_lod_refresh(None, glam::DVec3::ZERO, 10.));
+        assert!(!camera_requires_lod_refresh(previous, glam::DVec3::new(10., 0., 0.), 10.));
+        assert!(camera_requires_lod_refresh(previous, glam::DVec3::new(0., 11., 0.), 10.));
+    }
+
+    #[test]
+    fn terrain_frustum_keeps_skirts_and_rejects_invalid_settings() {
+        let bounds = gv_terrain::TerrainBounds { min: glam::DVec3::ZERO, max: glam::DVec3::ONE };
+        let mut planes = [glam::DVec4::new(0., -1., 0., -0.5); 6];
+        assert!(!terrain_in_frustum(Some(bounds), &planes, 0.));
+        assert!(terrain_in_frustum(Some(bounds), &planes, 1.));
+        assert!(!terrain_in_frustum(None, &planes, 1.));
+        let mut scene = PartitionScene::default();
+        scene.set_terrain_frustum(Some(planes)).unwrap();
+        planes[0] = glam::DVec4::ZERO;
+        assert!(scene.set_terrain_frustum(Some(planes)).is_err());
+        let origin = glam::DVec3::new(1000., 10., -2000.);
+        scene.set_terrain_view_projection(glam::Mat4::IDENTITY, origin).unwrap();
+        let translated = scene.terrain_frustum.unwrap();
+        let point = origin + glam::DVec3::new(0., 0., 0.5);
+        assert!(translated.iter().all(|p| p.truncate().dot(point) + p.w >= 0.));
+        assert!(scene.set_terrain_view_projection(glam::Mat4::ZERO, origin).is_err());
+        assert_eq!(scene.terrain_frustum, Some(translated));
+        scene.set_terrain_frustum(None).unwrap();
+    }
+
+    #[test]
+    fn terrain_range_retains_visible_regions_near_boundary() {
+        let region = gv_terrain::TerrainRegion::new(
+            gv_terrain::RegionId(gv_terrain::IVec2Compat { x: 0, y: 0 }),
+            glam::UVec2::splat(65),
+        );
+        let camera = glam::DVec3::new(130., 0., 32.);
+        assert!(!region_in_range_with_hysteresis(&region, camera, 64., 0.1, false));
+        assert!(region_in_range_with_hysteresis(&region, camera, 64., 0.1, true));
+        assert!(!region_in_range_with_hysteresis(&region, camera, 64., 0., true));
+        assert!(!region_in_range_with_hysteresis(&region, glam::DVec3::new(140., 0., 32.), 64., 0.1, true));
+    }
+
+    #[test]
+    fn terrain_lod_hysteresis_avoids_threshold_churn() {
+        use gv_terrain::{IVec2Compat, RegionId, TerrainRegion};
+        let region = TerrainRegion::new(RegionId(IVec2Compat { x: 0, y: 0 }), glam::UVec2::splat(5));
+        let lod = PartitionTerrainLod { first_distance: 10., max_stride: 4, skirt_depth: 2. };
+        let at = |distance| glam::DVec3::new(4. + distance, 0., 0.);
+        assert_eq!(lod.stride(&region, at(10.5), Some(1), 0.1), 1);
+        assert_eq!(lod.stride(&region, at(11.1), Some(1), 0.1), 2);
+        assert_eq!(lod.stride(&region, at(9.5), Some(2), 0.1), 2);
+        assert_eq!(lod.stride(&region, at(8.9), Some(2), 0.1), 1);
+        assert_eq!(lod.stride(&region, at(50.), Some(1), 0.1), 4);
+        assert_eq!(lod.stride(&region, at(0.), Some(4), 0.1), 1);
+        assert_eq!(lod.stride(&region, at(10.), None, 0.), 2);
+    }
+
+    #[test]
+    fn terrain_lod_selects_strides_and_preserves_holes() {
+        use gv_terrain::{IVec2Compat, RegionId, TerrainRegion};
+        let mut region = TerrainRegion::new(RegionId(IVec2Compat { x: 0, y: 0 }), glam::UVec2::splat(5));
+        let lod = PartitionTerrainLod { first_distance: 10., max_stride: 4, skirt_depth: 2. };
+        assert!(lod.valid());
+        assert_eq!(lod.stride(&region, glam::DVec3::ZERO, None, 0.), 1);
+        assert_eq!(lod.stride(&region, glam::DVec3::new(16., 0., 0.), None, 0.), 2);
+        assert_eq!(lod.stride(&region, glam::DVec3::new(30., 0., 0.), None, 0.), 4);
+        let (fine, fine_indices) = build_partition_terrain_mesh(&region, glam::DVec3::ZERO, 1, 0.).unwrap();
+        assert_eq!((fine.len(), fine_indices.len()), (25, 96));
+        let (coarse, coarse_indices) = build_partition_terrain_mesh(&region, glam::DVec3::ZERO, 2, 2.).unwrap();
+        assert_eq!((coarse.len(), coarse_indices.len()), (41, 72));
+        region.holes[1] = true;
+        let (_, indices) = build_partition_terrain_mesh(&region, glam::DVec3::ZERO, 2, 0.).unwrap();
+        assert_eq!(indices.len(), 18);
+        assert!(build_partition_terrain_mesh(&region, glam::DVec3::ZERO, 3, 0.).is_err());
+        assert!(!PartitionTerrainLod { max_stride: 3, ..lod }.valid());
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn streamed_terrain_shares_scene_batch_and_rebuilds_on_origin_change() {
+        use gv_terrain::{region_codec, IVec2Compat, RegionId, TerrainRegion};
+        use gv_world::partition_terrain::PartitionTerrain;
+        let path = std::env::temp_dir().join(format!(
+            "gv-terrain-scene-{}-{}.pack",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let region = TerrainRegion::new(RegionId(IVec2Compat { x: 0, y: 0 }), glam::UVec2::splat(3));
+        let pack = gv_assets::stream_pack::encode(&BTreeMap::from([(
+            "terrain".into(),
+            region_codec::encode(&region).unwrap(),
+        )]))
+        .unwrap();
+        std::fs::write(&path, pack).unwrap();
+        let cell = Cell { x: 0, z: 0 };
+        let partition = WorldPartition::new(
+            glam::DVec2::ZERO,
+            2.,
+            vec![(cell, CellManifest { assets: vec!["terrain".into()], ..Default::default() })],
+        )
+        .unwrap();
+        let mut stream = PartitionStream::new(partition, path.clone(), 1, 1, 1024, 512).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while stream.asset("terrain").is_none() {
+            assert!(Instant::now() < deadline);
+            stream.update(&[cell], 1, 1).unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut terrain = PartitionTerrain::new(3).unwrap();
+        assert_eq!(terrain.sync(&stream, 1).activated.len(), 1);
+        let gpu = crate::GpuContext::headless().unwrap();
+        let mut renderer = ForwardRenderer::new(gpu, wgpu::TextureFormat::Rgba8Unorm, 64, 64).unwrap();
+        let mut scene = PartitionScene::default();
+        let mut world = World::new();
+        let excluded = HashSet::new();
+        let origin = glam::DVec3::ZERO;
+        let initial = scene.sync_with_terrain(&mut renderer, &stream, &world, &excluded, &terrain, origin).unwrap();
+        assert!(initial.rebuilt && initial.full_upload);
+        {
+            use crate::path_mesh::PathBatch;
+            use crate::terrain_mesh::TerrainMaterial;
+            use glam::DVec2;
+            use gv_terrain::spline::{ribbon, Bezier};
+            let path = Bezier { points: [DVec2::ZERO, DVec2::X, DVec2::X * 2., DVec2::X * 3.], width: [2., 2.] };
+            let ribbon = ribbon(path, 1., origin, |_, _| 0.).unwrap();
+            let material = TerrainMaterial { color: [0.3; 3], metallic: 0., roughness: 0.9 };
+            let batch = PathBatch::build(&[ribbon], material, 2.).unwrap();
+            let sync = |scene: &mut PartitionScene, renderer: &mut ForwardRenderer| {
+                scene.sync_with_paths(renderer, &stream, &world, &excluded, Some((&terrain, origin)), &batch).unwrap()
+            };
+            assert!(sync(&mut scene, &mut renderer).rebuilt);
+            assert!(!sync(&mut scene, &mut renderer).rebuilt);
+            assert!(
+                scene.sync_with_terrain(&mut renderer, &stream, &world, &excluded, &terrain, origin).unwrap().rebuilt
+            );
+        }
+        assert!(!scene.sync_with_terrain(&mut renderer, &stream, &world, &excluded, &terrain, origin).unwrap().rebuilt);
+        let shifted =
+            scene.sync_with_terrain(&mut renderer, &stream, &world, &excluded, &terrain, glam::DVec3::X).unwrap();
+        assert!(shifted.rebuilt && shifted.vertex_update);
+        let restored = scene.sync_with_terrain(&mut renderer, &stream, &world, &excluded, &terrain, origin).unwrap();
+        assert!(restored.rebuilt && restored.vertex_update);
+        let region_id = terrain.regions().next().unwrap().id;
+        let cached_ptr = scene.terrain_meshes[&region_id].vertices.as_ptr();
+        let entity = world.spawn();
+        world.insert(entity, Transform::default());
+        world.insert(entity, MeshAsset("missing.obj".into()));
+        assert!(scene.sync_with_terrain(&mut renderer, &stream, &world, &excluded, &terrain, origin).unwrap().rebuilt);
+        assert_eq!(scene.terrain_meshes[&region_id].vertices.as_ptr(), cached_ptr);
+        world.despawn(entity);
+
+        assert!(
+            scene
+                .sync_with_terrain(&mut renderer, &stream, &world, &excluded, &terrain, glam::DVec3::X)
+                .unwrap()
+                .rebuilt
+        );
+        let lod = PartitionTerrainLod { first_distance: 10., max_stride: 2, skirt_depth: 1. };
+        let sync_lod = |scene: &mut PartitionScene, renderer: &mut ForwardRenderer, x: f64| {
+            scene
+                .sync_with_terrain_lod_hysteresis(
+                    renderer,
+                    &stream,
+                    &world,
+                    &excluded,
+                    &terrain,
+                    origin,
+                    glam::DVec3::new(x, 0., 0.),
+                    lod,
+                    0.1,
+                )
+                .unwrap()
+                .rebuilt
+        };
+        assert!(sync_lod(&mut scene, &mut renderer, 0.));
+        assert!(!sync_lod(&mut scene, &mut renderer, 12.5));
+        assert!(sync_lod(&mut scene, &mut renderer, 13.1));
+        assert!(!sync_lod(&mut scene, &mut renderer, 11.5));
+        assert!(sync_lod(&mut scene, &mut renderer, 10.9));
+        scene.set_terrain_lod_update_interval(3);
+        sync_lod(&mut scene, &mut renderer, 9.9);
+        let initial_stride = scene.terrain_strides[&region_id];
+        sync_lod(&mut scene, &mut renderer, 13.1);
+        sync_lod(&mut scene, &mut renderer, 13.1);
+        assert_eq!(scene.terrain_strides[&region_id], initial_stride);
+        sync_lod(&mut scene, &mut renderer, 13.1);
+        assert!(scene.terrain_strides[&region_id] > initial_stride);
+        sync_lod(&mut scene, &mut renderer, 0.);
+        assert_eq!(scene.terrain_strides[&region_id], initial_stride);
+        scene.set_terrain_lod_update_interval(1);
+        assert!(scene.scene_snapshot_bytes() > 0);
+        scene.set_scene_snapshot_budget(0);
+        assert_eq!(scene.scene_snapshot_bytes(), 0);
+        let full =
+            scene.sync_with_terrain(&mut renderer, &stream, &world, &excluded, &terrain, glam::DVec3::X).unwrap();
+        assert!(full.rebuilt && !full.vertex_update);
+        scene.set_scene_snapshot_budget(128 * 1024 * 1024);
+        let restored = scene.sync_with_terrain(&mut renderer, &stream, &world, &excluded, &terrain, origin).unwrap();
+        assert!(restored.rebuilt && !restored.vertex_update);
+        assert!(scene.scene_snapshot_bytes() > 0);
+        scene.set_terrain_cache_budget(0);
+        assert_eq!(scene.terrain_cache_bytes(), 0);
+        assert!(
+            scene
+                .sync_with_terrain(&mut renderer, &stream, &world, &excluded, &terrain, glam::DVec3::X)
+                .unwrap()
+                .rebuilt
+        );
+        assert_eq!(scene.terrain_cache_bytes(), 0);
+        scene.clear(&mut renderer).unwrap();
+        drop(stream);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn streamed_mesh_reaches_forward_renderer() {
+        use gv_render::{Camera, RenderBackend, RenderGraph};
+        use wgpu::*;
+        let path = std::env::temp_dir().join(format!(
+            "gv-scene-{}-{}.pack",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let record = EntityRecord {
+            id: 1,
+            position: glam::DVec3::ZERO,
+            rotation: glam::Quat::IDENTITY,
+            scale: Vec3::ONE,
+            mesh: Some("triangle.obj".into()),
+        };
+        let region = gv_terrain::TerrainRegion::new(
+            gv_terrain::RegionId(gv_terrain::IVec2Compat { x: 10, y: 10 }),
+            glam::UVec2::splat(3),
+        );
+        let pack = gv_assets::stream_pack::encode(&BTreeMap::from([
+            ("terrain".into(), gv_terrain::region_codec::encode(&region).unwrap()),
+            ("entities".into(), encode(&[record]).unwrap()),
+            ("triangle.obj".into(), b"v -0.8 -0.8 0.5\nv 0.8 -0.8 0.5\nv 0 0.8 0.5\nf 1 2 3\n".to_vec()),
+        ]))
+        .unwrap();
+        std::fs::write(&path, pack).unwrap();
+        let cell = Cell { x: 0, z: 0 };
+        let partition = WorldPartition::new(
+            glam::DVec2::ZERO,
+            64.,
+            vec![(
+                cell,
+                CellManifest {
+                    assets: vec!["entities".into(), "triangle.obj".into(), "terrain".into()],
+                    ..Default::default()
+                },
+            )],
+        )
+        .unwrap();
+        let mut stream = PartitionStream::new(partition, path.clone(), 1, 3, 4096, 2048).unwrap();
+        let mut world = World::new();
+        let mut entities = PartitionEntities::default();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while stream.asset("triangle.obj").is_none()
+            || stream.asset("entities").is_none()
+            || stream.asset("terrain").is_none()
+        {
+            assert!(Instant::now() < deadline);
+            stream.update(&[cell], 3, 3).unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(entities.sync(&stream, &mut world, glam::DVec3::ZERO, 1).unwrap().spawned, 1);
+        let gpu = crate::GpuContext::headless().unwrap();
+        let mut renderer = ForwardRenderer::new(gpu, TextureFormat::Rgba8Unorm, 64, 64).unwrap();
+        let mut scene = PartitionScene::default();
+        assert!(scene.sync(&mut renderer, &stream, &world).unwrap().rebuilt);
+        assert!(!scene.sync(&mut renderer, &stream, &world).unwrap().rebuilt);
+        let entity = entities.entity(1).unwrap();
+        let cached_ptr = scene.instance_vertices[&entity].vertices.as_ptr();
+        let mut terrain = gv_world::partition_terrain::PartitionTerrain::new(3).unwrap();
+        assert_eq!(terrain.sync(&stream, 1).activated.len(), 1);
+        let excluded = HashSet::new();
+        let origin = glam::DVec3::ZERO;
+        assert!(scene.sync_with_terrain(&mut renderer, &stream, &world, &excluded, &terrain, origin).unwrap().rebuilt);
+        #[cfg(feature = "voxel-surfaces")]
+        {
+            use crate::voxel_surface::{VoxelBatch, VoxelMaterial};
+            use gv_voxel::surface::{LodChunk, SurfaceMesh};
+            let chunk = LodChunk { origin: glam::I64Vec3::ZERO, level: 0 };
+            let mesh =
+                SurfaceMesh { positions: vec![[0., 0., 0.], [0., 0., 1.], [1., 0., 0.]], indices: vec![0, 1, 2] };
+            let material = VoxelMaterial { color: [0.5; 3], metallic: 0., roughness: 0.8, uv_meters: 4. };
+            let mut batch = VoxelBatch::build(&[(chunk, mesh)], origin, material).unwrap();
+            let sync = |scene: &mut PartitionScene,
+                        renderer: &mut ForwardRenderer,
+                        batch: &crate::voxel_surface::VoxelBatch| {
+                scene.sync_with_voxels(renderer, &stream, &world, &excluded, Some((&terrain, origin)), batch).unwrap()
+            };
+            assert!(sync(&mut scene, &mut renderer, &batch).rebuilt);
+            assert!(!sync(&mut scene, &mut renderer, &batch).rebuilt);
+            batch.vertices[0].position[1] += 0.1;
+            let changed = sync(&mut scene, &mut renderer, &batch);
+            assert!(changed.rebuilt && changed.vertex_update && !changed.full_upload);
+            assert!(changed.partial_upload_bytes >= std::mem::size_of::<MeshVertex>());
+            assert_eq!(changed.full_upload_bytes, 0);
+            batch.indices.swap(0, 1);
+            let topology = sync(&mut scene, &mut renderer, &batch);
+            assert!(topology.rebuilt && !topology.vertex_update && topology.index_update);
+            assert_eq!(topology.partial_upload_bytes, 3 * std::mem::size_of::<u32>());
+            let detail = SceneTerrainDetail {
+                camera: origin,
+                lod: PartitionTerrainLod { first_distance: 16., max_stride: 2, skirt_depth: 1. },
+                hysteresis: 0.1,
+                radius: Some(1000.),
+            };
+            let path = gv_terrain::spline::Bezier {
+                points: [glam::DVec2::ZERO, glam::DVec2::X, glam::DVec2::X * 2., glam::DVec2::X * 3.],
+                width: [2., 2.],
+            };
+            let ribbon = gv_terrain::spline::ribbon(path, 1., origin, |_, _| 0.).unwrap();
+            let paths = crate::path_mesh::PathBatch::build(
+                &[ribbon],
+                crate::terrain_mesh::TerrainMaterial { color: [0.3; 3], metallic: 0., roughness: 0.9 },
+                2.,
+            )
+            .unwrap();
+            let combined = |scene: &mut PartitionScene, renderer: &mut ForwardRenderer| {
+                scene
+                    .sync_with_paths_voxels_and_terrain_detail(
+                        renderer, &stream, &world, &excluded, &terrain, origin, detail, &paths, &batch,
+                    )
+                    .unwrap()
+            };
+            assert!(combined(&mut scene, &mut renderer).rebuilt);
+            assert!(!combined(&mut scene, &mut renderer).rebuilt);
+            let prepared = [
+                PreparedSceneGeometry::new(&paths.vertices, &paths.indices, paths.paths.clone()).unwrap(),
+                PreparedSceneGeometry::new(
+                    &batch.vertices,
+                    &batch.indices,
+                    batch.chunks.iter().map(|(_, r)| r.clone()).collect(),
+                )
+                .unwrap(),
+            ];
+            let reused = scene
+                .sync_with_prepared_geometry(
+                    &mut renderer,
+                    &stream,
+                    &world,
+                    &excluded,
+                    &terrain,
+                    origin,
+                    detail,
+                    &prepared,
+                )
+                .unwrap();
+            assert!(!reused.rebuilt);
+            let detailed = |scene: &mut PartitionScene, renderer: &mut ForwardRenderer, detail| {
+                scene.sync_with_voxels_and_terrain_detail(
+                    renderer, &stream, &world, &excluded, &terrain, origin, detail, &batch,
+                )
+            };
+            assert!(detailed(&mut scene, &mut renderer, detail).unwrap().rebuilt);
+            assert!(!detailed(&mut scene, &mut renderer, detail).unwrap().rebuilt);
+            assert!(detailed(&mut scene, &mut renderer, SceneTerrainDetail { radius: Some(-1.), ..detail }).is_err());
+            assert!(
+                scene.sync_with_terrain(&mut renderer, &stream, &world, &excluded, &terrain, origin).unwrap().rebuilt
+            );
+        }
+        let shifted =
+            scene.sync_with_terrain(&mut renderer, &stream, &world, &excluded, &terrain, glam::DVec3::X).unwrap();
+        assert!(shifted.vertex_update);
+        assert!(
+            scene.sync_with_terrain(&mut renderer, &stream, &world, &excluded, &terrain, origin).unwrap().vertex_update
+        );
+        assert_eq!(scene.instance_vertices[&entity].vertices.as_ptr(), cached_ptr);
+        world.get_mut::<Transform>(entity).unwrap().translation.x += 0.1;
+        let moved = scene.sync_with_terrain(&mut renderer, &stream, &world, &excluded, &terrain, origin).unwrap();
+        assert!(moved.rebuilt && moved.vertex_update);
+        world.get_mut::<MeshAsset>(entity).unwrap().0 = "missing.obj".into();
+        let changed = scene.sync_with_terrain(&mut renderer, &stream, &world, &excluded, &terrain, origin).unwrap();
+        assert!(changed.rebuilt && !changed.vertex_update);
+        world.get_mut::<MeshAsset>(entity).unwrap().0 = "triangle.obj".into();
+        world.get_mut::<Transform>(entity).unwrap().translation.x -= 0.1;
+        scene.sync_with_terrain(&mut renderer, &stream, &world, &excluded, &terrain, origin).unwrap();
+        let output = renderer.gpu.device.create_texture(&TextureDescriptor {
+            label: None,
+            size: Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = output.create_view(&Default::default());
+        let capture = |renderer: &mut ForwardRenderer| {
+            let mut frame = renderer.frame(&view);
+            frame
+                .begin_frame(Camera { view: glam::Mat4::IDENTITY, projection: glam::Mat4::IDENTITY, position: Vec3::Z })
+                .unwrap();
+            frame.execute(&RenderGraph::forward()).unwrap();
+            frame.end_frame().unwrap();
+            let gpu = &renderer.gpu;
+            let read = gpu.device.create_buffer(&BufferDescriptor {
+                label: None,
+                size: 64 * 256,
+                usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            encoder.copy_texture_to_buffer(
+                output.as_image_copy(),
+                TexelCopyBufferInfo {
+                    buffer: &read,
+                    layout: TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: None },
+                },
+                Extent3d { width: 64, height: 64, depth_or_array_layers: 1 },
+            );
+            gpu.queue.submit([encoder.finish()]);
+            let (tx, rx) = std::sync::mpsc::channel();
+            read.slice(..).map_async(MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            gpu.device.poll(PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs(20)) }).unwrap();
+            rx.recv_timeout(Duration::from_secs(20)).unwrap().unwrap();
+            let bytes = read.slice(..).get_mapped_range().unwrap();
+            let pixel = bytes[32 * 256 + 32 * 4..][..4].to_vec();
+            drop(bytes);
+            read.unmap();
+            pixel
+        };
+        let drawn = capture(&mut renderer);
+        scene.clear(&mut renderer).unwrap();
+        let empty = capture(&mut renderer);
+        assert_ne!(drawn, empty);
+        entities.clear(&mut world);
+        drop(stream);
+        std::fs::remove_file(path).unwrap();
+    }
+}

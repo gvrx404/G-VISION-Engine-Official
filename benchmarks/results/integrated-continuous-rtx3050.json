@@ -1,0 +1,21 @@
+{
+  "os": "Windows 11",
+  "cpu": "AMD Ryzen 5 7600X",
+  "gpu": "NVIDIA GeForce RTX 3050",
+  "profile": "release",
+  "mode": "paced integrated",
+  "side": 8,
+  "steps_per_cell": 64,
+  "span_m": 512,
+  "frames": 4033,
+  "missing_terrain": 0,
+  "collision_misses": 0,
+  "hitches": 0,
+  "peak_regions": 25,
+  "collider_installs": 185,
+  "peak_sampled_rss_bytes": 142057472,
+  "p95_wall_ms": 8.819,
+  "max_wall_ms": 13.208,
+  "elapsed_ms": 68192.62,
+  "pass": true
+}

@@ -1,0 +1,46 @@
+{
+  "cpu": "AMD Ryzen 5 7600X",
+  "os": "Windows",
+  "profile": "release",
+  "entries": 1024,
+  "entry_bytes": 16384,
+  "capacity": 64,
+  "results": [
+    {
+      "compressible": false,
+      "workers": 1,
+      "elapsed_ms": 11.855,
+      "logical_mib_s": 1349.664,
+      "p50_ms": 0.403,
+      "p95_ms": 5.394,
+      "p99_ms": 5.674
+    },
+    {
+      "compressible": false,
+      "workers": 4,
+      "elapsed_ms": 9.272,
+      "logical_mib_s": 1725.663,
+      "p50_ms": 0.239,
+      "p95_ms": 5.411,
+      "p99_ms": 5.588
+    },
+    {
+      "compressible": true,
+      "workers": 1,
+      "elapsed_ms": 20.551,
+      "logical_mib_s": 778.543,
+      "p50_ms": 0.866,
+      "p95_ms": 6.793,
+      "p99_ms": 7.375
+    },
+    {
+      "compressible": true,
+      "workers": 4,
+      "elapsed_ms": 9.086,
+      "logical_mib_s": 1760.873,
+      "p50_ms": 0.268,
+      "p95_ms": 4.747,
+      "p99_ms": 4.927
+    }
+  ]
+}

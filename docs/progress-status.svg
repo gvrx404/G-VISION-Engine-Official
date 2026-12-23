@@ -1,0 +1,1151 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="9146" viewBox="0 0 1000 9146" role="img" aria-label="G-VISION milestone progress"><rect width="1000" height="9146" rx="14" fill="#000000"/><g font-family="Segoe UI,Arial,sans-serif">
+<text x="28" y="34" fill="#a8a8a8" font-size="12" font-weight="700" text-anchor="start">G-VISION / ENGINE PROGRESS</text>
+<text x="28" y="72" fill="#ffffff" font-size="31" font-weight="700" text-anchor="start">Development status</text>
+<text x="972" y="72" fill="#ffffff" font-size="34" font-weight="700" text-anchor="end">18.5%</text>
+<rect x="28" y="90" width="944" height="8" rx="4" fill="#292929"/>
+<rect x="28" y="90" width="174.6" height="8" rx="4" fill="#30c96b"/>
+<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">253/1370 complete · 81 partial · 1036 planned</text>
+<text x="28" y="164" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Prototype milestones</text>
+<circle cx="720" cy="159" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="730" y="164" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Done</text>
+<circle cx="798" cy="159" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="808" y="164" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Partial</text>
+<circle cx="890" cy="159" r="4" fill="#101010" stroke="#666666" stroke-width="1"/>
+<text x="900" y="164" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Planned</text>
+<rect x="28" y="182" width="304" height="5112" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="42" y="205" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Foundation</text>
+<text x="42" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">21/21 complete</text>
+<circle cx="46" cy="251" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="255" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Core loop</text>
+<circle cx="46" cy="279" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="283" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Engine ECS runtime integration</text>
+<circle cx="46" cy="307" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="311" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">ECS runtime diagnostics</text>
+<circle cx="46" cy="335" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="339" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Plugin startup rollback and</text>
+<text x="58" y="355" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">shutdown ordering</text>
+<circle cx="46" cy="379" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="383" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Fixed step overload reporting</text>
+<circle cx="46" cy="407" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="411" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Simulation tick identifiers</text>
+<circle cx="46" cy="435" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="439" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Plugin dependency ordering</text>
+<circle cx="46" cy="463" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="467" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Runtime failure shutdown</text>
+<circle cx="46" cy="491" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="495" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">ECS</text>
+<circle cx="46" cy="519" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="523" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">ECS component change cursors</text>
+<circle cx="46" cy="547" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="551" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">ECS component removal history</text>
+<circle cx="46" cy="575" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="579" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Deferred ECS structural</text>
+<text x="58" y="595" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">commands</text>
+<circle cx="46" cy="619" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="623" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Typed ECS resources</text>
+<circle cx="46" cy="647" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="651" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Three component ECS joins</text>
+<circle cx="46" cy="675" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="679" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Sequential ECS system</text>
+<text x="58" y="695" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">scheduling</text>
+<circle cx="46" cy="719" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="723" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Scheduled character movement</text>
+<text x="58" y="739" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">integration</text>
+<circle cx="46" cy="763" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="767" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Collision-aware ECS character</text>
+<text x="58" y="783" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">movement</text>
+<circle cx="46" cy="807" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="811" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">ECS character steps, recovery</text>
+<text x="58" y="827" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">and platform carry</text>
+<circle cx="46" cy="851" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="855" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Fixed-step Jolt gameplay</text>
+<text x="58" y="871" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">sandbox</text>
+<circle cx="46" cy="895" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="899" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Jobs</text>
+<circle cx="46" cy="923" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="927" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Asset records</text>
+<rect x="348" y="182" width="304" height="5112" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="362" y="205" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Rendering</text>
+<text x="362" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">10/13 complete</text>
+<circle cx="366" cy="251" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="255" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Forward renderer</text>
+<circle cx="366" cy="279" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="283" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">HDR and tone mapping</text>
+<circle cx="366" cy="307" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="311" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Interactive Jolt character</text>
+<text x="378" y="327" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">viewport</text>
+<circle cx="366" cy="351" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="355" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Textured island with shared</text>
+<text x="378" y="371" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Jolt collision mesh</text>
+<circle cx="366" cy="395" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="399" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Animated island water surface</text>
+<circle cx="366" cy="423" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="427" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Procedural atmosphere and</text>
+<text x="378" y="443" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">island lighting</text>
+<circle cx="366" cy="467" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="471" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Reusable procedural surface</text>
+<text x="378" y="487" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">maps</text>
+<circle cx="366" cy="511" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="515" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">GPU viewport in Studio</text>
+<circle cx="366" cy="539" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="543" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Production PBR</text>
+<circle cx="366" cy="567" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="571" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Mesh import</text>
+<circle cx="366" cy="595" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="599" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Normal map decoding</text>
+<circle cx="366" cy="623" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="627" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Ambient occlusion inputs</text>
+<circle cx="366" cy="651" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="655" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Material parameter blocks</text>
+<rect x="668" y="182" width="304" height="5112" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="682" y="205" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Simulation</text>
+<text x="682" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">110/117 complete</text>
+<circle cx="686" cy="251" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="255" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Jolt box physics</text>
+<circle cx="686" cy="279" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="283" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Navigation bake</text>
+<circle cx="686" cy="307" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="311" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Terrain and voxels</text>
+<circle cx="686" cy="335" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="339" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Streaming vegetation draw</text>
+<text x="698" y="355" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">batching and GPU upload</text>
+<circle cx="686" cy="379" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="383" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Vegetation region bounds</text>
+<text x="698" y="399" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">culling</text>
+<circle cx="686" cy="423" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="427" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Vegetation LOD hysteresis</text>
+<circle cx="686" cy="451" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="455" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World-space vegetation</text>
+<text x="698" y="471" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">exclusion rectangles</text>
+<circle cx="686" cy="495" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="499" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World View vegetation LODs and</text>
+<text x="698" y="515" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">terrain batch reuse</text>
+<circle cx="686" cy="539" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="543" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World View vegetation</text>
+<text x="698" y="559" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">exclusion editing</text>
+<circle cx="686" cy="583" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="587" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World View vegetation zone</text>
+<text x="698" y="603" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">undo and redo</text>
+<circle cx="686" cy="627" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="631" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Localized vegetation exclusion</text>
+<text x="698" y="647" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">rebuilds with spacing halo</text>
+<circle cx="686" cy="671" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="675" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Incremental vegetation rebuild</text>
+<text x="698" y="691" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">equivalence tests</text>
+<circle cx="686" cy="715" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="719" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Resident terrain heap capacity</text>
+<text x="698" y="735" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">tracking in World View</text>
+<circle cx="686" cy="759" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="763" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Camera-prioritized budgeted</text>
+<text x="698" y="779" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">vegetation rebuilds</text>
+<circle cx="686" cy="803" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="807" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Cached distance ranking for</text>
+<text x="698" y="823" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">vegetation scheduling</text>
+<circle cx="686" cy="847" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="851" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Runnable budgeted vegetation</text>
+<text x="698" y="867" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">streaming CPU benchmark</text>
+<circle cx="686" cy="891" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="895" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Repeated vegetation benchmark</text>
+<text x="698" y="911" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">trials and update percentiles</text>
+<circle cx="686" cy="935" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="939" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Vegetation benchmark report</text>
+<text x="698" y="955" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">validation and optional timing</text>
+<text x="698" y="971" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">gate</text>
+<circle cx="686" cy="995" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="999" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Localized vegetation refresh</text>
+<text x="698" y="1015" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">after World View terrain edits</text>
+<text x="698" y="1031" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">and undo</text>
+<circle cx="686" cy="1055" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1059" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World View terrain tile cache</text>
+<text x="698" y="1075" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">hit and generation diagnostics</text>
+<circle cx="686" cy="1099" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1103" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Terrain mesh cache array</text>
+<text x="698" y="1119" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">capacity tracking</text>
+<circle cx="686" cy="1143" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1147" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Byte-budgeted inactive</text>
+<text x="698" y="1163" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">terrain mesh eviction</text>
+<circle cx="686" cy="1187" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1191" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World View streamed-region</text>
+<text x="698" y="1207" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">terrain cache invalidation</text>
+<circle cx="686" cy="1231" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1235" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World View presentation</text>
+<text x="698" y="1251" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">interval percentiles and</text>
+<text x="698" y="1267" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">timeout</text>
+<circle cx="686" cy="1291" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1295" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World View opt-in GPU</text>
+<text x="698" y="1311" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">timestamp profiling</text>
+<circle cx="686" cy="1335" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1339" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World View GPU report capture</text>
+<text x="698" y="1355" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">and hardware-matched</text>
+<text x="698" y="1371" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">regression checks</text>
+<circle cx="686" cy="1395" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1399" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Repeated World View GPU runs</text>
+<text x="698" y="1415" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">and median percentile</text>
+<text x="698" y="1431" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">comparisons</text>
+<circle cx="686" cy="1455" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1459" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Cached balanced terrain LOD</text>
+<text x="698" y="1475" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">selection for stationary</text>
+<text x="698" y="1491" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">cameras</text>
+<circle cx="686" cy="1515" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1519" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Deterministic World View</text>
+<text x="698" y="1535" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">traversal and CPU stage</text>
+<text x="698" y="1551" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">benchmark</text>
+<circle cx="686" cy="1575" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1579" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Reusable grass geometry</text>
+<text x="698" y="1595" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">across terrain batch rebuilds</text>
+<circle cx="686" cy="1619" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1623" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Distance-limited World View</text>
+<text x="698" y="1639" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">grass submission</text>
+<circle cx="686" cy="1663" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1667" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World View grass distance</text>
+<text x="698" y="1683" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">taper</text>
+<circle cx="686" cy="1707" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1711" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Continuous GPU mesh distance</text>
+<text x="698" y="1727" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">taper for grass</text>
+<circle cx="686" cy="1751" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1755" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Conservative grass chunk</text>
+<text x="698" y="1771" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">distance culling</text>
+<circle cx="686" cy="1795" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1799" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World View instanced trees</text>
+<text x="698" y="1815" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">with LOD and transform history</text>
+<circle cx="686" cy="1839" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1843" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Instanced World View grass</text>
+<text x="698" y="1859" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">with continuous distance fade</text>
+<circle cx="686" cy="1883" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1887" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Independent terrain and</text>
+<text x="698" y="1903" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">vegetation refresh in World</text>
+<text x="698" y="1919" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">View</text>
+<circle cx="686" cy="1943" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1947" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Spatial grass placement cache</text>
+<text x="698" y="1963" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">with local terrain invalidation</text>
+<circle cx="686" cy="1987" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="1991" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Reusable foliage shadow</text>
+<text x="698" y="2007" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">bindings for sun, cascade and</text>
+<text x="698" y="2023" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">local lights</text>
+<circle cx="686" cy="2047" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2051" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Empty foliage pass filtering</text>
+<text x="698" y="2067" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">and batched camera history</text>
+<text x="698" y="2083" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">uploads</text>
+<circle cx="686" cy="2107" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2111" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Reusable shadow pass scratch</text>
+<text x="698" y="2127" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">storage and cascade keys</text>
+<circle cx="686" cy="2151" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2155" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Reusable clustered lighting</text>
+<text x="698" y="2171" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">assignment workspace</text>
+<circle cx="686" cy="2195" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2199" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Time-budgeted streamed region</text>
+<text x="698" y="2215" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">activation</text>
+<circle cx="686" cy="2239" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2243" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Height-only terrain sampling</text>
+<text x="698" y="2259" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">without normal normalization</text>
+<circle cx="686" cy="2283" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2287" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Region eviction checks on</text>
+<text x="698" y="2303" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">camera cell changes</text>
+<circle cx="686" cy="2327" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2331" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Stale streaming completion</text>
+<text x="698" y="2347" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">rejection before decoding</text>
+<circle cx="686" cy="2371" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2375" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Typed streaming failure</text>
+<text x="698" y="2391" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">diagnostics</text>
+<circle cx="686" cy="2415" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2419" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Resident terrain raycasts and</text>
+<text x="698" y="2435" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">camera-aimed editing</text>
+<circle cx="686" cy="2459" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2463" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Terrain edit undo and redo in</text>
+<text x="698" y="2479" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World View</text>
+<circle cx="686" cy="2503" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2507" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Terrain smoothing brush with</text>
+<text x="698" y="2523" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">undo in World View</text>
+<circle cx="686" cy="2547" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2551" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Elevation flattening brush in</text>
+<text x="698" y="2567" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World View</text>
+<circle cx="686" cy="2591" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2595" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Adjustable terrain brush</text>
+<text x="698" y="2611" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">radius, strength and lowering</text>
+<circle cx="686" cy="2635" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2639" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Sparse terrain edit cleanup</text>
+<text x="698" y="2655" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">and no-op stroke handling</text>
+<circle cx="686" cy="2679" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2683" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Mouse look and free-flight</text>
+<text x="698" y="2699" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">camera in World View</text>
+<circle cx="686" cy="2723" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2727" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Adjustable camera speed and</text>
+<text x="698" y="2743" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">movement boost</text>
+<circle cx="686" cy="2767" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2771" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Free-flight terrain collision in</text>
+<text x="698" y="2787" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World View</text>
+<circle cx="686" cy="2811" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2815" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Persistent camera bookmarks</text>
+<text x="698" y="2831" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">for World View</text>
+<circle cx="686" cy="2855" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2859" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Navigation sources from edited</text>
+<text x="698" y="2875" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">resident terrain</text>
+<circle cx="686" cy="2899" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2903" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Asynchronous navigation</text>
+<text x="698" y="2919" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">rebuilding for terrain edits</text>
+<circle cx="686" cy="2943" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="2947" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Navigation removal for fully</text>
+<text x="698" y="2963" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">perforated terrain and stale</text>
+<text x="698" y="2979" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">bake rejection</text>
+<circle cx="686" cy="3003" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3007" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World-space navigation</text>
+<text x="698" y="3023" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">waypoint following</text>
+<circle cx="686" cy="3047" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3051" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Collision-aware navigation</text>
+<text x="698" y="3067" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">waypoint following</text>
+<circle cx="686" cy="3091" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3095" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Continuous terrain residency</text>
+<text x="698" y="3111" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">checks for navigation</text>
+<circle cx="686" cy="3135" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3139" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Jolt capsule sweeps for</text>
+<text x="698" y="3155" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">navigation</text>
+<circle cx="686" cy="3179" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3183" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Reference physics sphere</text>
+<text x="698" y="3199" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">sweeps</text>
+<circle cx="686" cy="3223" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3227" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Character collider exclusion in</text>
+<text x="698" y="3243" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">navigation sweeps</text>
+<circle cx="686" cy="3267" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3271" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Combined terrain and capsule</text>
+<text x="698" y="3287" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">navigation checks</text>
+<circle cx="686" cy="3311" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3315" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Capsule character sliding and</text>
+<text x="698" y="3331" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">ground probes</text>
+<circle cx="686" cy="3355" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3359" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Bounded capsule step climbing</text>
+<circle cx="686" cy="3383" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3387" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Bounded capsule penetration</text>
+<text x="698" y="3403" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">recovery</text>
+<circle cx="686" cy="3427" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3431" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Moving platform character</text>
+<text x="698" y="3447" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">support</text>
+<circle cx="686" cy="3471" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3475" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Rotating platform arc collision</text>
+<text x="698" y="3491" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">checks</text>
+<circle cx="686" cy="3515" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3519" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Conservative capsule padding</text>
+<text x="698" y="3535" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">for platform arcs</text>
+<circle cx="686" cy="3559" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3563" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Character animation</text>
+<circle cx="686" cy="3587" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3591" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Skeleton hierarchy validation</text>
+<circle cx="686" cy="3615" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3619" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Local animation clip sampling</text>
+<circle cx="686" cy="3643" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3647" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Rest-pose skinning matrix</text>
+<text x="698" y="3663" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">palettes</text>
+<circle cx="686" cy="3687" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3691" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Masked local pose crossfades</text>
+<circle cx="686" cy="3715" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3719" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Reference-relative additive</text>
+<text x="698" y="3735" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">pose layers</text>
+<circle cx="686" cy="3759" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3763" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Loop-aware root motion</text>
+<text x="698" y="3779" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">extraction</text>
+<circle cx="686" cy="3803" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3807" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Imported inverse bind</text>
+<text x="698" y="3823" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">validation</text>
+<circle cx="686" cy="3847" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3851" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">glTF skin hierarchy and inverse</text>
+<text x="698" y="3867" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">bind import</text>
+<circle cx="686" cy="3891" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3895" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">glTF vertex skin influence</text>
+<text x="698" y="3911" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">import</text>
+<circle cx="686" cy="3935" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3939" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">CPU linear blend skinning</text>
+<text x="698" y="3955" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">reference</text>
+<circle cx="686" cy="3979" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="3983" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">GPU compute skinning and CPU</text>
+<text x="698" y="3999" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">readback comparison</text>
+<circle cx="686" cy="4023" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4027" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Forward mesh GPU skinning and</text>
+<text x="698" y="4043" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">motion history</text>
+<circle cx="686" cy="4067" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4071" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Imported glTF GPU skinning</text>
+<text x="698" y="4087" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">bridge</text>
+<circle cx="686" cy="4111" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4115" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Studio GPU animation preview</text>
+<circle cx="686" cy="4139" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4143" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Material-preserving skinned</text>
+<text x="698" y="4159" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">glTF primitive import</text>
+<circle cx="686" cy="4183" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4187" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Skinned glTF geometry and clip</text>
+<text x="698" y="4203" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">import</text>
+<circle cx="686" cy="4227" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4231" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Linear glTF animation channel</text>
+<text x="698" y="4247" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">import</text>
+<circle cx="686" cy="4271" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4275" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Per-component step animation</text>
+<text x="698" y="4291" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">interpolation</text>
+<circle cx="686" cy="4315" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4319" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">glTF cubic Hermite animation</text>
+<text x="698" y="4335" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">curves</text>
+<circle cx="686" cy="4359" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4363" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Loop-aware animation event</text>
+<text x="698" y="4379" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">markers</text>
+<circle cx="686" cy="4403" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4407" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Two bone animation IK</text>
+<circle cx="686" cy="4431" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4435" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Joint look-at constraint</text>
+<circle cx="686" cy="4459" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4463" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Ordered animation constraint</text>
+<text x="698" y="4479" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">evaluation</text>
+<circle cx="686" cy="4503" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4507" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Reusable animation sampling</text>
+<text x="698" y="4523" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">buffers</text>
+<circle cx="686" cy="4547" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4551" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Reusable state machine pose</text>
+<text x="698" y="4567" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">evaluation</text>
+<circle cx="686" cy="4591" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4595" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Combined character playback</text>
+<text x="698" y="4611" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">frame</text>
+<circle cx="686" cy="4635" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4639" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Long-running root motion</text>
+<text x="698" y="4655" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">precision</text>
+<circle cx="686" cy="4679" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4683" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Interruptible animation state</text>
+<text x="698" y="4699" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">transitions</text>
+<circle cx="686" cy="4723" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4727" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Phase-synchronized 1D</text>
+<text x="698" y="4743" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">locomotion blend spaces</text>
+<circle cx="686" cy="4767" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4771" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Triangulated 2D locomotion</text>
+<text x="698" y="4787" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">blend spaces</text>
+<circle cx="686" cy="4811" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4815" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Runnable GPU animation preview</text>
+<circle cx="686" cy="4839" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4843" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Interactive GPU animation</text>
+<text x="698" y="4859" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">viewer</text>
+<circle cx="686" cy="4883" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4887" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Audio engine</text>
+<circle cx="686" cy="4911" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4915" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Device-independent PCM mixer</text>
+<circle cx="686" cy="4939" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4943" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Spatial stereo panning and</text>
+<text x="698" y="4959" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">attenuation</text>
+<circle cx="686" cy="4983" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="4987" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Sample-based voice gain</text>
+<text x="698" y="5003" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">automation</text>
+<circle cx="686" cy="5027" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="5031" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Audio bus routing and gain</text>
+<text x="698" y="5047" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">automation</text>
+<circle cx="686" cy="5071" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="5075" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Bounded PCM8/16/24/32 and</text>
+<text x="698" y="5091" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">float32 WAVE decoding</text>
+<circle cx="686" cy="5115" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="5119" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Sample-accurate scheduled</text>
+<text x="698" y="5135" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">audio voices</text>
+<circle cx="686" cy="5159" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="5163" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Audio voice pause and seeking</text>
+<circle cx="686" cy="5187" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="5191" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Windows audio device output</text>
+<circle cx="686" cy="5215" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="5219" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Windows audio device selection</text>
+<circle cx="686" cy="5243" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="5247" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Mixer-preserving audio device</text>
+<text x="698" y="5263" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">switching and error recovery</text>
+<rect x="28" y="5310" width="304" height="260" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="42" y="5333" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Studio</text>
+<text x="42" y="5358" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">4/6 complete</text>
+<circle cx="46" cy="5379" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="5383" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Scene outliner</text>
+<circle cx="46" cy="5407" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="5411" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Move and scale</text>
+<circle cx="46" cy="5435" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="5439" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Scene persistence</text>
+<circle cx="46" cy="5463" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="5467" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Rotation and hierarchy</text>
+<circle cx="46" cy="5491" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="58" y="5495" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Asset browser</text>
+<circle cx="46" cy="5519" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="58" y="5523" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Windows Studio audio audition</text>
+<text x="58" y="5539" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">and device selection</text>
+<rect x="348" y="5310" width="304" height="260" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="362" y="5333" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Gameplay</text>
+<text x="362" y="5358" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">2/4 complete</text>
+<circle cx="366" cy="5379" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="5383" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Local samples</text>
+<circle cx="366" cy="5407" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="5411" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Gameplay systems</text>
+<circle cx="366" cy="5435" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="5439" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Network prototype</text>
+<circle cx="366" cy="5463" r="4" fill="#101010" stroke="#666666" stroke-width="1"/>
+<text x="378" y="5467" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Production multiplayer</text>
+<rect x="668" y="5310" width="304" height="260" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="682" y="5333" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Production</text>
+<text x="682" y="5358" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">2/5 complete</text>
+<circle cx="686" cy="5379" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="5383" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Asset cooking</text>
+<circle cx="686" cy="5407" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="5411" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Native integrations</text>
+<circle cx="686" cy="5435" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="5439" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">CI checks</text>
+<circle cx="686" cy="5463" r="4" fill="#101010" stroke="#666666" stroke-width="1"/>
+<text x="698" y="5467" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World streaming</text>
+<circle cx="686" cy="5491" r="4" fill="#101010" stroke="#666666" stroke-width="1"/>
+<text x="698" y="5495" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Release packaging</text>
+<text x="28" y="5604" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Production roadmap · 1204 deliverables</text>
+<rect x="28" y="5620" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="42" y="5640" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Rendering</text>
+<text x="42" y="5663" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">34/201 complete</text>
+<rect x="42" y="5672" width="276" height="4" rx="2" fill="#303030"/>
+<rect x="42" y="5672" width="46.7" height="4" rx="2" fill="#30c96b"/>
+<rect x="348" y="5620" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="362" y="5640" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World</text>
+<text x="362" y="5663" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">44/128 complete</text>
+<rect x="362" y="5672" width="276" height="4" rx="2" fill="#303030"/>
+<rect x="362" y="5672" width="94.9" height="4" rx="2" fill="#30c96b"/>
+<rect x="668" y="5620" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="682" y="5640" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Animation</text>
+<text x="682" y="5663" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">0/74 complete</text>
+<rect x="682" y="5672" width="276" height="4" rx="2" fill="#303030"/>
+<rect x="682" y="5672" width="0.0" height="4" rx="2" fill="#30c96b"/>
+<rect x="28" y="5694" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="42" y="5714" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Simulation</text>
+<text x="42" y="5737" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">1/74 complete</text>
+<rect x="42" y="5746" width="276" height="4" rx="2" fill="#303030"/>
+<rect x="42" y="5746" width="3.7" height="4" rx="2" fill="#30c96b"/>
+<rect x="348" y="5694" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="362" y="5714" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Gameplay</text>
+<text x="362" y="5737" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">0/99 complete</text>
+<rect x="362" y="5746" width="276" height="4" rx="2" fill="#303030"/>
+<rect x="362" y="5746" width="0.0" height="4" rx="2" fill="#30c96b"/>
+<rect x="668" y="5694" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="682" y="5714" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Networking</text>
+<text x="682" y="5737" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">0/50 complete</text>
+<rect x="682" y="5746" width="276" height="4" rx="2" fill="#303030"/>
+<rect x="682" y="5746" width="0.0" height="4" rx="2" fill="#30c96b"/>
+<rect x="28" y="5768" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="42" y="5788" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Assets</text>
+<text x="42" y="5811" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">3/76 complete</text>
+<rect x="42" y="5820" width="276" height="4" rx="2" fill="#303030"/>
+<rect x="42" y="5820" width="10.9" height="4" rx="2" fill="#30c96b"/>
+<rect x="348" y="5768" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="362" y="5788" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Studio</text>
+<text x="362" y="5811" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">15/55 complete</text>
+<rect x="362" y="5820" width="276" height="4" rx="2" fill="#303030"/>
+<rect x="362" y="5820" width="75.3" height="4" rx="2" fill="#30c96b"/>
+<rect x="668" y="5768" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="682" y="5788" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Audio</text>
+<text x="682" y="5811" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">0/25 complete</text>
+<rect x="682" y="5820" width="276" height="4" rx="2" fill="#303030"/>
+<rect x="682" y="5820" width="0.0" height="4" rx="2" fill="#30c96b"/>
+<rect x="28" y="5842" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="42" y="5862" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Effects</text>
+<text x="42" y="5885" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">0/50 complete</text>
+<rect x="42" y="5894" width="276" height="4" rx="2" fill="#303030"/>
+<rect x="42" y="5894" width="0.0" height="4" rx="2" fill="#30c96b"/>
+<rect x="348" y="5842" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="362" y="5862" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Platform</text>
+<text x="362" y="5885" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">0/74 complete</text>
+<rect x="362" y="5894" width="276" height="4" rx="2" fill="#303030"/>
+<rect x="362" y="5894" width="0.0" height="4" rx="2" fill="#30c96b"/>
+<rect x="668" y="5842" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="682" y="5862" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Performance</text>
+<text x="682" y="5885" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">0/74 complete</text>
+<rect x="682" y="5894" width="276" height="4" rx="2" fill="#303030"/>
+<rect x="682" y="5894" width="0.0" height="4" rx="2" fill="#30c96b"/>
+<rect x="28" y="5916" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="42" y="5936" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Production</text>
+<text x="42" y="5959" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">7/149 complete</text>
+<rect x="42" y="5968" width="276" height="4" rx="2" fill="#303030"/>
+<rect x="42" y="5968" width="13.0" height="4" rx="2" fill="#30c96b"/>
+<rect x="348" y="5916" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="362" y="5936" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Scripting</text>
+<text x="362" y="5959" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">0/25 complete</text>
+<rect x="362" y="5968" width="276" height="4" rx="2" fill="#303030"/>
+<rect x="362" y="5968" width="0.0" height="4" rx="2" fill="#30c96b"/>
+<rect x="668" y="5916" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="682" y="5936" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">UI</text>
+<text x="682" y="5959" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">0/25 complete</text>
+<rect x="682" y="5968" width="276" height="4" rx="2" fill="#303030"/>
+<rect x="682" y="5968" width="0.0" height="4" rx="2" fill="#30c96b"/>
+<rect x="28" y="5990" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<text x="42" y="6010" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Localization</text>
+<text x="42" y="6033" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">0/25 complete</text>
+<rect x="42" y="6042" width="276" height="4" rx="2" fill="#303030"/>
+<rect x="42" y="6042" width="0.0" height="4" rx="2" fill="#30c96b"/>
+<text x="28" y="6094" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">COWT · Pillar 3 lighting</text>
+<rect x="28" y="6108" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="6123" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="6127" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Clustered lighting</text>
+<rect x="348" y="6108" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="6123" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="6127" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Directional cascades</text>
+<rect x="668" y="6108" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="6123" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="6127" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Local shadow atlas</text>
+<rect x="28" y="6150" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="6165" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="6169" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">GGX compensation</text>
+<rect x="348" y="6150" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="6165" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="6169" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Global HDR IBL</text>
+<rect x="668" y="6150" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="6165" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="6169" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Exposure adaptation</text>
+<rect x="28" y="6192" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="6207" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="6211" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">HDR bloom</text>
+<rect x="348" y="6192" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="6207" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="6211" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Color grading</text>
+<rect x="668" y="6192" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="6207" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="6211" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Horizon occlusion</text>
+<rect x="28" y="6234" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="6249" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="58" y="6253" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Reflection probes</text>
+<rect x="348" y="6234" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="6249" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="6253" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Screen-space reflections</text>
+<rect x="668" y="6234" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="6249" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="6253" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">TAA and motion vectors</text>
+<rect x="28" y="6276" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="6291" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="6295" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Fixed-camera visual regression</text>
+<rect x="348" y="6276" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="6291" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="6295" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Photometric light units</text>
+<text x="28" y="6348" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">COWT · Pillar 4 atmosphere</text>
+<rect x="28" y="6362" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="6377" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="6381" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Spherical scattering</text>
+<text x="58" y="6397" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">reference</text>
+<rect x="348" y="6362" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="6377" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="6381" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">HDR sky background</text>
+<rect x="668" y="6362" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="6377" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="6381" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Solar cycle interpolation</text>
+<rect x="28" y="6420" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="6435" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="58" y="6439" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Raymarched cloud layer</text>
+<rect x="348" y="6420" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="6435" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="6439" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Cloud temporal reprojection</text>
+<rect x="668" y="6420" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="6435" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="6439" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Height fog and shafts</text>
+<rect x="28" y="6462" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="6477" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="58" y="6481" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Rain and snow sprites</text>
+<rect x="348" y="6462" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="6477" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="6481" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Wind advection</text>
+<rect x="668" y="6462" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="6477" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="6481" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Wet surface response</text>
+<rect x="28" y="6504" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="6519" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="6523" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Weather snapshot encoding</text>
+<rect x="348" y="6504" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="6519" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="6523" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">24-hour visual gate</text>
+<rect x="668" y="6504" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="6519" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="6523" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Per-effect GPU costs</text>
+<text x="28" y="6576" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">COWT · Pillar 5 world</text>
+<rect x="28" y="6590" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="6605" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="6609" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World traversal segment</text>
+<text x="58" y="6625" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">residency gate</text>
+<rect x="348" y="6590" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="6605" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="6609" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World partition streaming</text>
+<text x="378" y="6625" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">diagnostics</text>
+<rect x="668" y="6590" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="6605" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="6609" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Budgeted forward virtual page</text>
+<text x="698" y="6625" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">loading</text>
+<rect x="28" y="6648" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="6663" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="6667" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Automatic forward virtual</text>
+<text x="58" y="6683" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">texture feedback</text>
+<rect x="348" y="6648" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="6663" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="6667" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Forward mesh virtual texture</text>
+<text x="378" y="6683" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">sampling</text>
+<rect x="668" y="6648" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="6663" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="6667" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Budgeted virtual page priority</text>
+<text x="698" y="6683" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">selection</text>
+<rect x="28" y="6706" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="6721" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="6725" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Virtual page residency and</text>
+<text x="58" y="6741" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">request statistics</text>
+<rect x="348" y="6706" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="6721" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="6725" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Ignore zero-count virtual</text>
+<text x="378" y="6741" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">page feedback</text>
+<rect x="668" y="6706" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="6721" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="6725" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Virtual texture fractional mip</text>
+<text x="698" y="6741" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">feedback requests</text>
+<rect x="28" y="6764" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="6779" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="6783" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Virtual texture</text>
+<text x="58" y="6799" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">gradient-based mip selection</text>
+<rect x="348" y="6764" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="6779" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="6783" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Virtual texture fractional mip</text>
+<text x="378" y="6799" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">blending</text>
+<rect x="668" y="6764" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="6779" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="6783" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Authored foliage normal and</text>
+<text x="698" y="6799" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">ORM maps</text>
+<rect x="28" y="6822" width="304" height="66" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="6837" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="6841" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Foliage environment IBL and</text>
+<text x="58" y="6857" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">local reflection probes</text>
+<rect x="348" y="6822" width="304" height="66" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="6837" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="6841" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Foliage clustered point</text>
+<text x="378" y="6857" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">lighting and point-shadow</text>
+<text x="378" y="6873" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">receiving</text>
+<rect x="668" y="6822" width="304" height="66" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="6837" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="6841" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Foliage spot-shadow receiving</text>
+<text x="698" y="6857" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">and PCF</text>
+<rect x="28" y="6896" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="6911" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="6915" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Foliage single spot-light</text>
+<text x="58" y="6931" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">shading</text>
+<rect x="348" y="6896" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="6911" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="6915" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Foliage single point-light</text>
+<text x="378" y="6931" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">shading</text>
+<rect x="668" y="6896" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="6911" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="6915" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Foliage directional PBR and</text>
+<text x="698" y="6931" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">shadow receiving</text>
+<rect x="28" y="6954" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="6969" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="6973" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Two-sided foliage lighting</text>
+<rect x="348" y="6954" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="6969" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="6973" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Nearest-ring streaming search</text>
+<rect x="668" y="6954" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="6969" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="6973" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Bounded terrain request</text>
+<text x="698" y="6989" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">planning</text>
+<rect x="28" y="7012" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7027" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7031" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Interactive world camera</text>
+<text x="58" y="7047" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">prediction and capture</text>
+<rect x="348" y="7012" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7027" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7031" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Gameplay camera recording</text>
+<text x="378" y="7047" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">pipeline</text>
+<rect x="668" y="7012" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7027" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7031" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Studio camera CSV capture</text>
+<rect x="28" y="7070" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7085" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7089" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Camera forecast error</text>
+<text x="58" y="7105" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">reporting</text>
+<rect x="348" y="7070" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7085" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7089" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Velocity prediction and</text>
+<text x="378" y="7105" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">teleport reset</text>
+<rect x="668" y="7070" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7085" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7089" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Predicted partition prefetch</text>
+<rect x="28" y="7128" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7143" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7147" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Continuous camera traversal</text>
+<rect x="348" y="7128" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7143" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7147" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">16 km integrated traversal</text>
+<rect x="668" y="7128" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7143" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7147" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Balanced terrain quadtree</text>
+<rect x="28" y="7170" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7185" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7189" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Terrain LOD skirts</text>
+<rect x="348" y="7170" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7185" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7189" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Terrain LOD edge stitching</text>
+<rect x="668" y="7170" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7185" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7189" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Persistent height edits</text>
+<rect x="28" y="7212" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7227" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7231" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Compressed streaming packs</text>
+<rect x="348" y="7212" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7227" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7231" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Async region loading</text>
+<rect x="668" y="7212" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7227" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7231" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World traversal gate</text>
+<rect x="28" y="7254" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7269" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7273" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Sparse material residency</text>
+<rect x="348" y="7254" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7269" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7273" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">GPU virtual page sampling</text>
+<rect x="668" y="7254" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7269" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7273" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Road and river ribbons</text>
+<rect x="28" y="7296" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7311" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7315" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Procedural instance scatter</text>
+<rect x="348" y="7296" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7311" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7315" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Terrain forward rendering</text>
+<rect x="668" y="7296" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7311" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7315" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World runtime coordination</text>
+<rect x="28" y="7338" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7353" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7357" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Interactive terrain viewport</text>
+<rect x="348" y="7338" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7353" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7357" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Heightfield collision streaming</text>
+<rect x="668" y="7338" width="304" height="34" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7353" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7357" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Voxel transition meshes</text>
+<rect x="28" y="7380" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7395" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7399" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Async collision cooking and</text>
+<text x="58" y="7415" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">revision checks</text>
+<rect x="348" y="7380" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7395" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7399" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Collision capacity deferral and</text>
+<text x="378" y="7415" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">cancellation</text>
+<rect x="668" y="7380" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7395" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7399" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Vegetation slope and elevation</text>
+<text x="698" y="7415" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">rules</text>
+<rect x="28" y="7438" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7453" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7457" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Vegetation cache invalidation</text>
+<rect x="348" y="7438" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7453" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7457" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Vegetation distance LOD</text>
+<text x="378" y="7473" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">batching</text>
+<rect x="668" y="7438" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7453" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7457" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Standalone foliage alpha and</text>
+<text x="698" y="7473" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">shadow depth</text>
+<rect x="28" y="7496" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7511" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7515" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Foliage mipmaps and wind</text>
+<rect x="348" y="7496" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7511" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7515" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Foliage motion history</text>
+<text x="378" y="7531" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">rejection</text>
+<rect x="668" y="7496" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7511" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7515" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Streamed vegetation GPU</text>
+<text x="698" y="7531" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">motion test</text>
+<rect x="28" y="7554" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7569" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7573" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Foliage forward PBR and shadow</text>
+<text x="58" y="7589" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">receiving</text>
+<rect x="348" y="7554" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7569" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7573" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Production world rendering and</text>
+<text x="378" y="7589" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">simulation gate</text>
+<rect x="668" y="7554" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7569" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7573" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World partition manifest codec</text>
+<rect x="28" y="7612" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7627" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7631" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Cell dependency closure</text>
+<text x="58" y="7647" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">queries</text>
+<rect x="348" y="7612" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7627" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7631" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Partition asset streaming and</text>
+<text x="378" y="7647" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">residency budgets</text>
+<rect x="668" y="7612" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7627" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7631" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Partition entity batch</text>
+<text x="698" y="7647" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">activation</text>
+<rect x="28" y="7670" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7685" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7689" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Partition mesh decoding and</text>
+<text x="58" y="7705" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">forward upload</text>
+<rect x="348" y="7670" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7685" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7689" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Current-revision terrain</text>
+<text x="378" y="7705" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">collision readiness</text>
+<rect x="668" y="7670" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7685" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7689" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Traversal asset and collision</text>
+<text x="698" y="7705" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">readiness gate</text>
+<rect x="28" y="7728" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7743" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7747" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Streamed terrain traversal</text>
+<text x="58" y="7763" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">collision lifecycle test</text>
+<rect x="348" y="7728" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7743" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7747" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Traversal resource blocker</text>
+<text x="378" y="7763" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">diagnostics</text>
+<rect x="668" y="7728" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7743" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7747" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Guarded integrated traversal</text>
+<text x="698" y="7763" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">diagnostic</text>
+<rect x="28" y="7786" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7801" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7805" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Guarded paced RTX 3050</text>
+<text x="58" y="7821" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">traversal smoke benchmark</text>
+<rect x="348" y="7786" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7801" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7805" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Continuous guarded RTX 3050</text>
+<text x="378" y="7821" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">traversal benchmark</text>
+<rect x="668" y="7786" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7801" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7805" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">16 km paced guarded RTX 3050</text>
+<text x="698" y="7821" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">traversal</text>
+<rect x="28" y="7844" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7859" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7863" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Heading camera GPU timing</text>
+<text x="58" y="7879" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">validation</text>
+<rect x="348" y="7844" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7859" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7863" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Terrain visibility range</text>
+<text x="378" y="7879" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">hysteresis</text>
+<rect x="668" y="7844" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7859" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7863" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Scene upload profiling and</text>
+<text x="698" y="7879" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">snapshot comparison</text>
+<rect x="28" y="7902" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7917" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7921" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Reusable GPU mesh buffer</text>
+<text x="58" y="7937" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">allocations</text>
+<rect x="348" y="7902" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7917" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7921" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Terrain LOD update cadence</text>
+<rect x="668" y="7902" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7917" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7921" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Priority-based resident asset</text>
+<text x="698" y="7937" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">eviction</text>
+<rect x="28" y="7960" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="7975" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="7979" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Streamed native navigation tile</text>
+<text x="58" y="7995" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">activation</text>
+<rect x="348" y="7960" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="7975" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="7979" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Explicit cross-tile navigation</text>
+<text x="378" y="7995" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">routing</text>
+<rect x="668" y="7960" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="7975" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7979" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Background navigation tile</text>
+<text x="698" y="7995" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">baking and cancellation</text>
+<rect x="28" y="8018" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="8033" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="8037" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Streamed authored navigation</text>
+<text x="58" y="8053" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">links</text>
+<rect x="348" y="8018" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="8033" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="8037" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Navigation chain and link</text>
+<text x="378" y="8053" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">density benchmark</text>
+<rect x="668" y="8018" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="8033" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="8037" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Bounded streamed navigation</text>
+<text x="698" y="8053" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">route cache</text>
+<rect x="28" y="8076" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="8091" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="8095" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Shared navigation junction</text>
+<text x="58" y="8111" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">endpoints</text>
+<rect x="348" y="8076" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="8091" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="8095" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Navigation search query</text>
+<text x="378" y="8111" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">budgets and diagnostics</text>
+<rect x="668" y="8076" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="8091" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="8095" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Navigation distance lower</text>
+<text x="698" y="8111" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">bound pruning</text>
+<rect x="28" y="8134" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="8149" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="8153" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Navigation goal bound pruning</text>
+<rect x="348" y="8134" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="8149" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="8153" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Navigation invalid endpoint</text>
+<text x="378" y="8169" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">rejection test</text>
+<rect x="668" y="8134" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="8149" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="8153" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Indexed voxel surface</text>
+<text x="698" y="8169" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">extraction</text>
+<rect x="28" y="8192" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="8207" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="8211" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Balanced voxel LOD seam</text>
+<text x="58" y="8227" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">planning</text>
+<rect x="348" y="8192" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="8207" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="8211" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Distance-based balanced voxel</text>
+<text x="378" y="8227" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">LOD selection</text>
+<rect x="668" y="8192" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="8207" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="8211" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Budgeted voxel mesh runtime</text>
+<text x="698" y="8227" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">queue</text>
+<rect x="28" y="8250" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="8265" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="8269" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Background voxel mesh workers</text>
+<text x="58" y="8285" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">and stale result rejection</text>
+<rect x="348" y="8250" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="8265" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="8269" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Voxel forward renderer batch</text>
+<text x="378" y="8285" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">upload</text>
+<rect x="668" y="8250" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="8265" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="8269" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Voxel draws combined with</text>
+<text x="698" y="8285" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">partition scenes</text>
+<rect x="28" y="8308" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="8323" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="8327" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Voxel scene terrain LOD and</text>
+<text x="58" y="8343" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">visibility controls</text>
+<rect x="348" y="8308" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="8323" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="8327" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Shared voxel normals across</text>
+<text x="378" y="8343" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">chunk boundaries</text>
+<rect x="668" y="8308" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="8323" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="8327" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Field gradient normals for</text>
+<text x="698" y="8343" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">mixed voxel LODs</text>
+<rect x="28" y="8366" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="8381" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="8385" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Shared voxel field gradient</text>
+<text x="58" y="8401" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">sampling cache</text>
+<rect x="348" y="8366" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="8381" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="8385" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Spatial voxel edit invalidation</text>
+<rect x="668" y="8366" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="8381" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="8385" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Incremental scene triangle</text>
+<text x="698" y="8401" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">index uploads</text>
+<rect x="28" y="8424" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="8439" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="8443" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Spline corridor grading and</text>
+<text x="58" y="8459" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">channel cutting</text>
+<rect x="348" y="8424" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="8439" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="8443" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Persistent undoable corridor</text>
+<text x="378" y="8459" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">edits</text>
+<rect x="668" y="8424" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="8439" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="8443" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Spline ribbon forward scene</text>
+<text x="698" y="8459" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">rendering</text>
+<rect x="28" y="8482" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="8497" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="8501" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Combined path voxel and</text>
+<text x="58" y="8517" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">terrain LOD scenes</text>
+<rect x="348" y="8482" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="8497" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="8501" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Reusable immutable scene</text>
+<text x="378" y="8517" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">geometry fingerprints</text>
+<rect x="668" y="8482" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="8497" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="8501" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Scene geometry fingerprint</text>
+<text x="698" y="8517" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">CPU benchmark</text>
+<rect x="28" y="8540" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="8555" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="8559" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Combined scene GPU timing</text>
+<text x="58" y="8575" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">benchmark</text>
+<rect x="348" y="8540" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="8555" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="8559" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Combined benchmark with</text>
+<text x="378" y="8575" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">streamed ECS instances</text>
+<rect x="668" y="8540" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="8555" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="8559" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Geometry-only scene update</text>
+<text x="698" y="8575" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">fast path</text>
+<rect x="28" y="8598" width="304" height="66" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="8613" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="8617" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Vertex-only scene edits skip</text>
+<text x="58" y="8633" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">index processing</text>
+<rect x="348" y="8598" width="304" height="66" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="8613" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="8617" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Closed-boundary terrain water</text>
+<text x="378" y="8633" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">redistribution</text>
+<rect x="668" y="8598" width="304" height="66" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="8613" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="8617" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Simulated water mesh</text>
+<text x="698" y="8633" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">generation with wet-cell</text>
+<text x="698" y="8649" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">filtering</text>
+<rect x="28" y="8672" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="8687" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="8691" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Dynamic water mesh GPU</text>
+<text x="58" y="8707" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">footprint updates</text>
+<rect x="348" y="8672" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="8687" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="8691" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Budgeted partition water tile</text>
+<text x="378" y="8707" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">activation and snapshots</text>
+<rect x="668" y="8672" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="8687" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="8691" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Aligned cross-tile water edge</text>
+<text x="698" y="8707" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">exchange</text>
+<rect x="28" y="8730" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="8745" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="8749" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Deterministic budgeted water</text>
+<text x="58" y="8765" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">tile ticking</text>
+<rect x="348" y="8730" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="8745" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="8749" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Cached budgeted cross-tile</text>
+<text x="378" y="8765" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">water exchange scheduling</text>
+<rect x="668" y="8730" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="8745" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="8749" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Runnable water streaming and</text>
+<text x="698" y="8765" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">conservation benchmark</text>
+<rect x="28" y="8788" width="304" height="66" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="8803" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="8807" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Water tile snapshot</text>
+<text x="58" y="8823" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">persistence across streaming</text>
+<text x="58" y="8839" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">eviction</text>
+<rect x="348" y="8788" width="304" height="66" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="8803" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="8807" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Bounded disk storage for</text>
+<text x="378" y="8823" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">water snapshots</text>
+<rect x="668" y="8788" width="304" height="66" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="8803" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="8807" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">End-to-end water snapshot</text>
+<text x="698" y="8823" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">restart demonstration</text>
+<rect x="28" y="8862" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="8877" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="8881" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Water snapshot integrity</text>
+<text x="58" y="8897" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">checks and revision isolation</text>
+<rect x="348" y="8862" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="8877" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="8881" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Explicit legacy water snapshot</text>
+<text x="378" y="8897" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">migration</text>
+<rect x="668" y="8862" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="8877" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="8881" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Explicit water snapshot</text>
+<text x="698" y="8897" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">recovery and removal</text>
+<rect x="28" y="8920" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="8935" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="8939" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Streaming request latency</text>
+<text x="58" y="8955" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">percentiles</text>
+<rect x="348" y="8920" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="8935" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="8939" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">In-flight streaming read age</text>
+<text x="378" y="8955" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">diagnostics</text>
+<rect x="668" y="8920" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="8935" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="8939" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Streaming diagnostics in</text>
+<text x="698" y="8955" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">partition inspector</text>
+<rect x="28" y="8978" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="8993" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="8997" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Partition inspector sample</text>
+<text x="58" y="9013" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">terrain generator</text>
+<rect x="348" y="8978" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="8993" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="8997" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">GPU preview of streamed</text>
+<text x="378" y="9013" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">partition sample</text>
+<rect x="668" y="8978" width="304" height="50" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="686" cy="8993" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="8997" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Interactive streamed</text>
+<text x="698" y="9013" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">partition sample viewport</text>
+<rect x="28" y="9036" width="304" height="66" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="46" cy="9051" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="58" y="9055" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Resident terrain triangle</text>
+<text x="58" y="9071" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">height sampling and camera</text>
+<text x="58" y="9087" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">follow</text>
+<rect x="348" y="9036" width="304" height="66" rx="8" fill="#0b0b0b" stroke="#303030"/>
+<circle cx="366" cy="9051" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="9055" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Procedural terrain detail</text>
+<text x="378" y="9071" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">texture in World View</text>
+<text x="28" y="9130" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision a20ec4d9 · Repository milestones</text>
+</g></svg>

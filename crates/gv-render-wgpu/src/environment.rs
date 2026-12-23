@@ -1,0 +1,215 @@
+//! GPU resources for a baked image-based lighting environment.
+use crate::{GpuContext, GpuError};
+use gv_render::environment::EnvironmentBake;
+use std::sync::OnceLock;
+use wgpu::*;
+
+pub(crate) struct EnvironmentLighting {
+    _cube: Texture,
+    cube: TextureView,
+    brdf: Buffer,
+    sampler: Sampler,
+    params: Buffer,
+    local: LocalProbes,
+}
+
+impl EnvironmentLighting {
+    pub(crate) fn new(gpu: &GpuContext, bake: Option<&EnvironmentBake>, intensity: f32) -> Result<Self, GpuError> {
+        if !intensity.is_finite() || !(0. ..=1000.).contains(&intensity) {
+            return Err(GpuError::Frame("invalid environment intensity"));
+        }
+        let (size, levels, lut_size) =
+            bake.map_or((1, 1, 32), |b| (b.config().face_size, b.mips().len() as u32, b.config().brdf_size));
+        if size > gpu.device.limits().max_texture_dimension_2d
+            || lut_size > gpu.device.limits().max_texture_dimension_2d
+        {
+            return Err(GpuError::Frame("environment exceeds device limits"));
+        }
+        let cube = gpu.device.create_texture(&TextureDescriptor {
+            label: Some("prefiltered environment"),
+            size: Extent3d { width: size, height: size, depth_or_array_layers: 6 },
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba16Float,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        if let Some(b) = bake {
+            for (level, pixels) in b.mips().iter().enumerate() {
+                let side = size >> level;
+                let packed: Vec<u16> = pixels.iter().flatten().map(|&v| half::f16::from_f32(v).to_bits()).collect();
+                gpu.queue.write_texture(
+                    TexelCopyTextureInfo {
+                        texture: &cube,
+                        mip_level: level as u32,
+                        origin: Origin3d::ZERO,
+                        aspect: TextureAspect::All,
+                    },
+                    bytemuck::cast_slice(&packed),
+                    TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(side * 8), rows_per_image: Some(side) },
+                    Extent3d { width: side, height: side, depth_or_array_layers: 6 },
+                );
+            }
+        }
+        static DEFAULT_BRDF: OnceLock<Vec<[f32; 2]>> = OnceLock::new();
+        let table = bake.map_or_else(
+            || {
+                DEFAULT_BRDF
+                    .get_or_init(|| gv_render::environment::brdf_table(32, 64).expect("valid BRDF configuration"))
+                    .as_slice()
+            },
+            EnvironmentBake::brdf,
+        );
+        use wgpu::util::DeviceExt;
+        let brdf = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("GGX BRDF table"),
+            contents: bytemuck::cast_slice(table),
+            usage: BufferUsages::STORAGE,
+        });
+        let cube_view = cube
+            .create_view(&TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..Default::default() });
+        let sampler = gpu.device.create_sampler(&SamplerDescriptor {
+            label: Some("environment sampler"),
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            mipmap_filter: MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let params = gpu.device.create_buffer(&BufferDescriptor {
+            label: Some("environment lighting parameters"),
+            size: 160,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut data = [0f32; 40];
+        data[38] = lut_size as f32;
+        if let Some(b) = bake {
+            for (i, c) in b.diffuse_sh().iter().enumerate() {
+                data[i * 4..i * 4 + 3].copy_from_slice(&c.to_array());
+            }
+            data[36..40].copy_from_slice(&[intensity, (levels - 1) as f32, lut_size as f32, 1.]);
+        }
+        gpu.queue.write_buffer(&params, 0, bytemuck::cast_slice(&data));
+        Ok(Self { _cube: cube, cube: cube_view, brdf, sampler, params, local: LocalProbes::new(gpu, &[])? })
+    }
+
+    pub(crate) fn scene_entries(&self) -> [BindGroupEntry<'_>; 6] {
+        [
+            BindGroupEntry { binding: 11, resource: BindingResource::TextureView(&self.cube) },
+            BindGroupEntry { binding: 12, resource: BindingResource::Sampler(&self.sampler) },
+            BindGroupEntry { binding: 13, resource: self.brdf.as_entire_binding() },
+            BindGroupEntry { binding: 14, resource: self.params.as_entire_binding() },
+            BindGroupEntry { binding: 15, resource: BindingResource::TextureView(&self.local.cube) },
+            BindGroupEntry { binding: 16, resource: self.local.params.as_entire_binding() },
+        ]
+    }
+}
+
+/// Maximum number of local cubemaps sampled by the forward mesh shader.
+pub const MAX_REFLECTION_PROBES: usize = 4;
+
+#[derive(Clone, Copy)]
+pub struct ReflectionProbe<'a> {
+    pub volume: gv_render::reflection_probes::ReflectionVolume,
+    pub bake: &'a EnvironmentBake,
+    pub intensity: f32,
+}
+
+#[derive(Clone)]
+struct LocalProbes {
+    _cube: Texture,
+    cube: TextureView,
+    params: Buffer,
+}
+
+impl LocalProbes {
+    fn new(gpu: &GpuContext, probes: &[ReflectionProbe<'_>]) -> Result<Self, GpuError> {
+        if probes.len() > MAX_REFLECTION_PROBES {
+            return Err(GpuError::Frame("too many reflection probes"));
+        }
+        for probe in probes {
+            if probe.volume.validate().is_err()
+                || !probe.intensity.is_finite()
+                || !(0. ..=1000.).contains(&probe.intensity)
+            {
+                return Err(GpuError::Frame("invalid reflection probe"));
+            }
+        }
+        let size = probes.first().map_or(1, |p| p.bake.config().face_size);
+        let levels = probes.first().map_or(1, |p| p.bake.mips().len() as u32);
+        if size > gpu.device.limits().max_texture_dimension_2d
+            || probes.iter().any(|p| p.bake.config().face_size != size || p.bake.mips().len() as u32 != levels)
+        {
+            return Err(GpuError::Frame("reflection probe cube sizes must match device limits and each other"));
+        }
+        let cube = gpu.device.create_texture(&TextureDescriptor {
+            label: Some("local reflection probes"),
+            size: Extent3d { width: size, height: size, depth_or_array_layers: 6 * probes.len().max(1) as u32 },
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba16Float,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let mut data = [0f32; MAX_REFLECTION_PROBES * 48 + 4];
+        for (index, probe) in probes.iter().enumerate() {
+            for (level, pixels) in probe.bake.mips().iter().enumerate() {
+                let side = size >> level;
+                let packed: Vec<u16> = pixels.iter().flatten().map(|&v| half::f16::from_f32(v).to_bits()).collect();
+                gpu.queue.write_texture(
+                    TexelCopyTextureInfo {
+                        texture: &cube,
+                        mip_level: level as u32,
+                        origin: Origin3d { x: 0, y: 0, z: index as u32 * 6 },
+                        aspect: TextureAspect::All,
+                    },
+                    bytemuck::cast_slice(&packed),
+                    TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(side * 8), rows_per_image: Some(side) },
+                    Extent3d { width: side, height: side, depth_or_array_layers: 6 },
+                );
+            }
+            let base = index * 48;
+            for (i, c) in probe.bake.diffuse_sh().iter().enumerate() {
+                data[base + i * 4..base + i * 4 + 3].copy_from_slice(&c.to_array());
+            }
+            data[base + 36..base + 40].copy_from_slice(&[
+                probe.volume.min.x,
+                probe.volume.min.y,
+                probe.volume.min.z,
+                probe.volume.blend_distance,
+            ]);
+            data[base + 40..base + 44].copy_from_slice(&[
+                probe.volume.max.x,
+                probe.volume.max.y,
+                probe.volume.max.z,
+                probe.intensity,
+            ]);
+            data[base + 44..base + 47].copy_from_slice(&probe.volume.capture.to_array());
+        }
+        data[MAX_REFLECTION_PROBES * 48..].copy_from_slice(&[probes.len() as f32, (levels - 1) as f32, 0., 0.]);
+        let params = gpu.device.create_buffer(&BufferDescriptor {
+            label: Some("local reflection probe parameters"),
+            size: std::mem::size_of_val(&data) as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        gpu.queue.write_buffer(&params, 0, bytemuck::cast_slice(&data));
+        let view = cube.create_view(&TextureViewDescriptor {
+            dimension: Some(TextureViewDimension::CubeArray),
+            ..Default::default()
+        });
+        Ok(Self { _cube: cube, cube: view, params })
+    }
+}
+
+impl EnvironmentLighting {
+    pub(crate) fn preserve_probes_from(&mut self, other: &Self) {
+        self.local = other.local.clone();
+    }
+    pub(crate) fn set_probes(&mut self, gpu: &GpuContext, probes: &[ReflectionProbe<'_>]) -> Result<(), GpuError> {
+        self.local = LocalProbes::new(gpu, probes)?;
+        Ok(())
+    }
+}

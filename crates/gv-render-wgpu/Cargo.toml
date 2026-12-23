@@ -1,0 +1,89 @@
+[package]
+name = "gv-render-wgpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gv-jolt = { path = "../gv-jolt", optional = true }
+gv-terrain = { path = "../gv-terrain" }
+gv-render = { path = "../gv-render" }
+gv-world = { path = "../gv-world", optional = true }
+gv-ecs = { path = "../gv-ecs", optional = true }
+gv-assets = { path = "../gv-assets", optional = true }
+gv-animation = { path = "../gv-animation", optional = true }
+gv-gameplay = { path = "../gv-gameplay", optional = true }
+gv-voxel = { path = "../gv-voxel", optional = true }
+glam.workspace = true
+bytemuck = { version = "1.25", features = ["derive"] }
+half = "2.7"
+naga = { version = "31.0.1", features = ["wgsl-in"] }
+pollster.workspace = true
+thiserror.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "hdr", "png"] }
+gv-animation = { path = "../gv-animation" }
+gv-world = { path = "../gv-world" }
+gv-net = { path = "../gv-net" }
+egui = "0.38.1"
+png = "0.18"
+gv-assets = {path="../gv-assets"}
+gv-physics = {path="../gv-physics"}
+gv-effekseer = {path="../gv-effekseer"}
+gv-core = { path = "../gv-core" }
+gv-gameplay = { path = "../gv-gameplay" }
+winit = "0.30.13"
+
+[features]
+asset-skinning = ["dep:gv-assets", "dep:gv-animation"]
+gameplay-lod = ["asset-skinning", "dep:gv-gameplay", "dep:gv-ecs"]
+visual-jolt = ["dep:gv-jolt", "dep:gv-ecs", "gv-jolt/native", "gv-gameplay/jolt"]
+effects = ["gv-effekseer/native"]
+world-vegetation = ["dep:gv-world"]
+world-partition = ["dep:gv-world", "dep:gv-ecs", "dep:gv-assets"]
+world-physics = ["world-partition", "gv-world/physics"]
+voxel-surfaces = ["dep:gv-voxel"]
+
+[[example]]
+name = "character_view"
+required-features = ["visual-jolt"]
+
+[[example]]
+name = "world_view"
+required-features = ["world-vegetation"]
+
+
+[[example]]
+name = "partition_terrain_benchmark"
+required-features = ["world-partition"]
+
+[[example]]
+name = "scene_geometry_benchmark"
+required-features = ["world-partition"]
+
+[[example]]
+name = "combined_scene_benchmark"
+required-features = ["world-partition", "voxel-surfaces"]
+
+[[example]]
+name = "partition_terrain_gpu"
+required-features = ["world-partition"]
+
+[[example]]
+name = "partition_sample_render"
+required-features = ["world-partition"]
+
+[[example]]
+name = "partition_sample_view"
+required-features = ["world-partition"]
+
+[[example]]
+name = "integrated_world_benchmark"
+required-features = ["world-physics"]
+
+[[example]]
+name = "integrated_world_traversal"
+required-features = ["world-physics"]

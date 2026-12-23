@@ -1,0 +1,9 @@
+{
+  "cpu": "AMD Ryzen 5 7600X 6-Core Processor",
+  "platform": "Windows release",
+  "scope": "25 resident regions, two workers, capacity 8, submit budget 4 and completion budget 1. One burst per size. Active update timings exclude worker time and idle polling.",
+  "results": [
+    { "side": 65, "regions": 25, "workers": 2, "capacity": 8, "submit_budget": 4, "completion_budget": 1, "sync_burst_ms": 73.661, "async_active_updates": 27, "async_update_p95_ms": 0.036, "async_update_max_ms": 0.052, "async_drain_ms": 42.653, "peak_outstanding": 8 },
+    { "side": 129, "regions": 25, "workers": 2, "capacity": 8, "submit_budget": 4, "completion_budget": 1, "sync_burst_ms": 295.685, "async_active_updates": 27, "async_update_p95_ms": 0.163, "async_update_max_ms": 0.258, "async_drain_ms": 157.560, "peak_outstanding": 8 }
+  ]
+}

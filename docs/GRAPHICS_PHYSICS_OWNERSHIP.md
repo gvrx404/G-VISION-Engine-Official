@@ -1,0 +1,39 @@
+# Graphics and physics ownership
+
+## Graphics
+
+G-VISION uses wgpu for GPU access and resource submission. The engine owns its
+render graph, shaders, lighting, material system, visibility and streaming.
+wgpu provides the platform API layer. Maintaining a custom graphics API layer
+would also require maintaining shader translation, synchronization, validation
+and platform-specific driver work.
+
+Prioritize native Vulkan, Direct3D 12 and Metal validation where hardware is
+available. OpenGL is a compatibility candidate through the wgpu GL backend.
+Validate the actual adapter, required limits and shader features before
+claiming support. A dedicated OpenGL renderer would require a separate
+implementation and ongoing testing. No OpenGL performance or feature parity
+is currently claimed.
+
+## Physics
+
+First-party physics lives in `gv-physics`. Its static `TriangleMesh` builds a
+bounding volume hierarchy from indexed triangles and supports double-sided
+nearest-hit ray queries. Inputs are validated. Mesh geometry and returned
+normals are in the mesh coordinate space. Transform rays into that space
+before querying and convert hit positions back to world space when instances
+are scaled.
+
+Studio Play uses the first-party translational box world by default. It supports gravity, a floor, sweep-and-prune candidate selection and iterative AABB contact resolution. The solver supports shared Coulomb friction and restitution with a low-speed bounce threshold. Rotated primitives use world-space bounding boxes. Swept AABB collision handles moving and static boxes, including dynamic pairs. The solver advances to the earliest impact and recomputes sweeps after each impulse. A bounded impact budget rejects the step if exhausted. Mesh dynamics and angular motion remain pending. Studio uses the shared fixed clock with bounded catch-up. The optional native build retains Jolt.
+
+The current first-party world also provides sphere queries, snapshots and
+buoyancy calculations. It does not yet provide a complete rigid-body contact
+solver or continuous collision detection against triangle meshes. Studio's
+native play mode still uses the optional Jolt integration. Replacing that
+path requires first-party contact generation, constraint solving, angular
+dynamics and validation against representative scenes.
+
+## Verification
+
+Run `cargo test --locked -p gv-physics` and
+`cargo clippy --locked -p gv-physics --all-targets -- -D warnings`.

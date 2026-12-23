@@ -1,0 +1,26 @@
+{
+  "cpu": "AMD Ryzen 5 7600X 6-Core Processor",
+  "results": [
+    {
+      "vertices": 999,
+      "vertex_bytes": 119880,
+      "scan_ms": 0.01878,
+      "cached_ns": 1.564
+    },
+    {
+      "vertices": 99999,
+      "vertex_bytes": 11999880,
+      "scan_ms": 1.4899,
+      "cached_ns": 1.471
+    },
+    {
+      "vertices": 999999,
+      "vertex_bytes": 119999880,
+      "scan_ms": 15.1358,
+      "cached_ns": 1.474
+    }
+  ],
+  "os": "Microsoft Windows NT 10.0.26300.0",
+  "workload": "synthetic full geometry hash versus cached fingerprint lookup",
+  "profile": "release"
+}

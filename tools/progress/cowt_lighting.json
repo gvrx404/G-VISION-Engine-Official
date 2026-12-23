@@ -1,0 +1,58 @@
+[
+  {
+    "name": "Clustered lighting",
+    "status": "done"
+  },
+  {
+    "name": "Directional cascades",
+    "status": "done"
+  },
+  {
+    "name": "Local shadow atlas",
+    "status": "done"
+  },
+  {
+    "name": "GGX compensation",
+    "status": "done"
+  },
+  {
+    "name": "Global HDR IBL",
+    "status": "done"
+  },
+  {
+    "name": "Exposure adaptation",
+    "status": "done"
+  },
+  {
+    "name": "HDR bloom",
+    "status": "done"
+  },
+  {
+    "name": "Color grading",
+    "status": "done"
+  },
+  {
+    "name": "Horizon occlusion",
+    "status": "partial"
+  },
+  {
+    "name": "Reflection probes",
+    "status": "partial"
+  },
+  {
+    "name": "Screen-space reflections",
+    "status": "partial"
+  },
+  {
+    "name": "TAA and motion vectors",
+    "status": "partial"
+  },
+  {
+    "name": "Fixed-camera visual regression",
+    "status": "done"
+  },
+  {
+    "name": "Photometric light units",
+    "status": "partial"
+  }
+]

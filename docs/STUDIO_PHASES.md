@@ -1,0 +1,33 @@
+# Studio development phases
+
+## Implemented
+
+- Studio shell, scene outliner and numeric transform inspector.
+- Scene save/load through GVSC17 with persistent object IDs, lighting and exposure settings and mesh material overrides; older scene versions remain readable.
+- Play/Stop with native Jolt boxes and static mesh colliders.
+- Parent-child transforms, reparenting and cycle validation.
+- Multi-selection, marquee selection, undo/redo, move/scale/rotation gizmos and snapping.
+- GPU viewport for oriented cubes, imported meshes and a grid.
+- Direct GPU texture sharing between the renderer and Studio UI, with texture reuse on resize.
+- Searchable library for scenes and static OBJ, GLB and glTF meshes.
+- Create and edit terrain cells in Studio with stroke undo, grass and stone paint, and static collision.
+- Preview navigation between editable endpoints on a selected terrain cell.
+- Per-object color, emission and optional mesh metallic/roughness controls.
+- Editable sun azimuth, elevation and intensity, with matching direct light and shadow direction. One point light and one spot light illuminate cubes and meshes without local shadows.
+- Embedded and packaged glTF base-color, metallic-roughness, emissive, normal and occlusion textures, alpha masks, double-sided surfaces and material factors in the GPU viewport.
+
+## Current limits
+
+The GPU viewport shares the UI device and displays the render texture directly. It falls back to the projected viewport on GPU errors. Scale edits act on each selected object's local axes. Parent transforms use composed position, quaternion and component-wise scale.
+
+## Next phases
+
+- Shared material assets and editable material instances.
+- Terrain streaming and navigation across multiple cells.
+- Persistent lighting assets, animation, streaming and profiling workflows.
+
+## Run
+
+From the workspace root run `cargo run -p gv-editor --bin gv-studio --features native`.
+
+Use Ctrl+click for multi-selection and Shift+drag for a selection rectangle. **Frame selection** fits the camera to the selected objects. Choose Move, Scale or Rotate to edit. Snap uses the grid step for movement and 15-degree increments for rotation. Assets opens the mesh and scene library.

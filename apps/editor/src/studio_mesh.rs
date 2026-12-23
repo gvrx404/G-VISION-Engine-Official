@@ -1,0 +1,769 @@
+use super::{Object, Transform};
+use glam::Vec3;
+use gv_assets::{
+    gltf_file::{read_gltf_file, read_mesh_source},
+    gltf_mesh::import_gltf,
+    mesh::{import_obj, Mesh, MeshSection},
+};
+use gv_render_wgpu::MeshVertex;
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+pub fn valid_mesh_name(name: &str) -> bool {
+    let Some((stem, extension)) = name.rsplit_once('.') else { return false };
+    matches!(extension, "obj" | "glb" | "gltf" | "gvc")
+        && !stem.is_empty()
+        && name.len() <= 80
+        && stem.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+}
+
+fn read_source(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    read_mesh_source(path)
+}
+
+fn read_asset_source(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("gltf" | "glb") => read_gltf_file(path),
+        _ => read_source(path),
+    }
+}
+
+fn decode_mesh(name: &str, bytes: &[u8]) -> Result<Mesh, String> {
+    if name.ends_with(".gvc") {
+        let cell = gv_editor::Cell::decode(bytes).ok_or("Invalid World Editor cell")?;
+        cell.mesh().ok_or_else(|| "Terrain cell contains no visible surface or blocks".into())
+    } else if name.ends_with(".obj") {
+        import_obj(std::str::from_utf8(bytes).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    } else {
+        import_gltf(bytes)
+    }
+}
+#[cfg(feature = "native")]
+pub fn terrain_route(name: &str, start: glam::UVec2, goal: glam::UVec2) -> Result<Vec<[f32; 3]>, String> {
+    load_terrain(name)?.route_between(start, goal).ok_or_else(|| "No complete route between cell endpoints".into())
+}
+
+pub fn load_terrain(name: &str) -> Result<gv_editor::Cell, String> {
+    if !valid_mesh_name(name) || !name.ends_with(".gvc") {
+        return Err("Select a World Editor terrain cell".into());
+    }
+    let bytes = read_source(&std::path::Path::new("assets/meshes").join(name))?;
+    gv_editor::Cell::decode(&bytes).ok_or_else(|| "Invalid World Editor cell".into())
+}
+
+pub fn save_terrain(name: &str, cell: &gv_editor::Cell) -> Result<(), String> {
+    if !valid_mesh_name(name) || !name.ends_with(".gvc") {
+        return Err("Use letters, numbers, hyphens or underscores in the terrain name".into());
+    }
+    if cell.mesh().is_none() {
+        return Err("Add a surface or block before saving the terrain".into());
+    }
+    write_asset(name, &cell.encode())
+}
+
+pub fn import_file(path: &std::path::Path) -> Result<String, String> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| valid_mesh_name(n))
+        .ok_or("Use an OBJ, GLB, glTF or GVC filename with ASCII letters, numbers, hyphens or underscores")?;
+    let source = read_asset_source(path)?;
+    decode_mesh(name, &source)?;
+    write_asset(name, &source)?;
+    Ok(name.to_owned())
+}
+
+fn write_asset(name: &str, bytes: &[u8]) -> Result<(), String> {
+    let directory = std::path::Path::new("assets/meshes");
+    std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
+    write_new_file(&directory.join(name), bytes).map_err(|e| e.to_string())
+}
+
+fn write_new_file(destination: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(destination)?;
+    let result = file.write_all(bytes).and_then(|_| file.sync_all());
+    drop(file);
+    if result.is_err() {
+        let _ = std::fs::remove_file(destination);
+    }
+    result
+}
+
+#[test]
+fn local_gltf_source_embeds_sidecars_on_reload() {
+    let dir = std::env::temp_dir().join(format!("gv-sidecar-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&dir).unwrap();
+    let model = dir.join("mesh.gltf");
+    let buffer = dir.join("mesh.bin");
+    std::fs::write(&model, br#"{"asset":{"version":"2.0"},"buffers":[{"uri":"mesh.bin","byteLength":4}]}"#).unwrap();
+    std::fs::write(&buffer, [1, 2, 3, 4]).unwrap();
+    let result = read_asset_source(&model).unwrap();
+    assert!(std::str::from_utf8(&result).unwrap().contains("data:application/octet-stream;base64,"));
+    std::fs::remove_file(&buffer).unwrap();
+    assert!(read_asset_source(&model).is_err());
+    std::fs::remove_file(model).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn a_new_asset_cannot_replace_an_existing_terrain_file() {
+    let path = std::env::temp_dir().join(format!("gv-terrain-{}.gvc", uuid::Uuid::new_v4()));
+    let original = gv_editor::Cell::default().encode();
+    write_new_file(&path, &original).unwrap();
+    let overwrite = write_new_file(&path, b"other asset");
+    let saved = std::fs::read(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(overwrite.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(saved, original);
+}
+
+#[derive(Default)]
+pub struct MeshLibrary {
+    cache: HashMap<String, Mesh>,
+    collision: HashMap<String, gv_physics::triangle_mesh::TriangleMesh>,
+    pending_reload: std::collections::HashSet<String>,
+    scene: Vec<Object>,
+    scene_transforms: Vec<Transform>,
+    dirty: bool,
+    pub vertices: Vec<MeshVertex>,
+    pub indices: Vec<u32>,
+    pub sections: Vec<MeshSection>,
+    pub revision: u64,
+    pub error: Option<String>,
+}
+
+impl MeshLibrary {
+    #[cfg(feature = "native")]
+    pub fn get(&self, name: &str) -> Option<&Mesh> {
+        self.cache.get(name)
+    }
+    pub fn refresh(&mut self) {
+        self.cache.clear();
+        self.collision.clear();
+        self.pending_reload.clear();
+        self.dirty = true;
+    }
+
+    /// Invalidate a single cached mesh after its source changes.
+    pub fn invalidate(&mut self, name: &str) {
+        self.pending_reload.insert(name.to_owned());
+        self.collision.remove(name);
+        self.dirty = true;
+    }
+
+    fn reload_mesh_from(&mut self, name: &str, path: &std::path::Path) -> Result<(), String> {
+        let mesh = read_asset_source(path).and_then(|bytes| decode_mesh(name, &bytes))?;
+        self.cache.insert(name.to_owned(), mesh);
+        self.collision.remove(name);
+        Ok(())
+    }
+
+    /// Query the same geometry used by the viewport. Distances are in world units.
+    pub fn raycast_object(&mut self, object: &Object, transform: Transform, ray: gv_physics::Ray) -> Option<f32> {
+        if !transform.scale.is_finite() || transform.scale.min_element() <= 0. {
+            return None;
+        }
+        let inverse = transform.rotation.inverse();
+        let origin = (inverse * (ray.origin - transform.position)) / transform.scale;
+        let direction = (inverse * ray.direction) / transform.scale;
+        let world_length = ray.direction.as_dvec3().length();
+        let local_length = direction.as_dvec3().length();
+        if !world_length.is_finite() || !local_length.is_finite() || world_length == 0. || local_length == 0. {
+            return None;
+        }
+        let ratio = local_length / world_length;
+        let local_max = (f64::from(ray.max_distance) * ratio) as f32;
+        let local = gv_physics::Ray { origin, direction, max_distance: local_max };
+        let distance = if let Some(name) = &object.mesh {
+            if !self.collision.contains_key(name) {
+                let mesh = self.cache.get(name)?;
+                let vertices: Vec<_> = mesh.vertices.iter().map(|v| v.position).collect();
+                let collision = gv_physics::triangle_mesh::TriangleMesh::new(&vertices, &mesh.indices).ok()?;
+                self.collision.insert(name.clone(), collision);
+            }
+            self.collision.get(name)?.raycast(local)?.distance
+        } else {
+            gv_physics::Bounds { center: Vec3::ZERO, half: Vec3::splat(0.5) }.hit(local)?
+        };
+        Some((f64::from(distance) / ratio) as f32)
+    }
+
+    pub fn update(&mut self, objects: &[Object], transforms: &[Transform]) {
+        let matching_meshes = objects.len() == transforms.len()
+            && self
+                .scene
+                .iter()
+                .zip(&self.scene_transforms)
+                .eq(objects.iter().zip(transforms).filter(|(object, _)| object.mesh.is_some()));
+        if !self.dirty && matching_meshes {
+            return;
+        }
+        self.dirty = false;
+        self.scene.clear();
+        self.scene_transforms.clear();
+        for (object, transform) in objects.iter().zip(transforms).filter(|(object, _)| object.mesh.is_some()) {
+            self.scene.push(object.clone());
+            self.scene_transforms.push(*transform);
+        }
+        self.vertices.clear();
+        self.indices.clear();
+        self.sections.clear();
+        self.error = None;
+        self.revision += 1;
+        if objects.len() != transforms.len() {
+            self.dirty = true;
+            self.error = Some("Scene transform count does not match objects".into());
+            return;
+        }
+        for (object, transform) in objects.iter().zip(transforms) {
+            let Some(name) = &object.mesh else { continue };
+            if !valid_mesh_name(name) {
+                continue;
+            }
+            if self.pending_reload.remove(name) {
+                let path = std::path::Path::new("assets/meshes").join(name);
+                if let Err(error) = self.reload_mesh_from(name, &path) {
+                    self.error = Some(format!("{name}: reload failed, keeping previous mesh: {error}"));
+                }
+            }
+            if !self.cache.contains_key(name) {
+                let path = std::path::Path::new("assets/meshes").join(name);
+                let mesh = read_asset_source(&path).and_then(|bytes| decode_mesh(name, &bytes));
+                match mesh {
+                    Ok(mesh) => {
+                        self.cache.insert(name.clone(), mesh);
+                    }
+                    Err(error) => {
+                        self.error = Some(format!("{name}: {error}"));
+                        continue;
+                    }
+                }
+            }
+            let mesh = &self.cache[name];
+            if self.vertices.len() + mesh.vertices.len() > 2_000_000
+                || self.indices.len() + mesh.indices.len() > 6_000_000
+            {
+                self.error = Some("Scene mesh batch exceeds GPU limits".into());
+                continue;
+            }
+            let offset = self.vertices.len() as u32;
+            let first_index = self.indices.len() as u32;
+            let [r, g, b, emission] = object.material;
+            let tint = Vec3::new(r, g, b);
+            for vertex in &mesh.vertices {
+                let position = transform.position + transform.rotation * (vertex.position * transform.scale);
+                let normal = (transform.rotation * (vertex.normal / transform.scale)).normalize_or_zero();
+                let [r, g, b] = (vertex.color * tint).to_array();
+                self.vertices.push(MeshVertex {
+                    position: position.to_array(),
+                    normal: normal.to_array(),
+                    material: [r, g, b, emission],
+                    uv: vertex.uv.to_array(),
+                    uv_mr: vertex.uv_mr.to_array(),
+                    uv_emissive: vertex.uv_emissive.to_array(),
+                    uv_normal: vertex.uv_normal.to_array(),
+                    uv_occlusion: vertex.uv_occlusion.to_array(),
+                    map_factors: vertex.map_factors,
+                    alpha: vertex.alpha,
+                    double_sided: u32::from(vertex.double_sided),
+                    emissive: vertex.emissive.to_array(),
+                    pbr: object.pbr_override.unwrap_or(vertex.pbr),
+                });
+            }
+            self.indices.extend(mesh.indices.iter().map(|&i| i + offset));
+            if mesh.sections.is_empty() {
+                let end = self.indices.len() as u32;
+                if let Some(last) = self.sections.last_mut().filter(|section| {
+                    section.base_color.is_none()
+                        && section.metallic_roughness.is_none()
+                        && section.emissive.is_none()
+                        && section.normal_map.is_none()
+                        && section.ambient_occlusion.is_none()
+                }) {
+                    last.indices.end = end;
+                } else {
+                    self.sections.push(MeshSection {
+                        indices: first_index..end,
+                        base_color: None,
+                        metallic_roughness: None,
+                        emissive: None,
+                        normal_map: None,
+                        ambient_occlusion: None,
+                    });
+                }
+            } else {
+                self.sections.extend(mesh.sections.iter().map(|section| MeshSection {
+                    indices: first_index + section.indices.start..first_index + section.indices.end,
+                    base_color: section.base_color.clone(),
+                    metallic_roughness: section.metallic_roughness.clone(),
+                    emissive: section.emissive.clone(),
+                    normal_map: section.normal_map.clone(),
+                    ambient_occlusion: section.ambient_occlusion.clone(),
+                }));
+            }
+        }
+    }
+
+    pub fn bounds(&self, object: &Object, transform: Transform) -> Option<Transform> {
+        let mesh = self.cache.get(object.mesh.as_ref()?)?;
+        let center = (mesh.bounds_min + mesh.bounds_max) * 0.5;
+        let extent = (mesh.bounds_max - mesh.bounds_min).max(Vec3::splat(0.0001));
+        Some(Transform {
+            position: transform.position + transform.rotation * (center * transform.scale),
+            scale: extent * transform.scale,
+            rotation: transform.rotation,
+        })
+    }
+}
+
+#[test]
+fn object_pbr_override_reaches_gpu_mesh_and_can_be_cleared() {
+    let mut library = MeshLibrary::default();
+    let mesh = import_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+    library.cache.insert("test.obj".into(), mesh);
+    let mut object = Object {
+        id: uuid::Uuid::new_v4(),
+        parent: None,
+        name: "Test".into(),
+        position: Vec3::ZERO,
+        size: Vec3::ONE,
+        rotation: glam::Quat::IDENTITY,
+        mesh: Some("test.obj".into()),
+        material: super::DEFAULT_MATERIAL,
+        pbr_override: Some([0.8, 0.2]),
+    };
+    library.update(&[object.clone()], &[Transform::IDENTITY]);
+    assert!(library.error.is_none());
+    assert_eq!(library.vertices[0].pbr, [0.8, 0.2]);
+    let original = library.vertices[0].position;
+    let moved = Transform { position: Vec3::X * 3., ..Transform::IDENTITY };
+    let revision = library.revision;
+    library.update(&[object.clone()], &[moved]);
+    assert!(library.revision > revision);
+    assert_eq!(library.vertices[0].position[0], original[0] + 3.);
+    let revision = library.revision;
+    let mut primitive = object.clone();
+    primitive.id = uuid::Uuid::new_v4();
+    primitive.mesh = None;
+    library.update(&[object.clone(), primitive], &[moved, Transform::IDENTITY]);
+    assert_eq!(library.revision, revision);
+    library.update(&[object.clone()], &[]);
+    assert!(library.error.is_some() && library.vertices.is_empty());
+    library.update(&[object.clone()], &[moved]);
+    assert!(library.error.is_none() && !library.vertices.is_empty());
+    object.pbr_override = None;
+    library.update(&[object], &[Transform::IDENTITY]);
+    assert_eq!(library.vertices[0].pbr, [0., 1.]);
+    library.refresh();
+    library.update(&[], &[]);
+    assert!(library.vertices.is_empty() && library.indices.is_empty() && library.sections.is_empty());
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum AssetKind {
+    #[default]
+    Mesh,
+    Scene,
+}
+
+#[derive(Clone, Debug)]
+pub struct AssetEntry {
+    pub id: gv_assets::AssetId,
+    pub name: String,
+    pub kind: AssetKind,
+    pub path: PathBuf,
+    pub size: u64,
+    pub modified: Option<std::time::SystemTime>,
+}
+
+fn matches_asset_size(size: u64, filter: &str) -> bool {
+    if let Some(value) = filter.strip_prefix('>') {
+        value.parse::<u64>().is_ok_and(|limit| size > limit)
+    } else if let Some(value) = filter.strip_prefix('<') {
+        value.parse::<u64>().is_ok_and(|limit| size < limit)
+    } else {
+        filter.parse::<u64>().is_ok_and(|limit| size == limit)
+    }
+}
+
+/// Match words and optional type, extension and byte-size filters in the asset browser.
+pub fn asset_matches(entry: &AssetEntry, query: &str) -> bool {
+    let name = entry.name.to_ascii_lowercase();
+    let kind = match entry.kind {
+        AssetKind::Mesh => "mesh",
+        AssetKind::Scene => "scene",
+    };
+    let extension = entry.path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    query.split_whitespace().all(|word| {
+        let word = word.to_ascii_lowercase();
+        if let Some(value) = word.strip_prefix("type:") {
+            kind == value
+        } else if let Some(value) = word.strip_prefix("size:") {
+            matches_asset_size(entry.size, value)
+        } else if let Some(value) = word.strip_prefix("ext:") {
+            extension == value.trim_start_matches('.')
+        } else {
+            name.contains(&word)
+        }
+    })
+}
+
+#[test]
+fn asset_search_combines_type_extension_and_name() {
+    let path = PathBuf::from("assets/meshes/Pine.glb");
+    let id = gv_assets::AssetServer::default().register(&path);
+    let entry = AssetEntry { id, name: "Pine.glb".into(), kind: AssetKind::Mesh, path, size: 0, modified: None };
+    assert!(asset_matches(&entry, "PINE type:mesh ext:.glb"));
+    assert!(!asset_matches(&entry, "type:scene"));
+    assert!(!asset_matches(&entry, "ext:obj"));
+    assert!(asset_matches(&entry, ""));
+    assert!(asset_matches(&entry, "size:0 size:<1"));
+    assert!(!asset_matches(&entry, "size:>0"));
+    assert!(!asset_matches(&entry, "size:invalid"));
+}
+
+/// Scanned catalog of mesh and scene assets under assets/meshes and assets/scenes.
+/// Re-scan on demand to pick up newly dropped or deleted files.
+pub struct AssetIndex {
+    entries: Vec<AssetEntry>,
+    registry: gv_assets::AssetServer,
+    registry_error: Option<String>,
+    registry_baseline: Option<String>,
+    last_poll: std::time::Instant,
+    dependencies: HashMap<String, Vec<WatchedFile>>,
+    directory_stamps: [Option<std::time::SystemTime>; 2],
+}
+
+fn catalog_directory_stamps() -> [Option<std::time::SystemTime>; 2] {
+    ["assets/meshes", "assets/scenes"].map(|path| std::fs::metadata(path).ok().and_then(|m| m.modified().ok()))
+}
+
+type FileStamp = Option<(u64, Option<std::time::SystemTime>)>;
+
+struct WatchedFile {
+    path: PathBuf,
+    stamp: FileStamp,
+}
+
+fn file_stamp(path: &std::path::Path) -> FileStamp {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.len(), metadata.modified().ok()))
+}
+
+const ASSET_REGISTRY: &str = "assets/asset-registry.json";
+
+#[test]
+fn sidecar_changes_invalidate_the_referencing_mesh() {
+    let path = std::env::temp_dir().join(format!("gv-sidecar-watch-{}", uuid::Uuid::new_v4()));
+    std::fs::write(&path, b"a").unwrap();
+    let now = std::time::Instant::now();
+    let mut index = AssetIndex {
+        entries: Vec::new(),
+        registry: gv_assets::AssetServer::default(),
+        registry_error: None,
+        registry_baseline: None,
+        directory_stamps: catalog_directory_stamps(),
+        last_poll: now - std::time::Duration::from_secs(2),
+        dependencies: HashMap::from([(
+            "model.gltf".into(),
+            vec![WatchedFile { stamp: file_stamp(&path), path: path.clone() }],
+        )]),
+    };
+    std::fs::write(&path, b"changed buffer").unwrap();
+    assert_eq!(index.poll_changed_meshes(now), ["model.gltf"]);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn source_poll_detects_changes_and_throttles_checks() {
+    let path = std::env::temp_dir().join(format!("gv-poll-{}.obj", uuid::Uuid::new_v4()));
+    std::fs::write(&path, b"a").unwrap();
+    let mut registry = gv_assets::AssetServer::default();
+    let id = registry.register(&path);
+    let now = std::time::Instant::now();
+    let mut index = AssetIndex {
+        entries: vec![AssetEntry {
+            id,
+            name: "test.obj".into(),
+            kind: AssetKind::Mesh,
+            path: path.clone(),
+            size: 1,
+            modified: None,
+        }],
+        registry,
+        registry_error: None,
+        registry_baseline: None,
+        last_poll: now - std::time::Duration::from_secs(2),
+        dependencies: HashMap::new(),
+        directory_stamps: catalog_directory_stamps(),
+    };
+    std::fs::write(&path, b"changed").unwrap();
+    assert_eq!(index.poll_changed_meshes(now), ["test.obj"]);
+    assert!(index.poll_changed_meshes(now).is_empty());
+    std::fs::remove_file(path).unwrap();
+}
+
+fn read_asset_registry() -> Result<Option<String>, String> {
+    use std::io::Read;
+    let file = match std::fs::File::open(ASSET_REGISTRY) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut json = String::new();
+    file.take(16 * 1024 * 1024 + 1).read_to_string(&mut json).map_err(|e| e.to_string())?;
+    if json.len() > 16 * 1024 * 1024 {
+        return Err("Asset registry exceeds size limit".into());
+    }
+    Ok(Some(json))
+}
+
+impl Default for AssetIndex {
+    fn default() -> Self {
+        Self::scan()
+    }
+}
+
+impl AssetIndex {
+    pub fn scan() -> Self {
+        let loaded = read_asset_registry().and_then(|baseline| {
+            let registry = match &baseline {
+                Some(json) => gv_assets::AssetServer::from_registry_json(json)?,
+                None => gv_assets::AssetServer::default(),
+            };
+            Ok((registry, baseline))
+        });
+        let (registry, registry_baseline, registry_error) = match loaded {
+            Ok((registry, baseline)) => (registry, baseline, None),
+            Err(error) => (gv_assets::AssetServer::default(), None, Some(error)),
+        };
+        let mut index = Self {
+            entries: Vec::new(),
+            registry,
+            registry_error,
+            registry_baseline,
+            last_poll: std::time::Instant::now(),
+            dependencies: HashMap::new(),
+            directory_stamps: [None; 2],
+        };
+        index.refresh();
+        index
+    }
+
+    /// Refresh the catalog while retaining IDs assigned during this session.
+    pub fn refresh(&mut self) {
+        self.entries = Self::scan_entries(&mut self.registry);
+        self.directory_stamps = catalog_directory_stamps();
+        self.dependencies.clear();
+        for entry in self.entries.iter().filter(|e| e.kind == AssetKind::Mesh && e.name.ends_with(".gltf")) {
+            if let Ok(paths) = gv_assets::gltf_file::gltf_dependencies(&entry.path) {
+                self.dependencies.insert(
+                    entry.name.clone(),
+                    paths
+                        .into_iter()
+                        .map(|path| {
+                            let stamp = file_stamp(&path);
+                            WatchedFile { path, stamp }
+                        })
+                        .collect(),
+                );
+            }
+        }
+    }
+
+    /// Poll source files and catalog directories at most once per second.
+    pub fn poll_changed_meshes(&mut self, now: std::time::Instant) -> Vec<String> {
+        if now.saturating_duration_since(self.last_poll) < std::time::Duration::from_secs(1) {
+            return Vec::new();
+        }
+        self.last_poll = now;
+        let changed: std::collections::HashSet<_> =
+            self.registry.scan_changes_for(self.entries.iter().map(|entry| entry.id)).into_iter().collect();
+        let mut meshes: std::collections::BTreeSet<_> = self
+            .entries
+            .iter()
+            .filter(|entry| entry.kind == AssetKind::Mesh && changed.contains(&entry.id))
+            .map(|entry| entry.name.clone())
+            .collect();
+        for (name, paths) in &self.dependencies {
+            if paths.iter().any(|file| file_stamp(&file.path) != file.stamp) {
+                meshes.insert(name.clone());
+            }
+        }
+        if changed.is_empty() && meshes.is_empty() && self.directory_stamps == catalog_directory_stamps() {
+            return Vec::new();
+        }
+        let previous: std::collections::HashSet<_> = self.entries.iter().map(|entry| entry.id).collect();
+        self.refresh();
+        for entry in &self.entries {
+            if entry.kind == AssetKind::Mesh && !previous.contains(&entry.id) {
+                meshes.insert(entry.name.clone());
+            }
+        }
+        meshes.into_iter().collect()
+    }
+
+    /// Save the catalog explicitly. An unreadable existing registry is never overwritten.
+    pub fn save_registry(&mut self) -> Result<(), String> {
+        use std::io::Write;
+        if let Some(error) = &self.registry_error {
+            return Err(format!("Existing asset registry could not be loaded: {error}"));
+        }
+        if read_asset_registry()? != self.registry_baseline {
+            return Err("Asset registry changed on disk. Restart Studio to reload it before saving.".into());
+        }
+        let json = self.registry.registry_json()?;
+        let path = std::path::Path::new(ASSET_REGISTRY);
+        let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let result = (|| -> std::io::Result<()> {
+            let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+            file.write_all(json.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&temp, path)
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&temp);
+        }
+        result.map_err(|e| e.to_string())?;
+        self.registry_baseline = Some(json);
+        Ok(())
+    }
+
+    fn scan_entries(registry: &mut gv_assets::AssetServer) -> Vec<AssetEntry> {
+        let mut entries: Vec<AssetEntry> = Vec::new();
+        let mesh_dir = std::path::Path::new("assets/meshes");
+        if mesh_dir.is_dir() {
+            for entry in std::fs::read_dir(mesh_dir).into_iter().flatten().filter_map(Result::ok) {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let Some(name) = path.file_name().and_then(|n| n.to_str()).map(String::from) else {
+                    continue;
+                };
+                if !valid_mesh_name(&name) {
+                    continue;
+                }
+                let Ok(metadata) = entry.metadata() else { continue };
+                entries.push(AssetEntry {
+                    id: registry.register(&path),
+                    name,
+                    kind: AssetKind::Mesh,
+                    path,
+                    size: metadata.len(),
+                    modified: metadata.modified().ok(),
+                });
+            }
+        }
+        let scene_dir = std::path::Path::new("assets/scenes");
+        if scene_dir.is_dir() {
+            for entry in std::fs::read_dir(scene_dir).into_iter().flatten().filter_map(Result::ok) {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                if path.extension().is_none() || path.extension().unwrap() != "gvscene" {
+                    continue;
+                }
+                let Some(name) = path.file_stem().and_then(|n| n.to_str()).map(String::from) else {
+                    continue;
+                };
+                if name.is_empty() {
+                    continue;
+                }
+                let Ok(metadata) = entry.metadata() else { continue };
+                entries.push(AssetEntry {
+                    id: registry.register(&path),
+                    name,
+                    kind: AssetKind::Scene,
+                    path,
+                    size: metadata.len(),
+                    modified: metadata.modified().ok(),
+                });
+            }
+        }
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        entries
+    }
+
+    pub fn meshes(&self) -> Vec<&AssetEntry> {
+        self.entries.iter().filter(|e| e.kind == AssetKind::Mesh).collect()
+    }
+
+    pub fn scenes(&self) -> Vec<&AssetEntry> {
+        self.entries.iter().filter(|e| e.kind == AssetKind::Scene).collect()
+    }
+}
+
+#[cfg(test)]
+mod collision_tests {
+    use super::*;
+    use glam::Quat;
+
+    fn object(mesh: Option<&str>) -> Object {
+        Object {
+            id: uuid::Uuid::new_v4(),
+            parent: None,
+            name: "test".into(),
+            position: Vec3::ZERO,
+            size: Vec3::ONE,
+            rotation: Quat::IDENTITY,
+            mesh: mesh.map(str::to_owned),
+            material: [1.; 4],
+            pbr_override: None,
+        }
+    }
+
+    #[test]
+    fn failed_mesh_reload_preserves_previous_geometry() {
+        let path = std::env::temp_dir().join(format!("gv-mesh-reload-{}.obj", uuid::Uuid::new_v4()));
+        let mut library = MeshLibrary::default();
+        std::fs::write(&path, b"v 0 0 0\nv 1 0 0\nv 0 0 1\nf 1 2 3\n").unwrap();
+        library.reload_mesh_from("test.obj", &path).unwrap();
+        let count = library.cache["test.obj"].indices.len();
+        std::fs::write(&path, b"invalid mesh").unwrap();
+        assert!(library.reload_mesh_from("test.obj", &path).is_err());
+        assert_eq!(library.cache["test.obj"].indices.len(), count);
+        std::fs::write(&path, b"v 0 0 0\nv 2 0 0\nv 0 0 2\nf 1 2 3\n").unwrap();
+        library.reload_mesh_from("test.obj", &path).unwrap();
+        assert_eq!(library.cache["test.obj"].bounds_max.x, 2.);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn collision_uses_mesh_triangles_and_world_distance_after_scaling() {
+        let mut library = MeshLibrary::default();
+        let mesh = decode_mesh("triangle.obj", b"v 0 0 0\nv 1 0 0\nv 0 0 1\nf 1 2 3\n").unwrap();
+        library.cache.insert("triangle.obj".into(), mesh);
+        let transform =
+            Transform { position: Vec3::new(4., 2., 0.), scale: Vec3::new(2., 3., 4.), rotation: Quat::IDENTITY };
+        let ray = gv_physics::Ray { origin: Vec3::new(4.5, 8., 0.5), direction: -Vec3::Y, max_distance: 10. };
+        let object = object(Some("triangle.obj"));
+        assert_eq!(library.raycast_object(&object, transform, ray), Some(6.));
+        assert_eq!(
+            library.raycast_object(&object, transform, gv_physics::Ray { origin: Vec3::new(5.8, 8., 3.6), ..ray }),
+            None
+        );
+        assert_eq!(library.collision.len(), 1);
+        library.invalidate("triangle.obj");
+        assert!(library.collision.is_empty());
+    }
+
+    #[test]
+    fn box_collision_respects_rotation_and_distance_limit() {
+        let mut library = MeshLibrary::default();
+        let transform = Transform {
+            rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            scale: Vec3::new(4., 2., 2.),
+            ..Transform::IDENTITY
+        };
+        let ray = gv_physics::Ray { origin: Vec3::new(0., 5., 0.), direction: -Vec3::Y, max_distance: 10. };
+        let distance = library.raycast_object(&object(None), transform, ray).unwrap();
+        assert!((distance - 3.).abs() < 0.0001);
+        assert!(library
+            .raycast_object(&object(None), transform, gv_physics::Ray { max_distance: 2., ..ray })
+            .is_none());
+    }
+}

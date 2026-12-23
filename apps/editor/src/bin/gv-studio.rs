@@ -1,0 +1,2835 @@
+use eframe::egui::*;
+use glam::{EulerRot, Mat4, Quat, Vec3};
+use gv_render_wgpu::{PointLight, SpotLight, ToneMapper};
+#[path = "../camera_recording.rs"]
+mod camera_recording;
+#[path = "../studio_animation.rs"]
+mod studio_animation;
+#[cfg(all(windows, feature = "audio"))]
+#[path = "../studio_audio.rs"]
+mod studio_audio;
+#[path = "../studio_gpu.rs"]
+mod studio_gpu;
+#[path = "../studio_mesh.rs"]
+mod studio_mesh;
+#[path = "../studio_terrain.rs"]
+mod studio_terrain;
+use studio_mesh::valid_mesh_name;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Tool {
+    Select,
+    Move,
+    Scale,
+    Rotate,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StudioCommand {
+    Select,
+    Move,
+    Scale,
+    Rotate,
+    Undo,
+    Redo,
+    AddCube,
+    Duplicate,
+    Frame,
+    Save,
+    Load,
+    Play,
+    QualityLow,
+    QualityBalanced,
+    QualityHigh,
+}
+
+impl StudioCommand {
+    const ALL: [Self; 15] = [
+        Self::Select,
+        Self::Move,
+        Self::Scale,
+        Self::Rotate,
+        Self::Undo,
+        Self::Redo,
+        Self::AddCube,
+        Self::Duplicate,
+        Self::Frame,
+        Self::Save,
+        Self::Load,
+        Self::Play,
+        Self::QualityLow,
+        Self::QualityBalanced,
+        Self::QualityHigh,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Select => "Select tool",
+            Self::Move => "Move tool",
+            Self::Scale => "Scale tool",
+            Self::Rotate => "Rotate tool",
+            Self::Undo => "Undo",
+            Self::Redo => "Redo",
+            Self::AddCube => "Add cube",
+            Self::Duplicate => "Duplicate primary",
+            Self::Frame => "Frame selection",
+            Self::Save => "Save scene",
+            Self::Load => "Load scene",
+            Self::Play => "Play / Stop",
+            Self::QualityLow => "Render quality low",
+            Self::QualityBalanced => "Render quality balanced",
+            Self::QualityHigh => "Render quality high",
+        }
+    }
+
+    fn matches(self, query: &str) -> bool {
+        let label = self.label().to_lowercase();
+        query.split_whitespace().all(|word| label.contains(&word.to_lowercase()))
+    }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::StudioCommand;
+
+    #[test]
+    fn search_matches_all_words_without_case_sensitivity() {
+        assert!(StudioCommand::AddCube.matches("CUBE add"));
+        assert!(StudioCommand::Frame.matches("frame select"));
+        assert!(!StudioCommand::Save.matches("load"));
+        assert!(StudioCommand::ALL.iter().all(|command| command.matches("")));
+        assert!(StudioCommand::QualityHigh.matches("quality high"));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum RenderResolution {
+    Hd,
+    FullHd,
+    Qhd,
+    Uhd,
+}
+
+impl RenderResolution {
+    const ALL: [Self; 4] = [Self::Hd, Self::FullHd, Self::Qhd, Self::Uhd];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Hd => "1280 x 720 (HD)",
+            Self::FullHd => "1920 x 1080 (Full HD)",
+            Self::Qhd => "2560 x 1440 (QHD)",
+            Self::Uhd => "3840 x 2160 (4K UHD)",
+        }
+    }
+
+    fn size(self) -> [u32; 2] {
+        match self {
+            Self::Hd => [1280, 720],
+            Self::FullHd => [1920, 1080],
+            Self::Qhd => [2560, 1440],
+            Self::Uhd => [3840, 2160],
+        }
+    }
+
+    fn preferences_path() -> Option<std::path::PathBuf> {
+        std::env::var_os("APPDATA")
+            .map(|dir| std::path::PathBuf::from(dir).join("G-VISION").join("studio-resolution.txt"))
+    }
+
+    fn load() -> Self {
+        let width = Self::preferences_path()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|value| value.trim().parse::<u32>().ok());
+        Self::ALL.into_iter().find(|preset| Some(preset.size()[0]) == width).unwrap_or(Self::FullHd)
+    }
+
+    fn save(self) -> std::io::Result<()> {
+        let path = Self::preferences_path().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        std::fs::write(path, self.size()[0].to_string())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct StudioQuality(gv_render_wgpu::RenderQuality);
+
+impl StudioQuality {
+    const ALL: [Self; 3] = [
+        Self(gv_render_wgpu::RenderQuality::Low),
+        Self(gv_render_wgpu::RenderQuality::Balanced),
+        Self(gv_render_wgpu::RenderQuality::High),
+    ];
+
+    fn label(self) -> &'static str {
+        match self.0 {
+            gv_render_wgpu::RenderQuality::Low => "Low",
+            gv_render_wgpu::RenderQuality::Balanced => "Balanced",
+            gv_render_wgpu::RenderQuality::High => "High",
+        }
+    }
+
+    fn path() -> Option<std::path::PathBuf> {
+        std::env::var_os("APPDATA").map(|dir| std::path::PathBuf::from(dir).join("G-VISION").join("studio-quality.txt"))
+    }
+
+    fn load() -> Self {
+        let label = Self::path().and_then(|path| std::fs::read_to_string(path).ok());
+        Self::ALL
+            .into_iter()
+            .find(|quality| label.as_deref().is_some_and(|s| s.trim() == quality.label()))
+            .unwrap_or(Self(gv_render_wgpu::RenderQuality::default()))
+    }
+
+    fn save(self) -> std::io::Result<()> {
+        let path = Self::path().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        std::fs::write(path, self.label())
+    }
+}
+
+const DEFAULT_MATERIAL: [f32; 4] = [0.22, 0.48, 0.63, 0.];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SunSettings {
+    azimuth: f32,
+    elevation: f32,
+    intensity: f32,
+    ambient: f32,
+    shadow_bias: f32,
+    shadow_radius: u32,
+    exposure_ev: f32,
+    tone_mapper: ToneMapper,
+}
+
+impl Default for SunSettings {
+    fn default() -> Self {
+        Self {
+            azimuth: 142.6,
+            elevation: 49.4,
+            intensity: 1.,
+            ambient: 1.,
+            shadow_bias: 0.00065,
+            shadow_radius: 1,
+            exposure_ev: 0.,
+            tone_mapper: ToneMapper::Filmic,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PointSettings {
+    enabled: bool,
+    position: Vec3,
+    color: Vec3,
+    intensity: f32,
+    radius: f32,
+}
+
+impl Default for PointSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            position: Vec3::new(2., 3., 2.),
+            color: Vec3::new(1., 0.75, 0.5),
+            intensity: 8.,
+            radius: 8.,
+        }
+    }
+}
+
+impl PointSettings {
+    fn light(self) -> Option<PointLight> {
+        self.enabled.then_some(PointLight {
+            position: self.position,
+            radiance: self.color * self.intensity,
+            radius: self.radius,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SpotSettings {
+    enabled: bool,
+    position: Vec3,
+    azimuth: f32,
+    elevation: f32,
+    color: Vec3,
+    intensity: f32,
+    range: f32,
+    inner_angle: f32,
+    outer_angle: f32,
+}
+
+impl Default for SpotSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            position: Vec3::new(0., 4., 4.),
+            azimuth: -90.,
+            elevation: -45.,
+            color: Vec3::new(1., 1., 0.8),
+            intensity: 10.,
+            range: 12.,
+            inner_angle: 20.,
+            outer_angle: 35.,
+        }
+    }
+}
+
+impl SpotSettings {
+    fn light(self) -> Option<SpotLight> {
+        let azimuth = self.azimuth.to_radians();
+        let elevation = self.elevation.to_radians();
+        self.enabled.then_some(SpotLight {
+            position: self.position,
+            direction: Vec3::new(elevation.cos() * azimuth.cos(), elevation.sin(), elevation.cos() * azimuth.sin()),
+            radiance: self.color * self.intensity,
+            range: self.range,
+            inner_angle: self.inner_angle.to_radians(),
+            outer_angle: self.outer_angle.to_radians(),
+        })
+    }
+}
+
+struct SceneDocument {
+    objects: Vec<Object>,
+    sun: SunSettings,
+    point: PointSettings,
+    spot: SpotSettings,
+}
+
+#[derive(Clone, PartialEq)]
+struct Object {
+    id: uuid::Uuid,
+    parent: Option<uuid::Uuid>,
+    name: String,
+    position: Vec3,
+    size: Vec3,
+    rotation: Quat,
+    mesh: Option<String>,
+    material: [f32; 4],
+    pbr_override: Option<[f32; 2]>,
+}
+
+impl Object {
+    fn is_terrain(&self) -> bool {
+        self.mesh.as_deref().is_some_and(|name| name.ends_with(".gvc"))
+    }
+}
+const HISTORY_MAX_ENTRIES: usize = 64;
+const HISTORY_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+// Count allocated object and string storage. Allocator bookkeeping is excluded.
+fn history_bytes(scene: &Vec<Object>) -> usize {
+    scene.iter().fold(scene.capacity().saturating_mul(std::mem::size_of::<Object>()), |bytes, object| {
+        bytes.saturating_add(object.name.capacity()).saturating_add(object.mesh.as_ref().map_or(0, String::capacity))
+    })
+}
+
+fn trim_history(undo: &mut Vec<Vec<Object>>, redo: &mut Vec<Vec<Object>>, max_entries: usize, max_bytes: usize) {
+    let mut bytes = undo.iter().chain(redo.iter()).fold(0usize, |n, scene| n.saturating_add(history_bytes(scene)));
+    while undo.len() + redo.len() > max_entries || bytes > max_bytes {
+        let removed = if !undo.is_empty() {
+            undo.remove(0)
+        } else if !redo.is_empty() {
+            redo.remove(0)
+        } else {
+            break;
+        };
+        bytes = bytes.saturating_sub(history_bytes(&removed));
+    }
+}
+
+struct Studio {
+    palette_open: bool,
+    palette_query: String,
+    palette_command: Option<StudioCommand>,
+    animation_preview: studio_animation::AnimationPreview,
+    #[cfg(all(windows, feature = "audio"))]
+    audio_preview: studio_audio::AudioPreview,
+    camera_recording: Option<camera_recording::CameraRecording>,
+    objects: Vec<Object>,
+    material_clipboard: Option<([f32; 4], Option<[f32; 2]>)>,
+    extra_selection: std::collections::HashSet<uuid::Uuid>,
+    pointer_edit_recorded: bool,
+    undo: Vec<Vec<Object>>,
+    redo: Vec<Vec<Object>>,
+    selected: usize,
+    tool: Tool,
+    active_axis: Option<usize>,
+    snap_enabled: bool,
+    snap_remainder: f32,
+    grid_step: f32,
+    marquee_start: Option<Pos2>,
+    render_resolution: RenderResolution,
+    render_quality: StudioQuality,
+    gpu: Option<studio_gpu::GpuViewport>,
+    gpu_state: Option<egui_wgpu::RenderState>,
+    gpu_failed: bool,
+    assets_open: bool,
+    asset_index: studio_mesh::AssetIndex,
+    asset_name: String,
+    asset_filter: String,
+    meshes: studio_mesh::MeshLibrary,
+    terrain_brush: Option<studio_terrain::TerrainBrush>,
+    #[cfg(feature = "native")]
+    terrain_route: Option<(uuid::Uuid, Vec<[f32; 3]>)>,
+    #[cfg(feature = "native")]
+    route_endpoints: [glam::UVec2; 2],
+    uploaded_mesh_revision: Option<u64>,
+    yaw: f32,
+    pitch: f32,
+    distance: f32,
+    sun: SunSettings,
+    point: PointSettings,
+    spot: SpotSettings,
+    focus: Vec3,
+    frame_selection: bool,
+    smoke: bool,
+    playing: bool,
+    snapshot: Option<Vec<Object>>,
+    status: String,
+    last: std::time::Instant,
+    #[cfg(feature = "native")]
+    physics: Option<(gv_jolt::Physics, Vec<gv_jolt::RigidBody>)>,
+    clock: gv_core::FixedClock,
+    #[cfg(not(feature = "native"))]
+    box_physics: Option<gv_physics::box_world::BoxWorld>,
+}
+
+impl Studio {
+    fn apply_quality(&mut self, quality: StudioQuality) {
+        self.render_quality = quality;
+        self.status = match quality.save() {
+            Ok(()) => format!("Render quality set to {}", quality.label()),
+            Err(error) => format!("Quality applied, preferences could not be saved: {error}"),
+        };
+    }
+
+    fn command_enabled(&self, command: StudioCommand) -> bool {
+        use StudioCommand::*;
+        match command {
+            Undo => !self.playing && !self.undo.is_empty(),
+            Redo => !self.playing && !self.redo.is_empty(),
+            AddCube | Duplicate => !self.playing && self.objects.len() < 4096,
+            Save | Load | Select | Move | Scale | Rotate => !self.playing,
+            Frame => !self.playing,
+            Play | QualityLow | QualityBalanced | QualityHigh => true,
+        }
+    }
+
+    fn command_palette(&mut self, ctx: &Context) {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::P)) {
+            self.palette_open = !self.palette_open;
+            self.palette_query.clear();
+        }
+        if !self.palette_open {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.palette_open = false;
+            return;
+        }
+        let mut chosen = None;
+        let mut focus = self.palette_query.is_empty();
+        Window::new("Command palette").collapsible(false).resizable(false).anchor(Align2::CENTER_TOP, [0., 70.]).show(
+            ctx,
+            |ui| {
+                let response = ui.add(
+                    TextEdit::singleline(&mut self.palette_query).hint_text("Search commands").desired_width(320.),
+                );
+                if focus {
+                    response.request_focus();
+                    focus = false;
+                }
+                let enter = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+                for command in StudioCommand::ALL {
+                    if !command.matches(&self.palette_query) {
+                        continue;
+                    }
+                    let enabled = self.command_enabled(command);
+                    if enabled && enter && chosen.is_none() {
+                        chosen = Some(command);
+                    }
+                    if ui.add_enabled(enabled, Button::new(command.label())).clicked() {
+                        chosen = Some(command);
+                    }
+                }
+            },
+        );
+        if let Some(command) = chosen {
+            self.palette_open = false;
+            match command {
+                StudioCommand::Select => self.tool = Tool::Select,
+                StudioCommand::Move => self.tool = Tool::Move,
+                StudioCommand::Scale => self.tool = Tool::Scale,
+                StudioCommand::Rotate => self.tool = Tool::Rotate,
+                StudioCommand::QualityLow => self.apply_quality(StudioQuality::ALL[0]),
+                StudioCommand::QualityBalanced => self.apply_quality(StudioQuality::ALL[1]),
+                StudioCommand::QualityHigh => self.apply_quality(StudioQuality::ALL[2]),
+                _ => self.palette_command = Some(command),
+            }
+        }
+    }
+
+    fn take_palette_command(&mut self, command: StudioCommand) -> bool {
+        if self.palette_command == Some(command) {
+            self.palette_command = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn toggle_camera_recording(&mut self) {
+        if let Some(recording) = self.camera_recording.take() {
+            self.status = match recording.finish() {
+                Ok(path) => format!("Camera recording saved to {}", path.display()),
+                Err(error) => format!("Camera recording failed: {error}"),
+            };
+        } else {
+            let path =
+                std::env::current_dir().map(|dir| dir.join(format!("camera-recording-{}.csv", uuid::Uuid::new_v4())));
+            match path.and_then(|path| camera_recording::CameraRecording::start(&path)) {
+                Ok(recording) => {
+                    self.camera_recording = Some(recording);
+                    self.status = "Recording viewport camera".into();
+                }
+                Err(error) => self.status = format!("Could not start camera recording: {error}"),
+            }
+        }
+    }
+
+    fn select_object(&mut self, index: usize, additive: bool) {
+        let id = self.objects[index].id;
+        if !additive {
+            self.selected = index;
+            self.extra_selection.clear();
+        } else if index == self.selected {
+            if let Some(next) = self.objects.iter().position(|o| self.extra_selection.contains(&o.id)) {
+                self.extra_selection.remove(&self.objects[next].id);
+                self.selected = next;
+            }
+        } else if !self.extra_selection.remove(&id) {
+            self.extra_selection.insert(id);
+        }
+    }
+
+    fn add_mesh(&mut self, name: String) {
+        let terrain = name.ends_with(".gvc");
+        let authored_colors = terrain || name.ends_with(".glb") || name.ends_with(".gltf");
+        self.objects.push(Object {
+            id: uuid::Uuid::new_v4(),
+            parent: None,
+            name: name.chars().take(64).collect(),
+            position: if terrain { Vec3::ZERO } else { self.focus + Vec3::Y },
+            size: Vec3::ONE,
+            rotation: Quat::IDENTITY,
+            mesh: Some(name),
+            material: if authored_colors { [1., 1., 1., 0.] } else { DEFAULT_MATERIAL },
+            pbr_override: None,
+        });
+        self.select_object(self.objects.len() - 1, false);
+        self.frame_selection |= terrain;
+    }
+
+    fn draw_terrain_brush(&mut self, ctx: &Context) {
+        let Some(mut brush) = self.terrain_brush.take() else { return };
+        let mut close = false;
+        Window::new("Terrain brush").default_width(438.).resizable(false).show(ctx, |ui| {
+            if let Some((_, source)) = &brush.target {
+                ui.label(format!("Editing {source}"));
+            }
+            ui.add_enabled_ui(!self.playing, |ui| {
+                brush.draw(ui);
+                ui.horizontal(|ui| {
+                    ui.add(TextEdit::singleline(&mut brush.name).hint_text("New terrain asset name"));
+                    if ui.button("Save and apply").clicked() {
+                        match self.apply_terrain_brush(&brush) {
+                            Ok(()) => {
+                                close = true;
+                                ctx.request_repaint();
+                            }
+                            Err(error) => brush.message = error,
+                        }
+                    }
+                });
+            });
+            close |= ui.button("Discard draft").clicked();
+        });
+        if !close {
+            self.terrain_brush = Some(brush);
+        }
+    }
+
+    fn apply_terrain_brush(&mut self, brush: &studio_terrain::TerrainBrush) -> Result<(), String> {
+        let target = if let Some((id, source)) = &brush.target {
+            Some(
+                self.objects
+                    .iter()
+                    .position(|o| o.id == *id && o.mesh.as_ref() == Some(source))
+                    .ok_or("The source terrain changed. Discard this draft and reopen the terrain brush.")?,
+            )
+        } else {
+            if self.objects.len() >= 4096 {
+                return Err("Scene object limit reached".into());
+            }
+            None
+        };
+        let name = format!("{}.gvc", brush.name.trim());
+        studio_mesh::save_terrain(&name, brush.cell())?;
+        if let Some(index) = target {
+            self.objects[index].mesh = Some(name.clone());
+            self.select_object(index, false);
+        } else {
+            self.add_mesh(name.clone());
+        }
+        #[cfg(feature = "native")]
+        {
+            self.terrain_route = None;
+        }
+        self.asset_index.refresh();
+        self.status = format!("Applied {name} · Save scene to keep the new asset reference");
+        Ok(())
+    }
+}
+
+// Apply a gizmo edit only to selected roots so selected children inherit it once.
+fn selection_roots(objects: &[Object], primary: usize, extra: &std::collections::HashSet<uuid::Uuid>) -> Vec<usize> {
+    let mut selected = extra.clone();
+    selected.insert(objects[primary].id);
+    let parents: std::collections::HashMap<_, _> = objects.iter().map(|o| (o.id, o.parent)).collect();
+    objects
+        .iter()
+        .enumerate()
+        .filter_map(|(i, o)| {
+            if !selected.contains(&o.id) {
+                return None;
+            }
+            let mut parent = o.parent;
+            while let Some(id) = parent {
+                if selected.contains(&id) {
+                    return None;
+                }
+                parent = parents.get(&id).copied().flatten();
+            }
+            Some(i)
+        })
+        .collect()
+}
+
+fn edit_selection(
+    objects: &mut [Object],
+    primary: usize,
+    extra: &std::collections::HashSet<uuid::Uuid>,
+    tool: Tool,
+    axis: usize,
+    amount: f32,
+) -> bool {
+    let Some(world) = world_transforms(objects) else { return false };
+    let roots = selection_roots(objects, primary, extra);
+    let indices: std::collections::HashMap<_, _> = objects.iter().enumerate().map(|(i, o)| (o.id, i)).collect();
+    let original = objects.to_vec();
+    let direction = [Vec3::X, Vec3::Y, Vec3::Z][axis];
+    for i in roots {
+        let parent = objects[i].parent.and_then(|id| indices.get(&id)).map_or(Transform::IDENTITY, |&j| world[j]);
+        match tool {
+            Tool::Move => {
+                let delta = parent.rotation.inverse() * (direction * amount) / parent.scale;
+                objects[i].position += delta;
+            }
+            Tool::Rotate => {
+                let rotation = Quat::from_axis_angle(direction, amount);
+                let position = world[primary].position + rotation * (world[i].position - world[primary].position);
+                objects[i].position = (parent.rotation.inverse() * (position - parent.position)) / parent.scale;
+                objects[i].rotation = (parent.rotation.inverse() * rotation * world[i].rotation).normalize();
+            }
+            Tool::Scale => {
+                let factor = (1. + amount).clamp(0.01, 100.);
+                objects[i].size[axis] *= factor;
+            }
+            Tool::Select => {}
+        }
+    }
+    if world_transforms(objects).is_none() {
+        objects.clone_from_slice(&original);
+        return false;
+    }
+    true
+}
+
+fn delete_selection(objects: &mut Vec<Object>, primary: usize, extra: &std::collections::HashSet<uuid::Uuid>) -> bool {
+    let mut removed = extra.clone();
+    removed.insert(objects[primary].id);
+    if objects.iter().all(|o| removed.contains(&o.id)) {
+        return false;
+    }
+    let Some(world) = world_transforms(objects) else { return false };
+    for (i, object) in objects.iter_mut().enumerate() {
+        if object.parent.is_some_and(|id| removed.contains(&id)) {
+            object.parent = None;
+            object.position = world[i].position;
+            object.size = world[i].scale;
+            object.rotation = world[i].rotation;
+        }
+    }
+    objects.retain(|o| !removed.contains(&o.id));
+    true
+}
+
+fn encode_scene(objects: &[Object]) -> String {
+    let mut data = String::from("GVSC8\n");
+    for o in objects {
+        data.push_str(&format!(
+            "{}\t{}\t{} {} {} {} {} {} {} {} {} {}\t{}\t{}\t{} {} {} {}\n",
+            o.id,
+            o.parent.map(|id| id.to_string()).unwrap_or_else(|| "-".into()),
+            o.position.x,
+            o.position.y,
+            o.position.z,
+            o.size.x,
+            o.size.y,
+            o.size.z,
+            o.rotation.x,
+            o.rotation.y,
+            o.rotation.z,
+            o.rotation.w,
+            o.name,
+            o.mesh.as_deref().unwrap_or("-"),
+            o.material[0],
+            o.material[1],
+            o.material[2],
+            o.material[3]
+        ));
+    }
+    data
+}
+
+fn encode_scene_document(objects: &[Object], sun: SunSettings, point: PointSettings, spot: SpotSettings) -> String {
+    let mut data = format!(
+        "GVSC17\nSUN {} {} {} {} {} {} {} {}\nPOINT {} {} {} {} {} {} {} {} {}\nSPOT {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
+        sun.azimuth,
+        sun.elevation,
+        sun.intensity,
+        sun.ambient,
+        sun.shadow_bias,
+        sun.shadow_radius,
+        sun.exposure_ev,
+        sun.tone_mapper as u32,
+        u8::from(point.enabled),
+        point.position.x,
+        point.position.y,
+        point.position.z,
+        point.color.x,
+        point.color.y,
+        point.color.z,
+        point.intensity,
+        point.radius,
+        u8::from(spot.enabled),
+        spot.position.x,
+        spot.position.y,
+        spot.position.z,
+        spot.azimuth,
+        spot.elevation,
+        spot.color.x,
+        spot.color.y,
+        spot.color.z,
+        spot.intensity,
+        spot.range,
+        spot.inner_angle,
+        spot.outer_angle
+    );
+    for (object, line) in objects.iter().zip(encode_scene(objects).lines().skip(1)) {
+        let factors = object.pbr_override.unwrap_or([-1., -1.]);
+        data.push_str(&format!("{line} {} {}\n", factors[0], factors[1]));
+    }
+    data
+}
+
+fn save_scene(objects: &[Object], sun: SunSettings, point: PointSettings, spot: SpotSettings) -> std::io::Result<()> {
+    save_scene_at(objects, sun, point, spot, std::path::Path::new("studio-scene.gvscene"))
+}
+
+const MAX_SCENE_BYTES: u64 = 1_000_000;
+
+fn save_scene_at(
+    objects: &[Object],
+    sun: SunSettings,
+    point: PointSettings,
+    spot: SpotSettings,
+    path: &std::path::Path,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let data = encode_scene_document(objects, sun, point, spot);
+    if data.len() as u64 > MAX_SCENE_BYTES {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Scene exceeds the 1 MB load limit"));
+    }
+    // Keep the previous file intact if the document cannot be loaded.
+    decode_scene_document(&data)?;
+    let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| {
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        file.write_all(data.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
+fn load_scene() -> std::io::Result<SceneDocument> {
+    load_scene_at(std::path::Path::new("studio-scene.gvscene"))
+}
+
+fn load_scene_at(path: &std::path::Path) -> std::io::Result<SceneDocument> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    let mut bytes = Vec::new();
+    file.take(MAX_SCENE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_SCENE_BYTES {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    let data = std::str::from_utf8(&bytes).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
+    decode_scene_document(data)
+}
+
+fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
+    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    let (version, objects, has_point, has_spot) = if let Some(objects) = data
+        .strip_prefix("GVSC17\n")
+        .or_else(|| data.strip_prefix("GVSC17\r\n"))
+        .or_else(|| data.strip_prefix("GVSC16\n"))
+        .or_else(|| data.strip_prefix("GVSC16\r\n"))
+        .or_else(|| data.strip_prefix("GVSC15\n"))
+        .or_else(|| data.strip_prefix("GVSC15\r\n"))
+        .or_else(|| data.strip_prefix("GVSC14\n"))
+        .or_else(|| data.strip_prefix("GVSC14\r\n"))
+        .or_else(|| data.strip_prefix("GVSC13\n"))
+        .or_else(|| data.strip_prefix("GVSC13\r\n"))
+        .or_else(|| data.strip_prefix("GVSC12\n"))
+        .or_else(|| data.strip_prefix("GVSC12\r\n"))
+    {
+        ("GVSC10", objects, true, true)
+    } else if let Some(objects) = data.strip_prefix("GVSC11\n").or_else(|| data.strip_prefix("GVSC11\r\n")) {
+        ("GVSC10", objects, true, false)
+    } else if let Some(objects) = data.strip_prefix("GVSC10\n").or_else(|| data.strip_prefix("GVSC10\r\n")) {
+        ("GVSC10", objects, false, false)
+    } else if let Some(objects) = data.strip_prefix("GVSC9\n").or_else(|| data.strip_prefix("GVSC9\r\n")) {
+        ("GVSC8", objects, false, false)
+    } else {
+        return Ok(SceneDocument {
+            objects: decode_scene_objects(data)?,
+            sun: SunSettings::default(),
+            point: PointSettings::default(),
+            spot: SpotSettings::default(),
+        });
+    };
+    let (settings, objects) = objects.split_once('\n').ok_or_else(invalid)?;
+    let settings = settings.split_whitespace().collect::<Vec<_>>();
+    let expected = match data.lines().next() {
+        Some("GVSC17") => 9,
+        Some("GVSC16") => 8,
+        Some("GVSC15") => 7,
+        Some("GVSC14") => 6,
+        Some("GVSC13") => 5,
+        _ => 4,
+    };
+    if settings.len() != expected || settings[0] != "SUN" {
+        return Err(invalid());
+    }
+    let values =
+        settings[1..].iter().map(|value| value.parse::<f32>()).collect::<Result<Vec<_>, _>>().map_err(|_| invalid())?;
+    if !(-180. ..=180.).contains(&values[0])
+        || !(-89. ..=89.).contains(&values[1])
+        || !(0. ..=5.).contains(&values[2])
+        || values.get(3).is_some_and(|v| !(0. ..=10.).contains(v))
+        || values.get(4).is_some_and(|v| !(0. ..=0.02).contains(v))
+        || values.get(5).is_some_and(|v| !(0. ..=3.).contains(v) || v.fract() != 0.)
+        || values.get(6).is_some_and(|v| !(-10. ..=10.).contains(v))
+        || values.get(7).is_some_and(|v| !(0. ..=2.).contains(v) || v.fract() != 0.)
+        || values.iter().any(|value| !value.is_finite())
+    {
+        return Err(invalid());
+    }
+    let (point, objects) = if has_point {
+        let (settings, objects) = objects.split_once('\n').ok_or_else(invalid)?;
+        (decode_point_settings(settings)?, objects)
+    } else {
+        (PointSettings::default(), objects)
+    };
+    let (spot, objects) = if has_spot {
+        let (settings, objects) = objects.split_once('\n').ok_or_else(invalid)?;
+        (decode_spot_settings(settings)?, objects)
+    } else {
+        (SpotSettings::default(), objects)
+    };
+    let body = format!("{version}\n{objects}");
+    Ok(SceneDocument {
+        objects: decode_scene_objects(&body)?,
+        sun: SunSettings {
+            azimuth: values[0],
+            elevation: values[1],
+            intensity: values[2],
+            ambient: values.get(3).copied().unwrap_or(1.),
+            shadow_bias: values.get(4).copied().unwrap_or(0.00065),
+            shadow_radius: values.get(5).copied().unwrap_or(1.) as u32,
+            exposure_ev: values.get(6).copied().unwrap_or(0.),
+            tone_mapper: match values.get(7).copied().unwrap_or(0.) as u32 {
+                1 => ToneMapper::Reinhard,
+                2 => ToneMapper::Linear,
+                _ => ToneMapper::Filmic,
+            },
+        },
+        point,
+        spot,
+    })
+}
+
+fn decode_point_settings(line: &str) -> std::io::Result<PointSettings> {
+    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    let tokens = line.split_whitespace().collect::<Vec<_>>();
+    if tokens.len() != 10 || tokens[0] != "POINT" || !matches!(tokens[1], "0" | "1") {
+        return Err(invalid());
+    }
+    let values =
+        tokens[2..].iter().map(|value| value.parse::<f32>()).collect::<Result<Vec<_>, _>>().map_err(|_| invalid())?;
+    if values.iter().any(|value| !value.is_finite())
+        || values[..3].iter().any(|value| value.abs() > 1_000.)
+        || values[3..6].iter().any(|value| !(0. ..=1.).contains(value))
+        || !(0. ..=20.).contains(&values[6])
+        || !(0.1..=100.).contains(&values[7])
+    {
+        return Err(invalid());
+    }
+    Ok(PointSettings {
+        enabled: tokens[1] == "1",
+        position: Vec3::from_array([values[0], values[1], values[2]]),
+        color: Vec3::from_array([values[3], values[4], values[5]]),
+        intensity: values[6],
+        radius: values[7],
+    })
+}
+
+fn decode_spot_settings(line: &str) -> std::io::Result<SpotSettings> {
+    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    let tokens = line.split_whitespace().collect::<Vec<_>>();
+    if tokens.len() != 14 || tokens[0] != "SPOT" || !matches!(tokens[1], "0" | "1") {
+        return Err(invalid());
+    }
+    let values =
+        tokens[2..].iter().map(|value| value.parse::<f32>()).collect::<Result<Vec<_>, _>>().map_err(|_| invalid())?;
+    if values.iter().any(|value| !value.is_finite())
+        || values[..3].iter().any(|value| value.abs() > 1_000.)
+        || !(-180. ..=180.).contains(&values[3])
+        || !(-89. ..=89.).contains(&values[4])
+        || values[5..8].iter().any(|value| !(0. ..=1.).contains(value))
+        || !(0. ..=20.).contains(&values[8])
+        || !(0.1..=100.).contains(&values[9])
+        || !(1. ..=84.).contains(&values[10])
+        || values[11] < values[10] + 1.
+        || values[11] > 85.
+    {
+        return Err(invalid());
+    }
+    Ok(SpotSettings {
+        enabled: tokens[1] == "1",
+        position: Vec3::from_array([values[0], values[1], values[2]]),
+        azimuth: values[3],
+        elevation: values[4],
+        color: Vec3::from_array([values[5], values[6], values[7]]),
+        intensity: values[8],
+        range: values[9],
+        inner_angle: values[10],
+        outer_angle: values[11],
+    })
+}
+
+fn scene_asset_path(name: &str) -> Option<std::path::PathBuf> {
+    let name = name.trim();
+    if name.is_empty()
+        || name.len() > 64
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-' || c == '_')
+    {
+        return None;
+    }
+    Some(std::path::Path::new("assets/scenes").join(format!("{name}.gvscene")))
+}
+
+#[cfg(test)]
+fn decode_scene(data: &str) -> std::io::Result<Vec<Object>> {
+    decode_scene_document(data).map(|scene| scene.objects)
+}
+
+fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
+    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    let mut lines = data.lines();
+    let version = lines.next();
+    if !matches!(
+        version,
+        Some("GVSC1" | "GVSC2" | "GVSC3" | "GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10")
+    ) {
+        return Err(invalid());
+    }
+    let mut objects = Vec::new();
+    let mut ids = std::collections::HashSet::new();
+    for line in lines {
+        if objects.len() >= 4096 {
+            return Err(invalid());
+        }
+        let (id, line) =
+            if matches!(version, Some("GVSC3" | "GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10")) {
+                let (id, rest) = line.split_once('\t').ok_or_else(invalid)?;
+                (uuid::Uuid::parse_str(id).map_err(|_| invalid())?, rest)
+            } else {
+                (uuid::Uuid::new_v4(), line)
+            };
+        if id.is_nil() || !ids.insert(id) {
+            return Err(invalid());
+        }
+        let (parent, line) = if matches!(version, Some("GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10")) {
+            let (parent, rest) = line.split_once('\t').ok_or_else(invalid)?;
+            let parent = if parent == "-" { None } else { Some(uuid::Uuid::parse_str(parent).map_err(|_| invalid())?) };
+            (parent, rest)
+        } else {
+            (None, line)
+        };
+        let mut mesh = None;
+        let mut material = DEFAULT_MATERIAL;
+        let mut pbr_override = None;
+        let (numbers, name) = if matches!(
+            version,
+            Some("GVSC2" | "GVSC3" | "GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10")
+        ) {
+            let (numbers, name) = line.split_once('\t').ok_or_else(invalid)?;
+            let name = if matches!(version, Some("GVSC8" | "GVSC10")) {
+                let (name, rest) = name.split_once('\t').ok_or_else(invalid)?;
+                let (reference, values) = rest.split_once('\t').ok_or_else(invalid)?;
+                let values: Vec<f32> =
+                    values.split_whitespace().map(str::parse).collect::<Result<_, _>>().map_err(|_| invalid())?;
+                if values.len() != if version == Some("GVSC10") { 6 } else { 4 }
+                    || values[..4].iter().any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
+                {
+                    return Err(invalid());
+                }
+                material.copy_from_slice(&values[..4]);
+                if version == Some("GVSC10") {
+                    pbr_override = match [values[4], values[5]] {
+                        [-1., -1.] => None,
+                        [metallic, roughness]
+                            if metallic.is_finite()
+                                && roughness.is_finite()
+                                && (0. ..=1.).contains(&metallic)
+                                && (0. ..=1.).contains(&roughness) =>
+                        {
+                            Some([metallic, roughness])
+                        }
+                        _ => return Err(invalid()),
+                    };
+                }
+                if reference != "-" {
+                    if !valid_mesh_name(reference) {
+                        return Err(invalid());
+                    }
+                    mesh = Some(reference.to_owned());
+                }
+                name
+            } else if version == Some("GVSC7") {
+                let (name, reference) = name.split_once('\t').ok_or_else(invalid)?;
+                if reference != "-" {
+                    if !valid_mesh_name(reference) {
+                        return Err(invalid());
+                    }
+                    mesh = Some(reference.to_owned());
+                }
+                name
+            } else {
+                name
+            };
+            if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+                return Err(invalid());
+            }
+            (numbers, name.to_owned())
+        } else {
+            (line, format!("Cube {:02}", objects.len() + 1))
+        };
+        let v: Vec<f32> =
+            numbers.split_whitespace().map(str::parse).collect::<Result<_, _>>().map_err(|_| invalid())?;
+        if v.len() != if matches!(version, Some("GVSC6" | "GVSC7" | "GVSC8" | "GVSC10")) { 10 } else { 6 }
+            || v.iter().any(|x| !x.is_finite() || x.abs() > 1_000_000.)
+            || v[3..6].iter().any(|x| *x < 0.000001)
+        {
+            return Err(invalid());
+        }
+        let rotation = if matches!(version, Some("GVSC6" | "GVSC7" | "GVSC8" | "GVSC10")) {
+            let q = Quat::from_xyzw(v[6], v[7], v[8], v[9]);
+            if (q.length_squared() - 1.).abs() > 0.01 {
+                return Err(invalid());
+            }
+            q.normalize()
+        } else {
+            Quat::IDENTITY
+        };
+        objects.push(Object {
+            material,
+            pbr_override,
+            mesh,
+            rotation,
+            id,
+            parent,
+            name,
+            position: Vec3::new(v[0], v[1], v[2]),
+            size: Vec3::new(v[3], v[4], v[5]),
+        });
+    }
+    if version == Some("GVSC4") {
+        let sizes: std::collections::HashMap<_, _> = objects.iter().map(|o| (o.id, o.size)).collect();
+        for object in &mut objects {
+            if let Some(parent) = object.parent {
+                let size = *sizes.get(&parent).ok_or_else(invalid)?;
+                object.position /= size;
+                object.size /= size;
+            }
+        }
+    }
+    if objects.is_empty() || world_transforms(&objects).is_none() {
+        return Err(invalid());
+    }
+    Ok(objects)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Transform {
+    position: Vec3,
+    scale: Vec3,
+    rotation: Quat,
+}
+
+impl Transform {
+    const IDENTITY: Self = Self { position: Vec3::ZERO, scale: Vec3::ONE, rotation: Quat::IDENTITY };
+}
+
+// Cubes use their local size as scale. Child offsets and sizes inherit parent scale.
+fn world_transforms(objects: &[Object]) -> Option<Vec<Transform>> {
+    use std::collections::HashMap;
+    let indices: HashMap<_, _> = objects.iter().enumerate().map(|(i, o)| (o.id, i)).collect();
+    let mut positions: Vec<Option<Transform>> = vec![None; objects.len()];
+    for start in 0..objects.len() {
+        let mut chain = Vec::new();
+        let mut cursor = Some(start);
+        let mut base = Transform::IDENTITY;
+        while let Some(i) = cursor {
+            if let Some(pos) = positions[i] {
+                base = pos;
+                break;
+            }
+            if chain.len() >= objects.len() {
+                return None;
+            }
+            chain.push(i);
+            cursor = match objects[i].parent {
+                Some(id) => Some(*indices.get(&id)?),
+                None => None,
+            };
+        }
+        for i in chain.into_iter().rev() {
+            if !objects[i].position.is_finite()
+                || objects[i].position.abs().max_element() > 1_000_000.
+                || !objects[i].size.is_finite()
+                || objects[i].size.min_element() < 0.000001
+                || objects[i].size.max_element() > 1_000_000.
+                || !objects[i].rotation.is_finite()
+                || (objects[i].rotation.length_squared() - 1.).abs() > 0.001
+            {
+                return None;
+            }
+            base = Transform {
+                position: base.position + base.rotation * (objects[i].position * base.scale),
+                rotation: (base.rotation * objects[i].rotation).normalize(),
+                scale: base.scale * objects[i].size,
+            };
+            if !base.position.is_finite()
+                || !base.scale.is_finite()
+                || base.scale.min_element() < 0.000001
+                || base.scale.max_element() > 1_000_000.
+                || base.position.abs().max_element() > 1_000_000.
+            {
+                return None;
+            }
+            positions[i] = Some(base);
+        }
+    }
+    positions.into_iter().collect()
+}
+
+#[cfg(test)]
+fn world_positions(objects: &[Object]) -> Option<Vec<Vec3>> {
+    Some(world_transforms(objects)?.into_iter().map(|t| t.position).collect())
+}
+
+fn selection_frame(bounds: impl Iterator<Item = Transform>, aspect: f32) -> Option<(Vec3, f32)> {
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for bound in bounds {
+        let rotation = glam::Mat3::from_quat(bound.rotation);
+        let half = bound.scale * 0.5;
+        let extent = rotation.x_axis.abs() * half.x + rotation.y_axis.abs() * half.y + rotation.z_axis.abs() * half.z;
+        min = min.min(bound.position - extent);
+        max = max.max(bound.position + extent);
+    }
+    if !min.is_finite() || !max.is_finite() {
+        return None;
+    }
+    let radius = (max - min).length() * 0.5;
+    let distance = (radius * 2.1 / aspect.clamp(0.1, 1.)).clamp(2., 5000.);
+    Some(((min + max) * 0.5, distance))
+}
+
+fn can_parent(objects: &[Object], child: usize, parent: Option<uuid::Uuid>) -> bool {
+    let mut cursor = parent;
+    for _ in 0..=objects.len() {
+        let Some(id) = cursor else { return true };
+        if id == objects[child].id {
+            return false;
+        }
+        let Some(object) = objects.iter().find(|o| o.id == id) else { return false };
+        cursor = object.parent;
+    }
+    false
+}
+
+fn reparent(objects: &mut [Object], child: usize, parent: Option<uuid::Uuid>) -> bool {
+    if !can_parent(objects, child, parent) {
+        return false;
+    }
+    let Some(world) = world_transforms(objects) else { return false };
+    let parent_transform =
+        parent.and_then(|id| objects.iter().position(|o| o.id == id)).map_or(Transform::IDENTITY, |i| world[i]);
+    let previous = objects[child].clone();
+    objects[child].parent = parent;
+    objects[child].position = (parent_transform.rotation.inverse()
+        * (world[child].position - parent_transform.position))
+        / parent_transform.scale;
+    objects[child].rotation = (parent_transform.rotation.inverse() * world[child].rotation).normalize();
+    objects[child].size = world[child].scale / parent_transform.scale;
+    if world_transforms(objects).is_none() {
+        objects[child] = previous;
+        return false;
+    }
+    true
+}
+
+fn set_world_poses(objects: &mut [Object], positions: &[Vec3], rotations: &[Quat]) {
+    let transforms = world_transforms(objects).expect("valid scene transforms");
+    let indices: std::collections::HashMap<_, _> = objects.iter().enumerate().map(|(i, o)| (o.id, i)).collect();
+    for (i, object) in objects.iter_mut().enumerate() {
+        let (parent, scale, rotation) = object
+            .parent
+            .and_then(|id| indices.get(&id))
+            .map_or((Vec3::ZERO, Vec3::ONE, Quat::IDENTITY), |&j| (positions[j], transforms[j].scale, rotations[j]));
+        object.position = (rotation.inverse() * (positions[i] - parent)) / scale;
+        object.rotation = (rotation.inverse() * rotations[i]).normalize();
+    }
+}
+
+fn hierarchy_order(objects: &[Object]) -> Vec<(usize, usize)> {
+    let indices: std::collections::HashMap<_, _> = objects.iter().enumerate().map(|(i, o)| (o.id, i)).collect();
+    let mut children = vec![Vec::new(); objects.len()];
+    let mut roots = Vec::new();
+    for (i, object) in objects.iter().enumerate() {
+        if let Some(parent) = object.parent.and_then(|id| indices.get(&id)) {
+            children[*parent].push(i);
+        } else {
+            roots.push(i);
+        }
+    }
+    let mut stack: Vec<_> = roots.into_iter().rev().map(|i| (i, 0)).collect();
+    let mut order = Vec::new();
+    while let Some((i, depth)) = stack.pop() {
+        order.push((i, depth));
+        stack.extend(children[i].iter().rev().map(|&child| (child, depth + 1)));
+    }
+    order
+}
+
+fn snap_delta(remainder: &mut f32, delta: f32, step: f32) -> f32 {
+    *remainder += delta;
+    let applied = (*remainder / step).trunc() * step;
+    *remainder -= applied;
+    applied
+}
+
+fn nearest_ring_segment(points: &[Pos2], pointer: Pos2) -> (f32, Vec2) {
+    points
+        .windows(2)
+        .map(|pair| {
+            let d = pair[1] - pair[0];
+            let t = ((pointer - pair[0]).dot(d) / d.length_sq().max(0.0001)).clamp(0., 1.);
+            (pointer.distance(pair[0] + d * t), d)
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .unwrap_or((f32::INFINITY, Vec2::ZERO))
+}
+
+impl eframe::App for Studio {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let now = std::time::Instant::now();
+        for name in self.asset_index.poll_changed_meshes(now) {
+            self.meshes.invalidate(&name);
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        let dt = (now - self.last).as_secs_f32().min(0.05);
+        self.last = now;
+        if !self.playing {
+            let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+            for file in dropped {
+                let path = file.path();
+                #[cfg(all(windows, feature = "audio"))]
+                if studio_audio::is_wave(path) {
+                    self.audio_preview.load_dropped(path);
+                    continue;
+                }
+                if !path.as_os_str().is_empty() {
+                    match studio_mesh::import_file(path) {
+                        Ok(name) => {
+                            self.status = format!("Imported {name}");
+                            self.asset_index.refresh();
+                            self.assets_open = true;
+                            self.meshes.refresh();
+                        }
+                        Err(error) => self.status = error,
+                    }
+                }
+            }
+        }
+        if self.playing {
+            let frame = self.clock.advance(std::time::Duration::from_secs_f32(dt));
+            #[cfg(feature = "native")]
+            if let Some((physics, bodies)) = &mut self.physics {
+                for _ in 0..frame.fixed_steps {
+                    if !physics.step(128) {
+                        self.status = "Physics step failed".into();
+                        break;
+                    }
+                }
+                if let Some(poses) = bodies
+                    .iter()
+                    .map(|body| Some((physics.position(*body)?, physics.rotation(*body)?)))
+                    .collect::<Option<Vec<_>>>()
+                {
+                    let (positions, rotations): (Vec<_>, Vec<_>) = poses.into_iter().unzip();
+                    set_world_poses(&mut self.objects, &positions, &rotations);
+                }
+            }
+            #[cfg(not(feature = "native"))]
+            if let Some(physics) = &mut self.box_physics {
+                for _ in 0..frame.fixed_steps {
+                    if !physics.step(frame.fixed_delta.as_secs_f32()) {
+                        self.status = "Physics step failed".into();
+                        break;
+                    }
+                }
+                if let Some(transforms) = world_transforms(&self.objects) {
+                    let positions: Vec<_> = physics.bodies().iter().map(|b| b.position).collect();
+                    let rotations: Vec<_> = transforms.iter().map(|t| t.rotation).collect();
+                    set_world_poses(&mut self.objects, &positions, &rotations);
+                }
+            }
+            ctx.request_repaint();
+        }
+        let pointer_down = ctx.input(|i| i.pointer.any_down());
+        if !pointer_down {
+            self.pointer_edit_recorded = false;
+        }
+        let was_playing = self.playing;
+        let before = self.objects.clone();
+        let mut paste_to_selection = false;
+        let mut restored = false;
+        if !self.playing && !ctx.egui_wants_keyboard_input() {
+            let redo = ctx.input_mut(|i| {
+                i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::CTRL, Key::Y)
+            });
+            let undo = !redo && ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Z));
+            if undo {
+                if let Some(scene) = self.undo.pop() {
+                    self.redo.push(std::mem::replace(&mut self.objects, scene));
+                    trim_history(&mut self.undo, &mut self.redo, HISTORY_MAX_ENTRIES, HISTORY_MAX_BYTES);
+                    restored = true;
+                }
+            } else if redo {
+                if let Some(scene) = self.redo.pop() {
+                    self.undo.push(std::mem::replace(&mut self.objects, scene));
+                    trim_history(&mut self.undo, &mut self.redo, HISTORY_MAX_ENTRIES, HISTORY_MAX_BYTES);
+                    restored = true;
+                }
+            }
+            self.selected = self.selected.min(self.objects.len() - 1);
+            if restored {
+                self.extra_selection.clear();
+            }
+        }
+        self.command_palette(&ctx);
+        Panel::top("tools").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading("G-VISION   /   Studio");
+                if ui.button("Commands (Ctrl+P)").clicked() {
+                    self.palette_open = !self.palette_open;
+                    self.palette_query.clear();
+                }
+                ui.menu_button("Settings", |ui| {
+                    ui.label("Viewport render resolution");
+                    for preset in RenderResolution::ALL {
+                        if ui.selectable_value(&mut self.render_resolution, preset, preset.label()).changed() {
+                            self.status = match preset.save() {
+                                Ok(()) => format!("Render resolution set to {}", preset.label()),
+                                Err(error) => format!("Resolution applied, preferences could not be saved: {error}"),
+                            };
+                        }
+                    }
+                    ui.label("Render quality");
+                    for preset in StudioQuality::ALL {
+                        if ui.selectable_label(self.render_quality == preset, preset.label()).clicked() {
+                            self.apply_quality(preset);
+                        }
+                    }
+                    ui.label("Higher resolutions use more GPU memory.");
+                });
+                ui.toggle_value(&mut self.animation_preview.open, "Animation preview");
+                #[cfg(all(windows, feature = "audio"))]
+                ui.toggle_value(&mut self.audio_preview.open, "Audio");
+                ui.separator();
+                if ui
+                    .button(if self.camera_recording.is_some() { "Stop camera capture" } else { "Capture camera" })
+                    .clicked()
+                {
+                    self.toggle_camera_recording();
+                }
+                if ui.button(if self.playing { "Stop" } else { "Play" }).clicked()
+                    || self.take_palette_command(StudioCommand::Play)
+                {
+                    if self.playing {
+                        #[cfg(feature = "native")]
+                        {
+                            self.physics = None;
+                        }
+                        #[cfg(not(feature = "native"))]
+                        {
+                            self.box_physics = None;
+                        }
+                        if let Some(scene) = self.snapshot.take() {
+                            self.objects = scene
+                        }
+                        self.playing = false;
+                    } else {
+                        #[cfg(not(feature = "native"))]
+                        if self.objects.iter().any(|o| o.mesh.is_some()) {
+                            self.status = "Mesh collision requires native physics".into();
+                            return;
+                        }
+                        #[cfg(not(feature = "native"))]
+                        {
+                            use gv_physics::box_world::{BoxBody, BoxWorld};
+                            let Some(transforms) = world_transforms(&self.objects) else {
+                                return;
+                            };
+                            // Primitive rotations use their world-space bounding boxes.
+                            let bodies = transforms
+                                .iter()
+                                .map(|t| {
+                                    let half = t.scale * 0.5;
+                                    let x = (t.rotation * Vec3::X).abs() * half.x;
+                                    let y = (t.rotation * Vec3::Y).abs() * half.y;
+                                    let z = (t.rotation * Vec3::Z).abs() * half.z;
+                                    BoxBody {
+                                        position: t.position,
+                                        velocity: Vec3::ZERO,
+                                        half: x + y + z,
+                                        inverse_mass: 1.,
+                                    }
+                                })
+                                .collect();
+                            let floor = (!self.objects.iter().any(Object::is_terrain)).then_some(0.);
+                            self.box_physics = BoxWorld::new(bodies, floor);
+                            if self.box_physics.is_none() {
+                                self.status = "Invalid primitive physics geometry".into();
+                                return;
+                            }
+                        }
+                        #[cfg(feature = "native")]
+                        {
+                            let world = gv_jolt::Physics::new().and_then(|mut physics| {
+                                if !self.objects.iter().any(Object::is_terrain) {
+                                    physics.add_box(Vec3::new(0., -1., 0.), Vec3::new(100., 1., 100.), false)?;
+                                }
+                                let transforms = world_transforms(&self.objects)?;
+                                let bodies = transforms
+                                    .into_iter()
+                                    .zip(&self.objects)
+                                    .map(|(t, object)| {
+                                        if let Some(name) = &object.mesh {
+                                            let mesh = self.meshes.get(name)?;
+                                            let vertices: Vec<_> =
+                                                mesh.vertices.iter().map(|v| v.position * t.scale).collect();
+                                            physics.add_static_mesh(t.position, t.rotation, &vertices, &mesh.indices)
+                                        } else {
+                                            physics.add_rotated_box(t.position, t.scale * 0.5, t.rotation, true)
+                                        }
+                                    })
+                                    .collect::<Option<Vec<_>>>()?;
+                                Some((physics, bodies))
+                            });
+                            if world.is_none() {
+                                self.status = "Could not create physics world".into();
+                                return;
+                            }
+                            self.physics = world;
+                        }
+                        self.clock = gv_core::FixedClock::new(std::time::Duration::from_nanos(7_812_500), 8);
+                        self.snapshot = Some(self.objects.clone());
+                        self.playing = true;
+                    }
+                }
+                if ui.add_enabled(!self.playing, Button::new("Save")).clicked()
+                    || self.take_palette_command(StudioCommand::Save)
+                {
+                    self.status = match save_scene(&self.objects, self.sun, self.point, self.spot) {
+                        Ok(()) => "Saved studio-scene.gvscene".into(),
+                        Err(e) => e.to_string(),
+                    };
+                }
+                if ui.add_enabled(!self.playing, Button::new("Load")).clicked()
+                    || self.take_palette_command(StudioCommand::Load)
+                {
+                    match load_scene() {
+                        Ok(scene) => {
+                            self.objects = scene.objects;
+                            self.sun = scene.sun;
+                            self.point = scene.point;
+                            self.spot = scene.spot;
+                            self.selected = 0;
+                            self.extra_selection.clear();
+                            #[cfg(feature = "native")]
+                            {
+                                self.terrain_route = None;
+                            }
+                            self.status = "Scene loaded".into()
+                        }
+                        Err(e) => self.status = e.to_string(),
+                    }
+                }
+                ui.separator();
+                ui.selectable_value(&mut self.tool, Tool::Select, "Select");
+                ui.selectable_value(&mut self.tool, Tool::Move, "Move");
+                ui.selectable_value(&mut self.tool, Tool::Scale, "Scale");
+                ui.selectable_value(&mut self.tool, Tool::Rotate, "Rotate");
+                ui.checkbox(&mut self.snap_enabled, "Snap");
+                if self.snap_enabled {
+                    ui.add(DragValue::new(&mut self.grid_step).speed(0.05).range(0.01..=100.).prefix("Grid "));
+                }
+                if ui.toggle_value(&mut self.assets_open, "Assets").clicked() && self.assets_open {
+                    self.asset_index.refresh();
+                    self.meshes.refresh();
+                    #[cfg(feature = "native")]
+                    {
+                        self.terrain_route = None;
+                    }
+                }
+                ui.add_enabled_ui(!self.playing, |ui| {
+                    if ui.add_enabled(!self.undo.is_empty(), Button::new("Undo")).clicked()
+                        || self.take_palette_command(StudioCommand::Undo)
+                    {
+                        if let Some(scene) = self.undo.pop() {
+                            self.redo.push(std::mem::replace(&mut self.objects, scene));
+                            trim_history(&mut self.undo, &mut self.redo, HISTORY_MAX_ENTRIES, HISTORY_MAX_BYTES);
+                            self.selected = self.selected.min(self.objects.len() - 1);
+                            restored = true;
+                        }
+                    }
+                    if ui.add_enabled(!self.redo.is_empty(), Button::new("Redo")).clicked()
+                        || self.take_palette_command(StudioCommand::Redo)
+                    {
+                        if let Some(scene) = self.redo.pop() {
+                            self.undo.push(std::mem::replace(&mut self.objects, scene));
+                            trim_history(&mut self.undo, &mut self.redo, HISTORY_MAX_ENTRIES, HISTORY_MAX_BYTES);
+                            self.selected = self.selected.min(self.objects.len() - 1);
+                            restored = true;
+                        }
+                    }
+                    if ui.add_enabled(self.objects.len() < 4096, Button::new("+ Cube")).clicked()
+                        || self.take_palette_command(StudioCommand::AddCube)
+                    {
+                        self.extra_selection.clear();
+                        self.selected = self.objects.len();
+                        self.objects.push(Object {
+                            id: uuid::Uuid::new_v4(),
+                            parent: None,
+                            rotation: Quat::IDENTITY,
+                            mesh: None,
+                            material: DEFAULT_MATERIAL,
+                            pbr_override: None,
+                            name: format!("Cube {:02}", self.objects.len() + 1),
+                            position: self.focus + Vec3::Y,
+                            size: Vec3::ONE,
+                        });
+                    }
+                    if ui.add_enabled(self.objects.len() < 4096, Button::new("Duplicate primary")).clicked()
+                        || self.take_palette_command(StudioCommand::Duplicate)
+                    {
+                        self.extra_selection.clear();
+                        let mut copy = self.objects[self.selected].clone();
+                        copy.id = uuid::Uuid::new_v4();
+                        let base_name = copy.name.clone();
+                        let mut suffix = 2;
+                        loop {
+                            let ending = format!(" ({suffix})");
+                            let prefix: String = base_name.chars().take(64 - ending.chars().count()).collect();
+                            let candidate = format!("{prefix}{ending}");
+                            if !self.objects.iter().any(|object| object.name == candidate) {
+                                copy.name = candidate;
+                                break;
+                            }
+                            suffix += 1;
+                        }
+                        copy.position.x += copy.size.x + 0.5;
+                        self.selected = self.objects.len();
+                        self.objects.push(copy);
+                    }
+                    if ui.button("Frame selection").clicked() || self.take_palette_command(StudioCommand::Frame) {
+                        self.frame_selection = true;
+                    }
+                    if ui
+                        .add_enabled(
+                            self.objects.len() > self.extra_selection.len() + 1,
+                            Button::new("Delete selected"),
+                        )
+                        .clicked()
+                        && delete_selection(&mut self.objects, self.selected, &self.extra_selection)
+                    {
+                        self.extra_selection.clear();
+                        self.selected = self.selected.min(self.objects.len() - 1);
+                    }
+                });
+                ui.label(&self.status);
+            });
+        });
+        #[cfg(all(windows, feature = "audio"))]
+        self.audio_preview.show(&ctx);
+        self.animation_preview.show(&ctx, self.gpu_state.as_ref());
+        Panel::left("outliner").default_size(180.).show(ui, |ui| {
+            ui.heading("Scene");
+            ui.small("Ctrl+click to multi-select");
+            if let Some(gpu) = &self.gpu {
+                let viewport = gpu.viewport_stats();
+                ui.collapsing("Viewport resources", |ui| {
+                    ui.label(format!("Render size: {} x {}", viewport.size[0], viewport.size[1]));
+                    if let Some(bytes) = viewport.hdr_depth_bytes {
+                        ui.label(format!("HDR + depth: {:.1} MiB", bytes as f64 / 1_048_576.));
+                    }
+                    if let Some(time) = viewport.last_submit_time {
+                        ui.label(format!("CPU submission: {:.2} ms", time.as_secs_f64() * 1000.));
+                    }
+                });
+                let stats = gpu.box_visibility_stats();
+                ui.collapsing("Box visibility", |ui| {
+                    ui.label(format!("Total: {}", stats.total));
+                    ui.label(format!("Opaque: {}", stats.opaque));
+                    ui.label(format!("Sun shadow: {}", stats.shadow));
+                });
+                let mesh = gpu.mesh_visibility_stats();
+                ui.collapsing("Mesh section visibility", |ui| {
+                    ui.label(format!("Total: {}", mesh.total));
+                    ui.label(format!("Opaque: {}", mesh.opaque));
+                    ui.label(format!("Sun shadow: {}", mesh.shadow));
+                });
+            }
+            ScrollArea::vertical().show(ui, |ui| {
+                for (i, depth) in hierarchy_order(&self.objects) {
+                    ui.horizontal(|ui| {
+                        ui.add_space(depth.min(12) as f32 * 12.);
+                        let selected = i == self.selected || self.extra_selection.contains(&self.objects[i].id);
+                        if ui.selectable_label(selected, &self.objects[i].name).clicked() {
+                            let additive = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
+                            self.select_object(i, additive);
+                        }
+                    });
+                }
+            });
+        });
+        Panel::right("inspector").default_size(224.).show(ui, |ui| {
+            ScrollArea::vertical().show(ui, |ui| {
+                ui.heading("Inspector");
+                if !self.extra_selection.is_empty() {
+                    ui.label(format!("{} selected · primary object", self.extra_selection.len() + 1));
+                }
+                ui.separator();
+                let mut parent = self.objects[self.selected].parent;
+                ui.add_enabled_ui(!self.playing, |ui| {
+                    ComboBox::from_label("Parent")
+                        .selected_text(
+                            parent
+                                .and_then(|id| self.objects.iter().find(|o| o.id == id))
+                                .map_or("Scene root", |o| o.name.as_str()),
+                        )
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut parent, None, "Scene root");
+                            for object in &self.objects {
+                                if can_parent(&self.objects, self.selected, Some(object.id)) {
+                                    ui.selectable_value(&mut parent, Some(object.id), &object.name);
+                                }
+                            }
+                        });
+                });
+                if parent != self.objects[self.selected].parent && !reparent(&mut self.objects, self.selected, parent) {
+                    self.status = "Cannot reparent within transform limits".into();
+                }
+                let o = &mut self.objects[self.selected];
+                if let Some(source) = o.mesh.as_deref().filter(|name| name.ends_with(".gvc")) {
+                    let available = !self.playing && self.terrain_brush.is_none();
+                    if ui.add_enabled(available, Button::new("Edit terrain")).clicked() {
+                        match studio_mesh::load_terrain(source) {
+                            Ok(cell) => {
+                                self.terrain_brush =
+                                    Some(studio_terrain::TerrainBrush::new(Some((o.id, source.to_owned())), cell))
+                            }
+                            Err(error) => self.status = error,
+                        }
+                    }
+                }
+                #[cfg(feature = "native")]
+                if o.is_terrain() {
+                    ui.add_enabled_ui(!self.playing, |ui| {
+                        ui.collapsing("Route endpoints", |ui| {
+                            for (label, point) in ["Start", "Goal"].into_iter().zip(&mut self.route_endpoints) {
+                                ui.horizontal(|ui| {
+                                    ui.label(label);
+                                    for (axis, coordinate) in [("X ", &mut point.x), ("Z ", &mut point.y)] {
+                                        if ui
+                                            .add(DragValue::new(coordinate).range(0..=gv_editor::SIDE - 1).prefix(axis))
+                                            .changed()
+                                        {
+                                            self.terrain_route = None;
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Bake route preview").clicked() {
+                                let [start, goal] = self.route_endpoints;
+                                match studio_mesh::terrain_route(o.mesh.as_deref().unwrap_or_default(), start, goal) {
+                                    Ok(path) => {
+                                        self.status = format!("Terrain route · {} waypoints", path.len());
+                                        self.terrain_route = Some((o.id, path));
+                                    }
+                                    Err(error) => {
+                                        self.status = error;
+                                        self.terrain_route = None;
+                                    }
+                                }
+                            }
+                            if ui.button("Clear route").clicked() {
+                                self.terrain_route = None;
+                            }
+                        });
+                    });
+                }
+                ui.add_enabled_ui(!self.playing, |ui| {
+                    ui.label("Name");
+                    let previous = o.name.clone();
+                    if ui.text_edit_singleline(&mut o.name).changed() {
+                        o.name.retain(|c| !c.is_control());
+                        o.name = o.name.chars().take(64).collect();
+                        if o.name.is_empty() {
+                            o.name = previous;
+                        }
+                    }
+                    ui.separator();
+                    for (label, v, lo) in
+                        [("Local position", &mut o.position, -1000.), ("Local scale", &mut o.size, 0.000001)]
+                    {
+                        ui.strong(label);
+                        for i in 0..3 {
+                            ui.horizontal(|ui| {
+                                ui.label(["X", "Y", "Z"][i]);
+                                ui.add(DragValue::new(&mut v[i]).speed(0.05).range(lo..=1000.));
+                            });
+                        }
+                        ui.add_space(12.);
+                    }
+                    ui.strong("Local rotation (degrees)");
+                    let (x, y, z) = o.rotation.to_euler(EulerRot::XYZ);
+                    let mut angles = Vec3::new(x.to_degrees(), y.to_degrees(), z.to_degrees());
+                    let mut changed = false;
+                    for i in 0..3 {
+                        ui.horizontal(|ui| {
+                            ui.label(["X", "Y", "Z"][i]);
+                            changed |=
+                                ui.add(DragValue::new(&mut angles[i]).speed(0.5).range(-360.0..=360.0)).changed();
+                        });
+                    }
+                    if changed {
+                        o.rotation = Quat::from_euler(
+                            EulerRot::XYZ,
+                            angles.x.to_radians(),
+                            angles.y.to_radians(),
+                            angles.z.to_radians(),
+                        );
+                    }
+                    ui.separator();
+                    ui.strong("Material");
+                    ui.horizontal(|ui| {
+                        if ui.button("Copy settings").clicked() {
+                            self.material_clipboard = Some((o.material, o.pbr_override));
+                        }
+                        if ui.add_enabled(self.material_clipboard.is_some(), Button::new("Paste settings")).clicked() {
+                            if let Some((material, factors)) = self.material_clipboard {
+                                o.material = material;
+                                o.pbr_override = factors;
+                            }
+                        }
+                        if ui
+                            .add_enabled(
+                                self.material_clipboard.is_some() && !self.extra_selection.is_empty(),
+                                Button::new("Paste to selection"),
+                            )
+                            .clicked()
+                        {
+                            paste_to_selection = true;
+                        }
+                    });
+                    let mut color = [o.material[0], o.material[1], o.material[2]];
+                    if ui.color_edit_button_rgb(&mut color).changed() {
+                        o.material[..3].copy_from_slice(&color);
+                    }
+                    ui.add(Slider::new(&mut o.material[3], 0.0..=1.0).text("Emission"));
+                    if o.mesh.is_some() {
+                        let mut enabled = o.pbr_override.is_some();
+                        if ui.checkbox(&mut enabled, "Override mesh PBR").changed() {
+                            o.pbr_override = enabled.then_some([0., 0.5]);
+                        }
+                        if let Some(factors) = &mut o.pbr_override {
+                            ui.add(Slider::new(&mut factors[0], 0.0..=1.0).text("Metallic"));
+                            ui.add(Slider::new(&mut factors[1], 0.0..=1.0).text("Roughness"));
+                            if ui.button("Reset PBR factors").clicked() {
+                                *factors = [0., 0.5];
+                            }
+                        }
+                    }
+                });
+                ui.separator();
+                ui.strong("Sun light");
+                ui.add(Slider::new(&mut self.sun.azimuth, -180.0..=180.0).text("Azimuth"));
+                ui.add(Slider::new(&mut self.sun.elevation, -89.0..=89.0).text("Elevation"));
+                ui.add(Slider::new(&mut self.sun.intensity, 0.0..=5.0).text("Intensity"));
+                ui.add(Slider::new(&mut self.sun.ambient, 0.0..=10.0).text("Ambient"));
+                ui.add(Slider::new(&mut self.sun.shadow_bias, 0.0..=0.02).logarithmic(true).text("Shadow bias"));
+                ui.add(Slider::new(&mut self.sun.shadow_radius, 0..=3).text("Shadow filter radius"));
+                ui.add(Slider::new(&mut self.sun.exposure_ev, -10.0..=10.0).text("Exposure EV"));
+                ComboBox::from_label("Tone mapping").selected_text(format!("{:?}", self.sun.tone_mapper)).show_ui(
+                    ui,
+                    |ui| {
+                        for mode in [ToneMapper::Filmic, ToneMapper::Reinhard, ToneMapper::Linear] {
+                            ui.selectable_value(&mut self.sun.tone_mapper, mode, format!("{mode:?}"));
+                        }
+                    },
+                );
+                ui.separator();
+                ui.strong("Point light");
+                ui.checkbox(&mut self.point.enabled, "Enabled");
+                if self.point.enabled {
+                    ui.label("Position");
+                    for axis in 0..3 {
+                        ui.add(Slider::new(&mut self.point.position[axis], -100.0..=100.0).text(["X", "Y", "Z"][axis]));
+                    }
+                    let mut color = self.point.color.to_array();
+                    if ui.color_edit_button_rgb(&mut color).changed() {
+                        self.point.color = Vec3::from_array(color);
+                    }
+                    ui.add(Slider::new(&mut self.point.intensity, 0.0..=20.0).text("Intensity"));
+                    ui.add(Slider::new(&mut self.point.radius, 0.1..=100.0).text("Radius"));
+                }
+                ui.separator();
+                ui.strong("Spot light");
+                ui.checkbox(&mut self.spot.enabled, "Enabled");
+                if self.spot.enabled {
+                    ui.label("Position");
+                    for axis in 0..3 {
+                        ui.add(Slider::new(&mut self.spot.position[axis], -100.0..=100.0).text(["X", "Y", "Z"][axis]));
+                    }
+                    ui.add(Slider::new(&mut self.spot.azimuth, -180.0..=180.0).text("Azimuth"));
+                    ui.add(Slider::new(&mut self.spot.elevation, -89.0..=89.0).text("Elevation"));
+                    let mut color = self.spot.color.to_array();
+                    if ui.color_edit_button_rgb(&mut color).changed() {
+                        self.spot.color = Vec3::from_array(color);
+                    }
+                    ui.add(Slider::new(&mut self.spot.intensity, 0.0..=20.0).text("Intensity"));
+                    ui.add(Slider::new(&mut self.spot.range, 0.1..=100.0).text("Range"));
+                    ui.add(Slider::new(&mut self.spot.outer_angle, 5.0..=85.0).text("Outer cone"));
+                    self.spot.inner_angle = self.spot.inner_angle.min(self.spot.outer_angle - 1.);
+                    ui.add(
+                        Slider::new(&mut self.spot.inner_angle, 1.0..=self.spot.outer_angle - 1.).text("Inner cone"),
+                    );
+                }
+                ui.label("Drag to orbit, scroll to zoom, and click an object to select it.");
+                ui.separator();
+                ui.label("Scene file: studio-scene.gvscene");
+            });
+        });
+        if self.assets_open {
+            Panel::bottom("scene_assets").resizable(true).default_size(150.).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading("Assets");
+                    ui.add(
+                        TextEdit::singleline(&mut self.asset_filter)
+                            .hint_text("Search · type:mesh · ext:glb · size:>1024"),
+                    )
+                    .on_hover_text("Filter by name, type, extension or size in bytes. Combine filters with spaces.");
+                    if ui.button("Refresh").clicked() {
+                        self.asset_index.refresh();
+                        self.meshes.refresh();
+                        #[cfg(feature = "native")]
+                        {
+                            self.terrain_route = None;
+                        }
+                    }
+                    if ui.button("Save asset IDs").clicked() {
+                        self.status = match self.asset_index.save_registry() {
+                            Ok(()) => "Asset registry saved to assets/asset-registry.json".into(),
+                            Err(error) => error,
+                        };
+                    }
+                });
+                let query = self.asset_filter.trim().to_lowercase();
+                ui.add_enabled_ui(!self.playing, |ui| {
+                    ScrollArea::vertical().show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.strong("Meshes · assets/meshes");
+                            let available = self.objects.len() < 4096 && self.terrain_brush.is_none();
+                            if ui.add_enabled(available, Button::new("New terrain")).clicked() {
+                                self.terrain_brush =
+                                    Some(studio_terrain::TerrainBrush::new(None, gv_editor::Cell::default()));
+                            }
+                        });
+                        ui.small("Drop an OBJ, GLB, glTF or World Editor GVC file onto Studio.");
+                        let mut add = None;
+                        ui.horizontal_wrapped(|ui| {
+                            let mesh_entries = self.asset_index.meshes();
+                            let mut matches = mesh_entries
+                                .iter()
+                                .filter(|entry| studio_mesh::asset_matches(entry, &query))
+                                .peekable();
+                            if matches.peek().is_none() {
+                                ui.weak("No matching meshes");
+                            }
+                            for entry in matches {
+                                if ui
+                                    .add_enabled(self.objects.len() < 4096, Button::new(format!("Add {}", entry.name)))
+                                    .on_hover_text(format!(
+                                        "ID {} · {} bytes · modified {:?}",
+                                        entry.id, entry.size, entry.modified
+                                    ))
+                                    .clicked()
+                                {
+                                    add = Some(entry.name.clone());
+                                }
+                            }
+                        });
+                        if let Some(name) = add {
+                            self.add_mesh(name);
+                        }
+                        ui.separator();
+                        ui.strong("Scenes · assets/scenes");
+                        ui.horizontal(|ui| {
+                            ui.text_edit_singleline(&mut self.asset_name);
+                            let path = scene_asset_path(&self.asset_name);
+                            if ui
+                                .add_enabled(path.as_ref().is_some_and(|p| !p.exists()), Button::new("Save new scene"))
+                                .clicked()
+                            {
+                                if let Some(path) = path {
+                                    let result = std::fs::create_dir_all("assets/scenes").and_then(|_| {
+                                        save_scene_at(&self.objects, self.sun, self.point, self.spot, &path)
+                                    });
+                                    self.status = match result {
+                                        Ok(()) => {
+                                            self.asset_index.refresh();
+                                            "Scene asset saved".into()
+                                        }
+                                        Err(error) => error.to_string(),
+                                    };
+                                }
+                            }
+                        });
+                        let mut open = None;
+                        let scene_entries = self.asset_index.scenes();
+                        let mut matches =
+                            scene_entries.iter().filter(|entry| studio_mesh::asset_matches(entry, &query)).peekable();
+                        if matches.peek().is_none() {
+                            ui.weak("No matching scenes");
+                        }
+                        for entry in matches {
+                            if ui
+                                .button(&entry.name)
+                                .on_hover_text(format!(
+                                    "ID {} · {} bytes · modified {:?}",
+                                    entry.id, entry.size, entry.modified
+                                ))
+                                .clicked()
+                            {
+                                open = Some(entry.path.clone());
+                            }
+                        }
+                        if let Some(path) = open {
+                            match load_scene_at(&path) {
+                                Ok(scene) => {
+                                    self.objects = scene.objects;
+                                    self.sun = scene.sun;
+                                    self.point = scene.point;
+                                    self.spot = scene.spot;
+                                    self.selected = 0;
+                                    self.extra_selection.clear();
+                                    #[cfg(feature = "native")]
+                                    {
+                                        self.terrain_route = None;
+                                    }
+                                    self.status = "Scene asset loaded".into();
+                                }
+                                Err(error) => self.status = error.to_string(),
+                            }
+                        }
+                    });
+                });
+            });
+        }
+        if world_transforms(&self.objects).is_none() {
+            self.objects = before.clone();
+            self.status = "Transform exceeds scene limits".into();
+        }
+        CentralPanel::default().show(ui, |ui| {
+            let (r, p) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+            let aspect = r.rect.width() / r.rect.height().max(1.);
+            if std::mem::take(&mut self.frame_selection) {
+                let transforms = world_transforms(&self.objects).expect("validated scene");
+                self.meshes.update(&self.objects, &transforms);
+                let selected_bounds = self
+                    .objects
+                    .iter()
+                    .zip(transforms)
+                    .enumerate()
+                    .filter(|(i, (object, _))| *i == self.selected || self.extra_selection.contains(&object.id))
+                    .map(|(_, (object, transform))| self.meshes.bounds(object, transform).unwrap_or(transform));
+                if let Some((focus, distance)) = selection_frame(selected_bounds, aspect) {
+                    self.focus = focus;
+                    self.distance = distance;
+                }
+            }
+            if r.hovered() {
+                self.distance =
+                    (self.distance * (-ctx.input(|i| i.smooth_scroll_delta.y) * 0.003).exp()).clamp(2., 5000.);
+            }
+            let eye = self.focus
+                + self.distance
+                    * Vec3::new(self.yaw.sin() * self.pitch.cos(), self.pitch.sin(), self.yaw.cos() * self.pitch.cos());
+            if let Some(recording) = self.camera_recording.as_mut() {
+                if let Err(error) = recording.sample(eye.x, eye.z) {
+                    self.camera_recording = None;
+                    self.status = format!("Camera recording failed: {error}");
+                } else {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                }
+            }
+            let view = Mat4::look_at_rh(eye, self.focus, Vec3::Y);
+            let distance = self.distance;
+            let project = |v: Vec3| {
+                let q = view.transform_point3(v);
+                r.rect.center() + vec2(q.x, -q.y) * (r.rect.height() / distance * 0.85)
+            };
+            let transforms = world_transforms(&self.objects).unwrap();
+            let positions: Vec<_> = transforms.iter().map(|t| t.position).collect();
+            let origin = project(positions[self.selected]);
+            let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+            let gizmo_len = self.distance * 0.12;
+            let ends = axes.map(|a| {
+                let axis = if self.tool == Tool::Scale { transforms[self.selected].rotation * a } else { a };
+                project(positions[self.selected] + axis * gizmo_len)
+            });
+            let rings = axes.map(|axis| {
+                let u = if axis.x > 0.5 { Vec3::Y } else { Vec3::X };
+                let v = axis.cross(u);
+                (0..=64)
+                    .map(|j| {
+                        let angle = std::f32::consts::TAU * j as f32 / 64.;
+                        project(positions[self.selected] + (u * angle.cos() + v * angle.sin()) * gizmo_len)
+                    })
+                    .collect::<Vec<_>>()
+            });
+            if r.drag_started() && ui.input(|i| i.modifiers.shift) && !self.playing {
+                self.marquee_start = ui.input(|i| i.pointer.press_origin());
+            }
+            if r.drag_started() && self.marquee_start.is_none() && self.tool != Tool::Select && !self.playing {
+                self.snap_remainder = 0.;
+                if let Some(pointer) = r.interact_pointer_pos() {
+                    self.active_axis = (0..3)
+                        .filter_map(|i| {
+                            if self.tool == Tool::Rotate {
+                                let (distance, _) = nearest_ring_segment(&rings[i], pointer);
+                                return (distance < 12.).then_some((i, distance));
+                            }
+                            let d = ends[i] - origin;
+                            let t = ((pointer - origin).dot(d) / d.length_sq().max(0.001)).clamp(0., 1.);
+                            let distance = pointer.distance(origin + d * t);
+                            (distance < 14. && t > 0.12).then_some((i, distance))
+                        })
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                        .map(|v| v.0);
+                }
+            }
+            if r.dragged() && self.marquee_start.is_none() {
+                if let Some(i) = self.active_axis {
+                    let d = ends[i] - origin;
+                    let delta = r.drag_delta().dot(d) / d.length_sq().max(0.001) * gizmo_len;
+                    match self.tool {
+                        Tool::Move => {
+                            let delta = if self.snap_enabled {
+                                snap_delta(&mut self.snap_remainder, delta, self.grid_step)
+                            } else {
+                                delta
+                            };
+                            edit_selection(
+                                &mut self.objects,
+                                self.selected,
+                                &self.extra_selection,
+                                Tool::Move,
+                                i,
+                                delta,
+                            );
+                        }
+                        Tool::Scale => {
+                            let amount = delta / transforms[self.selected].scale[i].max(0.000001);
+                            edit_selection(
+                                &mut self.objects,
+                                self.selected,
+                                &self.extra_selection,
+                                Tool::Scale,
+                                i,
+                                amount,
+                            );
+                        }
+                        Tool::Rotate => {
+                            let pointer = r.interact_pointer_pos().unwrap_or(origin);
+                            let (_, tangent) = nearest_ring_segment(&rings[i], pointer);
+                            let angle = r.drag_delta().dot(tangent) / tangent.length_sq().max(0.01)
+                                * std::f32::consts::TAU
+                                / 64.;
+                            let angle = if self.snap_enabled {
+                                snap_delta(&mut self.snap_remainder, angle, 15_f32.to_radians())
+                            } else {
+                                angle
+                            };
+                            edit_selection(
+                                &mut self.objects,
+                                self.selected,
+                                &self.extra_selection,
+                                Tool::Rotate,
+                                i,
+                                angle,
+                            );
+                        }
+                        Tool::Select => {}
+                    }
+                } else {
+                    self.yaw -= r.drag_delta().x * 0.009;
+                    self.pitch = (self.pitch + r.drag_delta().y * 0.009).clamp(0.05, 1.53);
+                }
+            }
+            if r.drag_stopped() {
+                self.active_axis = None;
+                self.snap_remainder = 0.;
+            }
+            p.rect_filled(r.rect, 0., Color32::from_rgb(27, 37, 48));
+            for i in -30..=30 {
+                let x = i as f32;
+                for (a, b) in [(Vec3::X, Vec3::Z), (Vec3::Z, Vec3::X)] {
+                    p.line_segment(
+                        [project(a * x - b * 30.), project(a * x + b * 30.)],
+                        Stroke::new(1.0_f32, Color32::from_rgb(49, 66, 80)),
+                    );
+                }
+            }
+            let transforms = world_transforms(&self.objects).unwrap_or_else(|| transforms.clone());
+            let positions: Vec<_> = transforms.iter().map(|t| t.position).collect();
+            self.meshes.update(&self.objects, &transforms);
+            let bounds: Vec<_> = self
+                .objects
+                .iter()
+                .zip(&transforms)
+                .map(|(object, &transform)| self.meshes.bounds(object, transform).unwrap_or(transform))
+                .collect();
+            if self.gpu.is_none() && !self.gpu_failed {
+                match self
+                    .gpu_state
+                    .as_ref()
+                    .ok_or_else(|| "Studio GPU renderer unavailable".to_string())
+                    .and_then(studio_gpu::GpuViewport::new)
+                {
+                    Ok(gpu) => self.gpu = Some(gpu),
+                    Err(error) => {
+                        self.gpu_failed = true;
+                        self.status = format!("GPU viewport unavailable: {error}");
+                    }
+                }
+            }
+            if let Some(error) = &self.meshes.error {
+                self.status = error.clone();
+            }
+            let mut gpu_image = None;
+            if let Some(gpu) = &mut self.gpu {
+                use gv_render_wgpu::BoxInstance;
+                if self.uploaded_mesh_revision != Some(self.meshes.revision) {
+                    match gpu.upload_mesh(&self.meshes.vertices, &self.meshes.indices, &self.meshes.sections) {
+                        Ok(()) => self.uploaded_mesh_revision = Some(self.meshes.revision),
+                        Err(error) => self.status = error,
+                    }
+                }
+                let mut boxes = Vec::with_capacity(transforms.len() + 123);
+                let identity = [0., 0., 0., 1.];
+                if !self.objects.iter().any(Object::is_terrain) {
+                    boxes.push(BoxInstance {
+                        center: [0., -0.07, 0.],
+                        half_size: [30., 0.05, 30.],
+                        material: [0.035, 0.045, 0.055, 0.],
+                        rotation: identity,
+                    });
+                    for i in -30..=30 {
+                        let x = i as f32;
+                        for (center, half_size) in
+                            [([x, -0.012, 0.], [0.008, 0.005, 30.]), ([0., -0.012, x], [30., 0.005, 0.008])]
+                        {
+                            boxes.push(BoxInstance {
+                                center,
+                                half_size,
+                                material: [0.09, 0.12, 0.15, 0.],
+                                rotation: identity,
+                            });
+                        }
+                    }
+                }
+                for (i, transform) in transforms.iter().enumerate() {
+                    if self.meshes.bounds(&self.objects[i], *transform).is_some() {
+                        continue;
+                    }
+                    let selected = i == self.selected || self.extra_selection.contains(&self.objects[i].id);
+                    boxes.push(BoxInstance {
+                        center: transform.position.to_array(),
+                        half_size: (transform.scale * 0.5).to_array(),
+                        material: if selected {
+                            let [r, g, b, e] = self.objects[i].material;
+                            [r * 0.8 + 0.2, g * 0.8 + 0.084, b * 0.8 + 0.012, e]
+                        } else {
+                            self.objects[i].material
+                        },
+                        rotation: transform.rotation.to_array(),
+                    });
+                }
+                let azimuth = self.sun.azimuth.to_radians();
+                let elevation = self.sun.elevation.to_radians();
+                let sun = [
+                    elevation.cos() * azimuth.cos(),
+                    elevation.sin(),
+                    elevation.cos() * azimuth.sin(),
+                    self.sun.intensity,
+                ];
+                let lights = studio_gpu::ViewportLights {
+                    sun,
+                    ambient: self.sun.ambient,
+                    shadow_bias: self.sun.shadow_bias,
+                    shadow_radius: self.sun.shadow_radius,
+                    exposure_ev: self.sun.exposure_ev,
+                    tone_mapper: self.sun.tone_mapper,
+                    point: self.point.light(),
+                    spot: self.spot.light(),
+                };
+                gpu.set_render_resolution(self.render_resolution.size());
+                gpu.set_render_quality(self.render_quality.0);
+                match gpu.render(&ctx, &boxes, view, eye, [distance, aspect], lights) {
+                    Ok(image) => gpu_image = image,
+                    Err(error) => {
+                        self.gpu_failed = true;
+                        self.status = format!("GPU viewport unavailable: {error}");
+                    }
+                }
+            }
+            if self.gpu_failed {
+                self.gpu = None;
+            }
+            if let Some(texture) = gpu_image {
+                p.image(texture, r.rect, Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), Color32::WHITE);
+            }
+            if let Some(start) = self.marquee_start {
+                if let Some(pointer) = r.interact_pointer_pos().or_else(|| ui.input(|i| i.pointer.latest_pos())) {
+                    let rect = Rect::from_two_pos(start, pointer);
+                    p.rect_filled(rect, 0., Color32::from_rgba_unmultiplied(80, 160, 255, 35));
+                    p.rect_stroke(rect, 0., Stroke::new(1.0_f32, Color32::LIGHT_BLUE), StrokeKind::Inside);
+                    if r.drag_stopped() {
+                        let selected: Vec<_> = positions
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, &position)| rect.contains(project(position)).then_some(i))
+                            .collect();
+                        if let Some(&primary) = selected.first() {
+                            self.select_object(primary, false);
+                            self.extra_selection.extend(selected.iter().skip(1).map(|&i| self.objects[i].id));
+                        }
+                    }
+                }
+                if r.drag_stopped() {
+                    self.marquee_start = None;
+                }
+            }
+            // The viewport projection is orthographic. Query in world space so
+            // imported meshes are selected using their actual triangles.
+            if r.clicked() && !self.playing && self.tool == Tool::Select {
+                if let Some(pointer) = r.interact_pointer_pos() {
+                    let pixel = pointer - r.rect.center();
+                    let units_per_pixel = distance / (r.rect.height() * 0.85);
+                    let camera_to_world = view.inverse();
+                    let right = camera_to_world.transform_vector3(Vec3::X);
+                    let up = camera_to_world.transform_vector3(Vec3::Y);
+                    let ray = gv_physics::Ray {
+                        origin: eye + right * pixel.x * units_per_pixel - up * pixel.y * units_per_pixel,
+                        direction: (self.focus - eye).normalize_or_zero(),
+                        max_distance: 100_000.,
+                    };
+                    let hit = self
+                        .objects
+                        .iter()
+                        .zip(&transforms)
+                        .enumerate()
+                        .filter_map(|(i, (object, &transform))| {
+                            self.meshes.raycast_object(object, transform, ray).map(|distance| (i, distance))
+                        })
+                        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+                    if let Some((index, _)) = hit {
+                        let additive = ui.input(|input| input.modifiers.ctrl || input.modifiers.command);
+                        self.select_object(index, additive);
+                    }
+                }
+            }
+            let mut faces = Vec::new();
+            for (i, bound) in bounds.iter().enumerate() {
+                for axis in 0..3 {
+                    let mut n = Vec3::ZERO;
+                    let local_eye = bound.rotation.inverse() * (eye - bound.position);
+                    n[axis] = if local_eye[axis] >= 0. { 1. } else { -1. };
+                    let mut u = Vec3::ZERO;
+                    u[(axis + 1) % 3] = 1.;
+                    let v = n.cross(u);
+                    let c = bound.position + bound.rotation * (n * bound.scale * 0.5);
+                    let pts =
+                        [-u - v, u - v, u + v, -u + v].map(|d| project(c + bound.rotation * (d * bound.scale * 0.5)));
+                    faces.push((view.transform_point3(c).z, i, axis, pts));
+                }
+            }
+            faces.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (_, i, axis, pts) in faces {
+                let selected = i == self.selected || self.extra_selection.contains(&self.objects[i].id);
+                let color = if selected { Color32::from_rgb(255, 167, 60) } else { Color32::from_rgb(119, 176, 201) };
+                if gpu_image.is_none() {
+                    p.add(Shape::convex_polygon(
+                        pts.to_vec(),
+                        color.gamma_multiply([0.62, 1., 0.82][axis]),
+                        Stroke::new(1.0_f32, if selected { Color32::GOLD } else { Color32::from_black_alpha(80) }),
+                    ));
+                }
+            }
+            if gpu_image.is_some() {
+                for (i, object) in self.objects.iter().enumerate() {
+                    if object.mesh.is_none() || (i != self.selected && !self.extra_selection.contains(&object.id)) {
+                        continue;
+                    }
+                    let t = bounds[i];
+                    let corners: Vec<_> = (0..8)
+                        .map(|bits| {
+                            let local = Vec3::new(
+                                if bits & 1 == 0 { -0.5 } else { 0.5 },
+                                if bits & 2 == 0 { -0.5 } else { 0.5 },
+                                if bits & 4 == 0 { -0.5 } else { 0.5 },
+                            ) * t.scale;
+                            project(t.position + t.rotation * local)
+                        })
+                        .collect();
+                    for a in 0..8 {
+                        for bit in [1, 2, 4] {
+                            if a & bit == 0 {
+                                p.line_segment([corners[a], corners[a | bit]], Stroke::new(1.5_f32, Color32::GOLD));
+                            }
+                        }
+                    }
+                }
+            }
+            #[cfg(feature = "native")]
+            if let Some((id, route)) = &self.terrain_route {
+                if self.objects[self.selected].id == *id {
+                    let transform = transforms[self.selected];
+                    let local_to_view = |point: [f32; 3]| {
+                        project(transform.position + transform.rotation * (Vec3::from(point) * transform.scale))
+                    };
+                    p.add(Shape::line(
+                        route.iter().copied().map(local_to_view).collect(),
+                        Stroke::new(2.5_f32, Color32::YELLOW),
+                    ));
+                    for endpoint in route.first().into_iter().chain(route.last()) {
+                        p.circle_filled(local_to_view(*endpoint), 4., Color32::WHITE);
+                    }
+                }
+            }
+            if self.tool != Tool::Select && !self.playing {
+                for (i, color) in [Color32::RED, Color32::GREEN, Color32::LIGHT_BLUE].into_iter().enumerate() {
+                    if self.tool == Tool::Rotate {
+                        p.add(Shape::line(rings[i].clone(), Stroke::new(2.0_f32, color)));
+                        continue;
+                    }
+                    p.line_segment([origin, ends[i]], Stroke::new(3.0_f32, color));
+                    if self.tool == Tool::Scale {
+                        p.rect_filled(Rect::from_center_size(ends[i], vec2(9., 9.)), 0., color);
+                    } else {
+                        p.circle_filled(ends[i], 5., color);
+                    }
+                }
+            }
+        });
+        self.draw_terrain_brush(&ctx);
+        if paste_to_selection {
+            if let Some((material, factors)) = self.material_clipboard {
+                for (index, object) in self.objects.iter_mut().enumerate() {
+                    if index == self.selected || self.extra_selection.contains(&object.id) {
+                        object.material = material;
+                        object.pbr_override = factors;
+                    }
+                }
+            }
+        }
+        if !was_playing && !self.playing && !restored && self.objects != before {
+            if !pointer_down || !self.pointer_edit_recorded {
+                self.undo.push(before);
+                self.pointer_edit_recorded = pointer_down;
+            }
+            self.redo.clear();
+            trim_history(&mut self.undo, &mut self.redo, HISTORY_MAX_ENTRIES, HISTORY_MAX_BYTES);
+        }
+        if restored {
+            self.extra_selection.clear();
+            #[cfg(feature = "native")]
+            {
+                self.terrain_route = None;
+            }
+        }
+        if self.smoke {
+            ctx.send_viewport_cmd(ViewportCommand::Close)
+        }
+    }
+}
+
+fn main() -> eframe::Result {
+    let app = Studio {
+        palette_open: false,
+        palette_query: String::new(),
+        palette_command: None,
+        animation_preview: studio_animation::AnimationPreview::default(),
+        #[cfg(all(windows, feature = "audio"))]
+        audio_preview: studio_audio::AudioPreview::default(),
+        camera_recording: None,
+        material_clipboard: None,
+        extra_selection: std::collections::HashSet::new(),
+        objects: [(-3., 2.), (0., 3.), (3., 1.)]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (x, h))| Object {
+                id: uuid::Uuid::new_v4(),
+                parent: None,
+                rotation: Quat::IDENTITY,
+                mesh: None,
+                material: DEFAULT_MATERIAL,
+                pbr_override: None,
+                name: format!("Cube {:02}", i + 1),
+                position: Vec3::new(x, h / 2., 0.),
+                size: Vec3::new(2., h, 2.),
+            })
+            .collect::<Vec<_>>(),
+        pointer_edit_recorded: false,
+        undo: Vec::new(),
+        redo: Vec::new(),
+        tool: Tool::Move,
+        active_axis: None,
+        snap_enabled: false,
+        snap_remainder: 0.,
+        grid_step: 0.5,
+        marquee_start: None,
+        render_resolution: RenderResolution::load(),
+        render_quality: StudioQuality::load(),
+        gpu: None,
+        gpu_state: None,
+        gpu_failed: false,
+        assets_open: false,
+        asset_index: studio_mesh::AssetIndex::default(),
+        asset_name: String::new(),
+        asset_filter: String::new(),
+        meshes: studio_mesh::MeshLibrary::default(),
+        terrain_brush: None,
+        #[cfg(feature = "native")]
+        terrain_route: None,
+        #[cfg(feature = "native")]
+        route_endpoints: [glam::UVec2::splat(2), glam::UVec2::splat(29)],
+        uploaded_mesh_revision: None,
+        selected: 1,
+        yaw: 0.6,
+        pitch: 0.52,
+        distance: 11.,
+        sun: SunSettings::default(),
+        point: PointSettings::default(),
+        spot: SpotSettings::default(),
+        focus: Vec3::Y,
+        frame_selection: false,
+        smoke: std::env::args().any(|s| s == "--smoke"),
+        playing: false,
+        snapshot: None,
+        status: String::new(),
+        last: std::time::Instant::now(),
+        #[cfg(feature = "native")]
+        physics: None,
+        clock: gv_core::FixedClock::new(std::time::Duration::from_nanos(7_812_500), 8),
+        #[cfg(not(feature = "native"))]
+        box_physics: None,
+    };
+    let mut app = app;
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--scene" {
+            match args
+                .next()
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))
+                .and_then(|path| load_scene_at(std::path::Path::new(&path)))
+            {
+                Ok(scene) => {
+                    app.objects = scene.objects;
+                    app.sun = scene.sun;
+                    app.point = scene.point;
+                    app.spot = scene.spot;
+                    app.selected = 0;
+                    app.frame_selection = true;
+                }
+                Err(error) => {
+                    eprintln!("Could not load startup scene: {error}");
+                    app.status = format!("Could not load startup scene: {error}");
+                }
+            }
+        }
+    }
+    let options = eframe::NativeOptions {
+        viewport: ViewportBuilder::default().with_inner_size([1920., 1080.]).with_maximized(true),
+        renderer: eframe::Renderer::Wgpu,
+        ..Default::default()
+    };
+    eframe::run_native(
+        "G-VISION Studio",
+        options,
+        Box::new(move |cc| {
+            let mut app = app;
+            app.gpu_state = cc.wgpu_render_state.clone();
+            Ok(Box::new(app))
+        }),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn framing_centers_multiple_bounds_and_accounts_for_viewport_aspect() {
+        let a = Transform { position: -Vec3::X * 8., ..Transform::IDENTITY };
+        let b = Transform { position: Vec3::X * 12., ..Transform::IDENTITY };
+        let (center, wide) = selection_frame([a, b].into_iter(), 1.5).unwrap();
+        let (_, narrow) = selection_frame([a, b].into_iter(), 0.5).unwrap();
+        assert_eq!(center, Vec3::X * 2.);
+        assert!(narrow > wide);
+        assert!(selection_frame(std::iter::empty(), 1.).is_none());
+    }
+
+    fn object(position: Vec3, parent: Option<uuid::Uuid>) -> Object {
+        Object {
+            id: uuid::Uuid::new_v4(),
+            parent,
+            rotation: Quat::IDENTITY,
+            mesh: None,
+            material: DEFAULT_MATERIAL,
+            pbr_override: None,
+            name: "Cube".into(),
+            position,
+            size: Vec3::ONE,
+        }
+    }
+
+    #[test]
+    fn history_respects_combined_entry_and_memory_limits() {
+        let scene = || vec![object(Vec3::ZERO, None)];
+        let mut undo = vec![scene(), scene(), scene()];
+        let mut redo = vec![scene()];
+        let one = history_bytes(&undo[0]);
+        trim_history(&mut undo, &mut redo, 3, usize::MAX);
+        assert_eq!((undo.len(), redo.len()), (2, 1));
+        trim_history(&mut undo, &mut redo, 64, one);
+        assert_eq!((undo.len(), redo.len()), (0, 1));
+        trim_history(&mut undo, &mut redo, 64, 0);
+        assert!(undo.is_empty() && redo.is_empty());
+    }
+
+    #[test]
+    fn scene_file_replacement_and_invalid_data_preserve_previous_save() {
+        let dir = std::env::temp_dir().join(format!("gv-studio-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("scene.gvscene");
+        let mut objects = vec![object(Vec3::ZERO, None)];
+        let sun = SunSettings::default();
+        let point = PointSettings::default();
+        let spot = SpotSettings::default();
+        save_scene_at(&objects, sun, point, spot, &path).unwrap();
+        objects[0].position = Vec3::X;
+        save_scene_at(&objects, sun, point, spot, &path).unwrap();
+        assert!(load_scene_at(&path).unwrap().objects == objects);
+        let previous = std::fs::read(&path).unwrap();
+        objects[0].position.x = f32::NAN;
+        assert!(save_scene_at(&objects, sun, point, spot, &path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), previous);
+        std::fs::write(&path, vec![b' '; MAX_SCENE_BYTES as usize + 1]).unwrap();
+        assert_eq!(load_scene_at(&path).err().unwrap().kind(), std::io::ErrorKind::InvalidData);
+        std::fs::write(&path, [0xff]).unwrap();
+        assert_eq!(load_scene_at(&path).err().unwrap().kind(), std::io::ErrorKind::InvalidData);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn scene_lights_round_trip_and_legacy_default() {
+        let mut objects = vec![object(Vec3::X, None)];
+        objects[0].pbr_override = Some([0.8, 0.2]);
+        let sun = SunSettings {
+            azimuth: -65.,
+            elevation: 22.5,
+            intensity: 2.25,
+            ambient: 0.6,
+            shadow_bias: 0.001,
+            shadow_radius: 2,
+            exposure_ev: 1.5,
+            tone_mapper: ToneMapper::Reinhard,
+        };
+        let point = PointSettings { enabled: true, position: Vec3::new(1., 2., -3.), ..PointSettings::default() };
+        let spot = SpotSettings { enabled: true, azimuth: 45., elevation: -30., ..SpotSettings::default() };
+        let encoded = encode_scene_document(&objects, sun, point, spot);
+        assert!(encoded.starts_with("GVSC17\n"));
+        let restored = decode_scene_document(&encoded).unwrap();
+        assert_eq!(restored.sun, sun);
+        assert_eq!(restored.point, point);
+        assert_eq!(restored.spot, spot);
+        assert!(restored.objects == objects);
+        assert_eq!(decode_scene_document(&encoded.replace('\n', "\r\n")).unwrap().spot, spot);
+        assert_eq!(decode_scene_document(&encode_scene(&objects)).unwrap().sun, SunSettings::default());
+        assert_eq!(decode_scene_document(&encode_scene(&objects)).unwrap().point, PointSettings::default());
+        assert_eq!(decode_scene_document(&encode_scene(&objects)).unwrap().objects[0].pbr_override, None);
+        assert!(decode_scene_document(&encoded.replace("SUN -65 22.5 2.25", "SUN NaN 22.5 2.25")).is_err());
+        assert!(decode_scene_document(&encoded.replace("SUN -65 22.5 2.25", "SUN -65 90 2.25")).is_err());
+        assert!(decode_scene_document(&encoded.replace("0.8 0.2", "NaN 0.2")).is_err());
+        assert!(decode_scene_document(&encoded.replace("0.8 0.2", "-1 0.2")).is_err());
+        assert!(decode_scene_document(&encoded.replacen("POINT 1 ", "POINT 2 ", 1)).is_err());
+        assert!(decode_scene_document(&encoded.replacen("SPOT 1 ", "SPOT 2 ", 1)).is_err());
+        assert!(decode_scene_document(&encoded.replacen("20 35\n", "40 35\n", 1)).is_err());
+        let spot_line = encoded.lines().nth(3).unwrap();
+        let previous_point = encoded
+            .replacen("GVSC17\n", "GVSC11\n", 1)
+            .replacen("SUN -65 22.5 2.25 0.6 0.001 2 1.5 1\n", "SUN -65 22.5 2.25\n", 1)
+            .replacen(&format!("{spot_line}\n"), "", 1);
+        let previous_point_scene = decode_scene_document(&previous_point).unwrap();
+        assert_eq!(previous_point_scene.spot, SpotSettings::default());
+        assert_eq!(previous_point_scene.point, point);
+        assert_eq!(previous_point_scene.sun.ambient, 1.);
+        let point_line = previous_point.lines().nth(2).unwrap();
+        let previous = previous_point.replacen("GVSC11\n", "GVSC10\n", 1).replacen(&format!("{point_line}\n"), "", 1);
+        let previous_scene = decode_scene_document(&previous).unwrap();
+        assert_eq!(previous_scene.point, PointSettings::default());
+        assert_eq!(previous_scene.objects[0].pbr_override, Some([0.8, 0.2]));
+        let legacy = format!("GVSC9\nSUN -65 22.5 2.25\n{}", encode_scene(&objects).strip_prefix("GVSC8\n").unwrap());
+        assert_eq!(decode_scene_document(&legacy).unwrap().objects[0].pbr_override, None);
+    }
+
+    #[test]
+    fn selected_children_inherit_group_move_once() {
+        let parent = object(Vec3::ZERO, None);
+        let child = object(Vec3::Y, Some(parent.id));
+        let extra = std::collections::HashSet::from([child.id]);
+        let mut scene = vec![parent, child];
+        assert_eq!(selection_roots(&scene, 0, &extra), vec![0]);
+        assert!(edit_selection(&mut scene, 0, &extra, Tool::Move, 0, 2.));
+        let world = world_positions(&scene).unwrap();
+        assert_eq!(world[0], Vec3::X * 2.);
+        assert_eq!(world[1], Vec3::new(2., 1., 0.));
+    }
+
+    #[test]
+    fn deleting_parent_keeps_unselected_child_in_world_space() {
+        let mut parent = object(Vec3::X, None);
+        parent.rotation = Quat::from_rotation_y(0.8);
+        parent.size = Vec3::splat(2.);
+        let child = object(Vec3::Z, Some(parent.id));
+        let mut scene = vec![parent, child];
+        let before = world_transforms(&scene).unwrap()[1];
+        assert!(delete_selection(&mut scene, 0, &Default::default()));
+        let after = world_transforms(&scene).unwrap()[0];
+        assert!(before.position.abs_diff_eq(after.position, 0.0001));
+        assert!(before.rotation.abs_diff_eq(after.rotation, 0.0001));
+        assert_eq!(before.scale, after.scale);
+        assert!(scene[0].parent.is_none());
+    }
+
+    #[test]
+    fn group_rotation_uses_primary_pivot() {
+        let a = object(Vec3::ZERO, None);
+        let b = object(Vec3::X, None);
+        let extra = std::collections::HashSet::from([b.id]);
+        let mut scene = vec![a, b];
+        assert!(edit_selection(&mut scene, 0, &extra, Tool::Rotate, 1, std::f32::consts::FRAC_PI_2));
+        assert!(world_positions(&scene).unwrap()[1].abs_diff_eq(-Vec3::Z, 0.0001));
+    }
+
+    #[test]
+    fn snapping_accumulates_small_drag_deltas() {
+        let mut remainder = 0.;
+        assert_eq!(snap_delta(&mut remainder, 0.2, 0.5), 0.);
+        assert_eq!(snap_delta(&mut remainder, 0.4, 0.5), 0.5);
+        assert!((remainder - 0.1).abs() < 0.0001);
+        assert_eq!(snap_delta(&mut remainder, -0.7, 0.5), -0.5);
+    }
+
+    #[test]
+    fn scene_asset_names_stay_in_library() {
+        assert!(scene_asset_path("Forest_01").is_some());
+        assert!(scene_asset_path("../outside").is_none());
+        assert!(scene_asset_path("").is_none());
+        assert!(scene_asset_path("a/b").is_none());
+    }
+
+    #[test]
+    fn mesh_references_round_trip_and_reject_paths() {
+        let mut mesh = object(Vec3::ZERO, None);
+        for name in ["Pyramid.obj", "Tetrahedron.gltf", "Level.glb", "terrain.gvc"] {
+            mesh.mesh = Some(name.into());
+            let encoded = encode_scene(std::slice::from_ref(&mesh));
+            assert!(decode_scene(&encoded).unwrap()[0] == mesh);
+            assert!(decode_scene(&encoded.replace(name, &format!("../{name}"))).is_err());
+        }
+    }
+
+    #[test]
+    fn materials_round_trip_and_reject_invalid_values() {
+        let mut scene = object(Vec3::ZERO, None);
+        scene.material = [0.1, 0.3, 0.7, 0.4];
+        let encoded = encode_scene(&[scene.clone()]);
+        assert_eq!(decode_scene(&encoded).unwrap()[0].material, scene.material);
+        assert!(decode_scene(&encoded.replace("0.1 0.3 0.7 0.4", "NaN 0.3 0.7 0.4")).is_err());
+    }
+
+    #[test]
+    fn inherited_scale_rotation_and_reparent() {
+        let mut root = object(Vec3::new(3., 0., 0.), None);
+        root.size = Vec3::new(2., 3., 4.);
+        root.rotation = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        let child = object(Vec3::X, Some(root.id));
+        let mut scene = vec![root, child];
+        let before = world_transforms(&scene).unwrap()[1];
+        assert!(before.position.abs_diff_eq(Vec3::new(3., 0., -2.), 0.0001));
+        assert_eq!(before.scale, Vec3::new(2., 3., 4.));
+        assert!(reparent(&mut scene, 1, None));
+        let after = world_transforms(&scene).unwrap()[1];
+        assert!(before.position.abs_diff_eq(after.position, 0.0001));
+        assert!(before.rotation.abs_diff_eq(after.rotation, 0.0001));
+        assert_eq!(before.scale, after.scale);
+        let saved = decode_scene(&encode_scene(&scene)).unwrap();
+        assert!(saved[1].rotation.abs_diff_eq(scene[1].rotation, 0.0001));
+    }
+
+    #[test]
+    fn legacy_hierarchy_preserves_geometry() {
+        let root = uuid::Uuid::new_v4();
+        let child = uuid::Uuid::new_v4();
+        let scene = format!("GVSC4\n{root}\t-\t3 0 0 2 3 4\tRoot\n{child}\t{root}\t1 0 0 1 1 1\tChild\n");
+        let objects = decode_scene(&scene).unwrap();
+        let world = world_transforms(&objects).unwrap();
+        assert_eq!(world[1].position, Vec3::new(4., 0., 0.));
+        assert_eq!(world[1].scale, Vec3::ONE);
+    }
+
+    #[test]
+    fn hierarchy_propagates_and_reparent_preserves_world_position() {
+        let root = object(Vec3::new(3., 0., 0.), None);
+        let child = object(Vec3::Y, Some(root.id));
+        let mut scene = vec![root, child];
+        assert_eq!(world_positions(&scene).unwrap()[1], Vec3::new(3., 1., 0.));
+        let child_id = scene[1].id;
+        assert!(!reparent(&mut scene, 0, Some(child_id)));
+        assert!(reparent(&mut scene, 1, None));
+        assert_eq!(scene[1].position, Vec3::new(3., 1., 0.));
+        let decoded = decode_scene(&encode_scene(&scene)).unwrap();
+        assert!(decoded == scene);
+    }
+
+    #[test]
+    fn hierarchy_rejects_cycles_and_missing_parents() {
+        let mut a = object(Vec3::ZERO, None);
+        let b = object(Vec3::Y, Some(a.id));
+        a.parent = Some(b.id);
+        assert!(decode_scene(&encode_scene(&[a, b])).is_err());
+        let orphan = object(Vec3::ZERO, Some(uuid::Uuid::new_v4()));
+        assert!(decode_scene(&encode_scene(&[orphan])).is_err());
+    }
+
+    #[test]
+    fn duplicate_identifiers_are_rejected() {
+        let id = uuid::Uuid::new_v4();
+        let scene = format!("GVSC3\n{id}\t0 0 0 1 1 1\tA\n{id}\t0 0 0 1 1 1\tB\n");
+        assert!(decode_scene(&scene).is_err());
+    }
+
+    #[test]
+    fn legacy_identifiers_survive_resaving() {
+        let scene = decode_scene("GVSC1\n0 0 0 1 1 1\n0 1 0 1 1 1\n").unwrap();
+        assert_ne!(scene[0].id, scene[1].id);
+        let saved = decode_scene(&encode_scene(&scene)).unwrap();
+        assert_eq!(scene[0].id, saved[0].id);
+    }
+
+    #[test]
+    fn named_scene_round_trip() {
+        let objects = vec![Object {
+            id: uuid::Uuid::new_v4(),
+            parent: None,
+            rotation: Quat::IDENTITY,
+            mesh: None,
+            material: DEFAULT_MATERIAL,
+            pbr_override: None,
+            name: "Rock formation".into(),
+            position: Vec3::new(1., 2., 3.),
+            size: Vec3::new(2., 3., 4.),
+        }];
+        assert!(decode_scene(&encode_scene(&objects)).unwrap() == objects);
+    }
+
+    #[test]
+    fn legacy_and_invalid_scenes() {
+        let old = decode_scene("GVSC1\n0 1 0 1 1 1\n").unwrap();
+        assert_eq!(old[0].name, "Cube 01");
+        assert!(decode_scene("GVSC2\nNaN 0 0 1 1 1\tBad\n").is_err());
+        assert!(decode_scene("GVSC2\n0 0 0 0 1 1\tBad\n").is_err());
+        assert!(decode_scene("GVSC2\n0 0 0 1 1 1\t\n").is_err());
+    }
+}

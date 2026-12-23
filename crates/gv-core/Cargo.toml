@@ -1,0 +1,12 @@
+[package]
+name = "gv-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gv-ecs = { path = "../gv-ecs" }
+glam.workspace = true
+thiserror.workspace = true
+

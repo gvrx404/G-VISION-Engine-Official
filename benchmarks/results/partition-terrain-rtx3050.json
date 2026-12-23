@@ -1,0 +1,37 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3050",
+  "profile": "release",
+  "resolution": [
+    512,
+    512
+  ],
+  "regions": 4,
+  "warmups": 3,
+  "samples": 12,
+  "results": [
+    {
+      "stride": 1,
+      "triangles": 34816,
+      "wall_p50_ms": 0.319,
+      "wall_p95_ms": 0.334
+    },
+    {
+      "stride": 2,
+      "triangles": 9216,
+      "wall_p50_ms": 0.229,
+      "wall_p95_ms": 0.253
+    },
+    {
+      "stride": 4,
+      "triangles": 2560,
+      "wall_p50_ms": 0.204,
+      "wall_p95_ms": 0.56
+    },
+    {
+      "stride": 8,
+      "triangles": 768,
+      "wall_p50_ms": 0.19,
+      "wall_p95_ms": 0.26
+    }
+  ]
+}

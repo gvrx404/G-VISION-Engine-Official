@@ -1,0 +1,64 @@
+name: COWT benchmark
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - docs/progress-status.svg
+      - docs/progress-overview.svg
+      - docs/PRODUCTION_ROADMAP.md
+      - progress.html
+      - progress-data.json
+      - history.html
+      - history.json
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  # GitHub replaces pending runs in a shared group even when cancellation
+  # is disabled. Give each main push its own group so every commit is checked.
+  group: cowt-benchmark-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.run_id || 'shared' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  hosted-cpu:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Measure or compare CPU traversal
+        shell: pwsh
+        run: |
+          $baseline = 'benchmarks/baselines/terrain-cpu-windows-ci.json'
+          if (Test-Path $baseline) {
+            python tools/benchmarks/cowt.py --machine github-windows-2022-x64 --output target/cowt-cpu.json --baseline $baseline --max-ratio 2.0 --absolute-tolerance-ms 0.005 --cpu-runs 3
+          } elseif ('${{ github.event_name }}' -eq 'workflow_dispatch') {
+            python tools/benchmarks/cowt.py --machine github-windows-2022-x64 --output target/cowt-cpu.json
+          } else {
+            throw 'Hosted CPU baseline is missing'
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: hosted-cpu-report
+          path: target/cowt-cpu.json
+  benchmark:
+    # Enable only on the dedicated machine that produced the stored baseline.
+    if: github.event_name != 'pull_request' && vars.COWT_BENCHMARK_RUNNER == 'enabled'
+    runs-on: [self-hosted, Windows, X64, cowt-benchmark]
+    steps:
+      - uses: actions/checkout@v7
+      - run: python tools/benchmarks/cowt.py --machine local-windows-cpu --output target/cowt-report.json --baseline benchmarks/baselines/cowt-local-gpu.json --gpu --visual-baseline benchmarks/reference/boxes-256-path.rgba --max-ratio 1.5
+      - name: Compare directional cascade captures
+        run: python tools/benchmarks/cascade_visual.py --baseline benchmarks/reference/cascades --output target/cascade-visual-report.json
+      - name: Compare lighting and fixed-camera temporal captures
+        run: python tools/benchmarks/lighting_visual.py --output target/lighting-visual-report.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: cowt-report
+          path: |
+            target/cowt-report.json
+            target/cascade-visual-report.json
+            target/lighting-visual-report.json
