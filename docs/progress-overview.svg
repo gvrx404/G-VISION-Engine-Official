@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="630" viewBox="0 0 1000 630" role="img" aria-label="G-VISION engine status map"><rect width="1000" height="630" fill="#000000"/><g font-family="Segoe UI,Arial,sans-serif"><text x="24.00" y="34.00" font-size="15" fill="#ffffff">G-VISION / ENGINE STATUS</text>
-<text x="24.00" y="65.00" font-size="23" fill="#ffffff">18.7% complete · 256/1370 tracked</text>
+<text x="24.00" y="65.00" font-size="23" fill="#ffffff">18.9% complete · 259/1370 tracked</text>
 <rect x="610.00" y="43.00" width="12.00" height="12.00" fill="#30c96b" stroke="#555555" stroke-width="0.7"/>
 <text x="628.00" y="54.00" font-size="12" fill="#dddddd">Complete</text>
 <rect x="730.00" y="43.00" width="12.00" height="12.00" fill="#e9bd42" stroke="#555555" stroke-width="0.7"/>
@@ -2331,11 +2331,11 @@
 <g><title>Asset handle generations · planned</title>
 <rect x="493.79" y="293.81" width="14.52" height="14.52" fill="#101010" stroke="#404040" stroke-width="0.7"/>
 </g>
-<g><title>Async asset requests · planned</title>
-<rect x="509.31" y="293.81" width="14.52" height="14.52" fill="#101010" stroke="#404040" stroke-width="0.7"/>
+<g><title>Async asset requests · done</title>
+<rect x="509.31" y="293.81" width="14.52" height="14.52" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
-<g><title>Asset request cancellation · planned</title>
-<rect x="524.83" y="293.81" width="14.52" height="14.52" fill="#101010" stroke="#404040" stroke-width="0.7"/>
+<g><title>Asset request cancellation · done</title>
+<rect x="524.83" y="293.81" width="14.52" height="14.52" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
 <g><title>Asset dependency loading · partial</title>
 <rect x="540.35" y="293.81" width="14.52" height="14.52" fill="#e9bd42" stroke="none" stroke-width="0.7"/>
@@ -2346,8 +2346,8 @@
 <g><title>Asset unload scheduling · planned</title>
 <rect x="571.39" y="293.81" width="14.52" height="14.52" fill="#101010" stroke="#404040" stroke-width="0.7"/>
 </g>
-<g><title>Asset memory budgets · planned</title>
-<rect x="586.90" y="293.81" width="14.52" height="14.52" fill="#101010" stroke="#404040" stroke-width="0.7"/>
+<g><title>Asset memory budgets · partial</title>
+<rect x="586.90" y="293.81" width="14.52" height="14.52" fill="#e9bd42" stroke="none" stroke-width="0.7"/>
 </g>
 <g><title>Asset priority queues · planned</title>
 <rect x="602.42" y="293.81" width="14.52" height="14.52" fill="#101010" stroke="#404040" stroke-width="0.7"/>
@@ -2397,8 +2397,8 @@
 <g><title>Pack corruption tests · done</title>
 <rect x="633.46" y="309.33" width="14.52" height="14.52" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
-<g><title>Asset streaming tests · planned</title>
-<rect x="648.98" y="309.33" width="14.52" height="14.52" fill="#101010" stroke="#404040" stroke-width="0.7"/>
+<g><title>Asset streaming tests · done</title>
+<rect x="648.98" y="309.33" width="14.52" height="14.52" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
 <g><title>Asset load benchmarks · planned</title>
 <rect x="664.50" y="309.33" width="14.52" height="14.52" fill="#101010" stroke="#404040" stroke-width="0.7"/>
@@ -4150,4 +4150,4 @@
 <g><title>Localization documentation · planned</title>
 <rect x="907.81" y="574.74" width="11.26" height="11.26" fill="#101010" stroke="#404040" stroke-width="0.7"/>
 </g>
-<text x="24.00" y="615.00" font-size="11" fill="#aaaaaa">Each square is a tracked deliverable · Source a8c918a</text></g></svg>
+<text x="24.00" y="615.00" font-size="11" fill="#aaaaaa">Each square is a tracked deliverable · Source ced3884</text></g></svg>

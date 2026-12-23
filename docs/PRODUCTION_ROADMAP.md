@@ -120,12 +120,12 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 ## Assets / Runtime
 
 - [ ] Asset handle generations
-- [ ] Async asset requests
-- [ ] Asset request cancellation
+- [x] Async asset requests
+- [x] Asset request cancellation
 - [ ] Asset dependency loading (in progress)
 - [ ] Asset reference counting
 - [ ] Asset unload scheduling
-- [ ] Asset memory budgets
+- [ ] Asset memory budgets (in progress)
 - [ ] Asset priority queues
 - [x] Pack index validation
 - [x] Pack compression
@@ -142,7 +142,7 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Asset platform variants
 - [ ] Asset lifetime tests
 - [x] Pack corruption tests
-- [ ] Asset streaming tests
+- [x] Asset streaming tests
 - [ ] Asset load benchmarks
 
 ## Assets / Virtual textures

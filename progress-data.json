@@ -2097,8 +2097,8 @@
   ],
   "roadmap": {
     "total": 1370,
-    "done": 256,
-    "partial": 81,
+    "done": 259,
+    "partial": 82,
     "productionTotal": 1204,
     "areas": [
       {
@@ -2146,8 +2146,8 @@
       {
         "name": "Assets",
         "total": 76,
-        "done": 6,
-        "partial": 4,
+        "done": 9,
+        "partial": 5,
         "groups": 3
       },
       {
@@ -2219,6 +2219,11 @@
     ]
   },
   "commits": [
+    {
+      "hash": "ced3884",
+      "subject": "Reserve indexed asset sizes for world streaming and bound dependency reads",
+      "date": "2026-12-24T05:25:48+05:30"
+    },
     {
       "hash": "a8c918a",
       "subject": "Stream compressed assets through a 64 KiB window and validate pack ranges",
@@ -4391,11 +4396,11 @@
         },
         {
           "name": "Async asset requests",
-          "status": "planned"
+          "status": "done"
         },
         {
           "name": "Asset request cancellation",
-          "status": "planned"
+          "status": "done"
         },
         {
           "name": "Asset dependency loading",
@@ -4411,7 +4416,7 @@
         },
         {
           "name": "Asset memory budgets",
-          "status": "planned"
+          "status": "partial"
         },
         {
           "name": "Asset priority queues",
@@ -4479,7 +4484,7 @@
         },
         {
           "name": "Asset streaming tests",
-          "status": "planned"
+          "status": "done"
         },
         {
           "name": "Asset load benchmarks",
@@ -7332,5 +7337,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "a8c918a"
+  "head": "ced3884"
 }
