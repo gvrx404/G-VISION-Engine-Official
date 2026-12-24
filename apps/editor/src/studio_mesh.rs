@@ -361,6 +361,28 @@ fn object_pbr_override_reaches_gpu_mesh_and_can_be_cleared() {
     assert!(library.vertices.is_empty() && library.indices.is_empty() && library.sections.is_empty());
 }
 
+#[test]
+fn imported_mesh_bounds_follow_geometry_and_object_scale() {
+    let mut library = MeshLibrary::default();
+    library.cache.insert("bounds.obj".into(), import_obj("v -2 -1 0\nv 2 -1 0\nv 0 3 2\nf 1 2 3\n").unwrap());
+    let object = Object {
+        id: uuid::Uuid::new_v4(),
+        parent: None,
+        name: "Bounds test".into(),
+        position: Vec3::ZERO,
+        size: Vec3::ONE,
+        rotation: glam::Quat::IDENTITY,
+        mesh: Some("bounds.obj".into()),
+        material: super::DEFAULT_MATERIAL,
+        pbr_override: None,
+        dynamic_body: false,
+    };
+    let transform = Transform { scale: Vec3::new(2., 3., 4.), ..Transform::IDENTITY };
+    let bounds = library.bounds(&object, transform).unwrap();
+    assert!(bounds.scale.abs_diff_eq(Vec3::new(8., 12., 8.), 1e-6));
+    assert!(bounds.position.abs_diff_eq(Vec3::new(0., 3., 4.), 1e-6));
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum AssetKind {
     #[default]
