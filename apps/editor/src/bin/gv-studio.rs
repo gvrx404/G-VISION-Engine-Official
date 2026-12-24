@@ -757,7 +757,7 @@ impl Studio {
     }
 
     fn command_palette(&mut self, ctx: &Context) {
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::P)) {
+        if !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::P)) {
             self.palette_open = !self.palette_open;
             self.palette_query.clear();
         }
