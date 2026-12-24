@@ -2332,7 +2332,7 @@ impl eframe::App for Studio {
                     (self.distance * (-ctx.input(|i| i.smooth_scroll_delta.y) * 0.003).exp()).clamp(2., 5000.);
             }
             if r.hovered() && !self.playing && !ctx.egui_wants_keyboard_input() {
-                let (forward, backward, left, right, down, up, fast) = ctx.input(|input| {
+                let (forward, backward, left, right, down, up, fast, frame) = ctx.input(|input| {
                     (
                         input.key_down(Key::W),
                         input.key_down(Key::S),
@@ -2341,8 +2341,10 @@ impl eframe::App for Studio {
                         input.key_down(Key::Q),
                         input.key_down(Key::E),
                         input.modifiers.shift,
+                        input.key_pressed(Key::F),
                     )
                 });
+                self.frame_selection |= frame;
                 let horizontal = (forward as i8 - backward as i8) as f32;
                 let lateral = (right as i8 - left as i8) as f32;
                 let vertical = (up as i8 - down as i8) as f32;
@@ -2474,13 +2476,6 @@ impl eframe::App for Studio {
                 self.snap_remainder = 0.;
             }
             p.rect_filled(r.rect, 0., Color32::from_rgb(27, 37, 48));
-            p.text(
-                r.rect.left_top() + vec2(12., 12.),
-                Align2::LEFT_TOP,
-                "WASD move · Q/E lower/raise · Shift fast · mouse drag orbit · wheel zoom",
-                FontId::proportional(12.),
-                Color32::from_gray(190),
-            );
             for i in -30..=30 {
                 let x = i as f32;
                 for (a, b) in [(Vec3::X, Vec3::Z), (Vec3::Z, Vec3::X)] {
@@ -2599,6 +2594,13 @@ impl eframe::App for Studio {
             if let Some(texture) = gpu_image {
                 p.image(texture, r.rect, Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), Color32::WHITE);
             }
+            p.text(
+                r.rect.left_top() + vec2(12., 12.),
+                Align2::LEFT_TOP,
+                "WASD move · Q/E lower/raise · Shift fast · F frame · mouse drag orbit · wheel zoom",
+                FontId::proportional(12.),
+                Color32::from_gray(190),
+            );
             if let Some(start) = self.marquee_start {
                 if let Some(pointer) = r.interact_pointer_pos().or_else(|| ui.input(|i| i.pointer.latest_pos())) {
                     let rect = Rect::from_two_pos(start, pointer);
