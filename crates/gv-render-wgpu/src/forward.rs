@@ -306,9 +306,9 @@ struct MeshBatchDraw {
     bounds: (glam::Vec3, glam::Vec3),
     transparent: bool,
     vertex_range: std::ops::Range<usize>,
-    color: BindGroup,
+    color: Option<BindGroup>,
     transparent_color: Option<BindGroup>,
-    shadow: BindGroup,
+    shadow: Option<BindGroup>,
 }
 
 fn common_index_prefix(indices: &[u32], previous: &[u32]) -> usize {
@@ -3872,22 +3872,27 @@ impl ForwardRenderer {
         let ao = draw.ambient_occlusion.as_ref().unwrap_or(&self.ao_texture);
         let device = &self.gpu.device;
         let validation = device.push_error_scope(ErrorFilter::Validation);
-        let color = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("mesh material"),
-            layout: &self.mesh.get_bind_group_layout(2),
-            entries: &[
-                BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&base.view) },
-                BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&base.sampler) },
-                BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&mr.view) },
-                BindGroupEntry { binding: 3, resource: BindingResource::Sampler(&mr.sampler) },
-                BindGroupEntry { binding: 4, resource: BindingResource::TextureView(&emissive.view) },
-                BindGroupEntry { binding: 5, resource: BindingResource::Sampler(&emissive.sampler) },
-                BindGroupEntry { binding: 6, resource: BindingResource::TextureView(&normal.view) },
-                BindGroupEntry { binding: 7, resource: BindingResource::Sampler(&normal.sampler) },
-                BindGroupEntry { binding: 8, resource: BindingResource::TextureView(&ao.view) },
-                BindGroupEntry { binding: 9, resource: BindingResource::Sampler(&ao.sampler) },
-            ],
-        });
+        let is_transparent = draw.alpha_mode == AlphaMode::Blend;
+        let color = if is_transparent {
+            None
+        } else {
+            Some(device.create_bind_group(&BindGroupDescriptor {
+                label: Some("mesh material"),
+                layout: &self.mesh.get_bind_group_layout(2),
+                entries: &[
+                    BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&base.view) },
+                    BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&base.sampler) },
+                    BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&mr.view) },
+                    BindGroupEntry { binding: 3, resource: BindingResource::Sampler(&mr.sampler) },
+                    BindGroupEntry { binding: 4, resource: BindingResource::TextureView(&emissive.view) },
+                    BindGroupEntry { binding: 5, resource: BindingResource::Sampler(&emissive.sampler) },
+                    BindGroupEntry { binding: 6, resource: BindingResource::TextureView(&normal.view) },
+                    BindGroupEntry { binding: 7, resource: BindingResource::Sampler(&normal.sampler) },
+                    BindGroupEntry { binding: 8, resource: BindingResource::TextureView(&ao.view) },
+                    BindGroupEntry { binding: 9, resource: BindingResource::Sampler(&ao.sampler) },
+                ],
+            }))
+        };
         let transparent_color = if draw.alpha_mode == AlphaMode::Blend {
             Some(device.create_bind_group(&BindGroupDescriptor {
                 label: Some("transparent mesh material"),
@@ -3908,14 +3913,18 @@ impl ForwardRenderer {
         } else {
             None
         };
-        let shadow = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("mesh alpha shadow"),
-            layout: &self.mesh_shadow.get_bind_group_layout(2),
-            entries: &[
-                BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&base.view) },
-                BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&base.sampler) },
-            ],
-        });
+        let shadow = if is_transparent {
+            None
+        } else {
+            Some(device.create_bind_group(&BindGroupDescriptor {
+                label: Some("mesh alpha shadow"),
+                layout: &self.mesh_shadow.get_bind_group_layout(2),
+                entries: &[
+                    BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&base.view) },
+                    BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&base.sampler) },
+                ],
+            }))
+        };
         if let Some(error) = pollster::block_on(validation.pop()) {
             return Err(GpuError::Validation(error.to_string()));
         }
@@ -4376,7 +4385,11 @@ impl RenderBackend for Frame<'_> {
                             pass.set_index_buffer(batch.indices.slice(..), IndexFormat::Uint32);
                             for (draw, visible) in batch.draws.iter().zip(&r.spot_shadow.visible) {
                                 if *visible && !draw.transparent {
-                                    pass.set_bind_group(2, &draw.shadow, &[]);
+                                    let shadow = draw
+                                        .shadow
+                                        .as_ref()
+                                        .ok_or(GpuError::Frame("opaque mesh draw has no shadow binding"))?;
+                                    pass.set_bind_group(2, shadow, &[]);
                                     pass.draw_indexed(draw.indices.clone(), 0, draw.material_id..draw.material_id + 1);
                                 }
                             }
@@ -4428,7 +4441,11 @@ impl RenderBackend for Frame<'_> {
                                         if !visible || draw.transparent {
                                             continue;
                                         }
-                                        pass.set_bind_group(2, &draw.shadow, &[]);
+                                        let shadow = draw
+                                            .shadow
+                                            .as_ref()
+                                            .ok_or(GpuError::Frame("opaque mesh draw has no shadow binding"))?;
+                                        pass.set_bind_group(2, shadow, &[]);
                                         pass.draw_indexed(
                                             draw.indices.clone(),
                                             0,
@@ -4477,7 +4494,11 @@ impl RenderBackend for Frame<'_> {
                                     if !visible || draw.transparent {
                                         continue;
                                     }
-                                    pass.set_bind_group(2, &draw.shadow, &[]);
+                                    let shadow = draw
+                                        .shadow
+                                        .as_ref()
+                                        .ok_or(GpuError::Frame("opaque mesh draw has no shadow binding"))?;
+                                    pass.set_bind_group(2, shadow, &[]);
                                     pass.draw_indexed(draw.indices.clone(), 0, draw.material_id..draw.material_id + 1);
                                 }
                             }
@@ -4570,7 +4591,9 @@ impl RenderBackend for Frame<'_> {
                             if !visible || draw.transparent {
                                 continue;
                             }
-                            pass.set_bind_group(2, &draw.color, &[]);
+                            let color =
+                                draw.color.as_ref().ok_or(GpuError::Frame("opaque mesh draw has no color binding"))?;
+                            pass.set_bind_group(2, color, &[]);
                             pass.draw_indexed(draw.indices.clone(), 0, draw.material_id..draw.material_id + 1);
                         }
                     }
@@ -6303,6 +6326,10 @@ mod frustum_tests {
             (draw(6..9, AlphaMode::Blend), 0),
         ];
         renderer.upload_indexed_mesh_draws(&vertices, &indices, draws).unwrap();
+        assert!(renderer.mesh_buffers.as_ref().unwrap().draws[0].color.is_some());
+        assert!(renderer.mesh_buffers.as_ref().unwrap().draws[0].shadow.is_some());
+        assert!(renderer.mesh_buffers.as_ref().unwrap().draws[2].color.is_none());
+        assert!(renderer.mesh_buffers.as_ref().unwrap().draws[2].shadow.is_none());
         assert!(renderer.mesh_buffers.as_ref().unwrap().draws[0].transparent_color.is_none());
         assert!(renderer.mesh_buffers.as_ref().unwrap().draws[2].transparent_color.is_some());
         let old_vertex = renderer.mesh_buffers.as_ref().unwrap().vertices.clone();
