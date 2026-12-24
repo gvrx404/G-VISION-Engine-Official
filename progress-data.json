@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "68ba1aa",
+      "subject": "Render viewport navigation hints above scene backdrop",
+      "date": "2026-12-24T09:51:40+05:30"
+    },
+    {
       "hash": "3259382",
       "subject": "Reset project scoped Studio tools on switch",
       "date": "2026-12-24T09:50:11+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "6246d07",
       "subject": "Open Studio projects at startup and accept Windows descriptor line endings",
       "date": "2026-12-24T05:59:55+05:30"
-    },
-    {
-      "hash": "d852f80",
-      "subject": "Create and open Studio projects with isolated scene and asset paths",
-      "date": "2026-12-24T05:57:16+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "3259382"
+  "head": "68ba1aa"
 }
