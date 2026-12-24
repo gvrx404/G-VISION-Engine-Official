@@ -32,15 +32,18 @@ fn validate_class(class: TextureClass) -> Result<(), TexturePoolError> {
     Ok(())
 }
 
-fn texture_bytes(classes: &[TextureClass]) -> Result<u64, TexturePoolError> {
+pub(crate) fn texture_class_bytes(class: TextureClass) -> Result<u64, TexturePoolError> {
+    validate_class(class)?;
+    let (bw, bh) = class.format.block_dimensions();
+    let block = u64::from(class.format.block_copy_size(None).ok_or(TexturePoolError::UnknownSize)?);
+    let width = u64::from(class.width).div_ceil(u64::from(bw));
+    let height = u64::from(class.height).div_ceil(u64::from(bh));
+    width.checked_mul(height).and_then(|n| n.checked_mul(block)).ok_or(TexturePoolError::UnknownSize)
+}
+
+pub(crate) fn texture_bytes(classes: &[TextureClass]) -> Result<u64, TexturePoolError> {
     classes.iter().try_fold(0_u64, |sum, class| {
-        validate_class(*class)?;
-        let (bw, bh) = class.format.block_dimensions();
-        let block = u64::from(class.format.block_copy_size(None).ok_or(TexturePoolError::UnknownSize)?);
-        let width = u64::from(class.width).div_ceil(u64::from(bw));
-        let height = u64::from(class.height).div_ceil(u64::from(bh));
-        let size = width.checked_mul(height).and_then(|n| n.checked_mul(block)).ok_or(TexturePoolError::UnknownSize)?;
-        sum.checked_add(size).ok_or(TexturePoolError::UnknownSize)
+        sum.checked_add(texture_class_bytes(*class)?).ok_or(TexturePoolError::UnknownSize)
     })
 }
 

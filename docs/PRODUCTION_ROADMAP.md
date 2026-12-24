@@ -126,6 +126,8 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Asset reference counting
 - [ ] Asset unload scheduling
 - [ ] Asset memory budgets (in progress)
+- [x] Asset cache LRU eviction and budget trim benchmark
+- [x] Budget-aware hot reload admission
 - [x] Asset priority queues
 - [x] Pack index validation
 - [x] Pack compression
@@ -138,7 +140,7 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Missing asset fallback
 - [ ] Asset load diagnostics
 - [ ] Asset IO profiling
-- [ ] Asset cache eviction
+- [x] Asset cache eviction
 - [ ] Asset platform variants
 - [ ] Asset lifetime tests
 - [x] Pack corruption tests
@@ -497,6 +499,7 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Memory lifetime visualization
 - [ ] GPU allocation accounting
 - [x] Frame-graph attachment pool byte telemetry
+- [x] Format-derived frame attachment budget estimates
 - [ ] Audio allocation accounting
 - [ ] Streaming allocation accounting
 - [ ] Physics allocation accounting

@@ -8,7 +8,7 @@ Imported resources remain externally owned. Resource classes must encode backend
 
 ## Transient buffers
 
-`TransientBuffers::prepare` allocates GPU buffers for compiled slots and reuses them when descriptors and usages match on the same device. Resource lookup maps disjoint lifetimes to the same buffer. Imported resources remain caller-owned. The pool supports buffers and excludes mapped usages.
+`TransientBuffers::prepare` allocates GPU buffers for compiled slots and reuses them when descriptors and usages match on the same device. Resource lookup maps disjoint lifetimes to the same buffer. Imported resources remain caller-owned. The pool supports buffers and excludes mapped usages. A local RTX 3050 run reused 2 slots over 10,000 prepares in 7.119 ms; this measures descriptor reuse and excludes frame rendering and driver allocation overhead ([result](../benchmarks/results/transient-buffers-rtx3050.json)).
 
 Run `cargo test --locked -p gv-render-wgpu --lib aliases_disjoint_buffers_and_reuses_allocations -- --ignored` for GPU copy and alias validation. Run `cargo run --locked --release -p gv-render-wgpu --example transient_buffers` for the reuse benchmark.
 
@@ -16,6 +16,12 @@ Run `cargo test --locked -p gv-render-wgpu --lib aliases_disjoint_buffers_and_re
 
 `TransientTextures` maps compatible single-sample 2D texture classes to graph slots. The forward renderer uses the pool for HDR and depth targets. The current attachment graph tracks the lifetime of the HDR attachment across the sprite pass, which loads and updates it in place.
 
-Run `cargo test --locked -p gv-render-wgpu --lib aliases_disjoint_textures -- --ignored` for GPU alias validation. Run `cargo run --locked --release -p gv-render-wgpu --example transient_textures` for the reuse benchmark.
+Attachment byte estimates come from each texture format's block dimensions and copy size, so resize checks and pool telemetry use the same format-based calculation. `ForwardRenderer::attachment_pool_bytes` reports logical texel storage for pooled HDR and depth slots; `attachment_budget_remaining` reports the configured headroom. The optional budget rejects a resize before replacing existing targets. Estimates exclude backend padding, allocator overhead and other renderer targets such as bloom, AO, reflections and temporal history.
+
+Run `cargo test --locked -p gv-render-wgpu --lib aliases_disjoint_textures -- --ignored` for GPU alias validation. Run `cargo run --locked --release -p gv-render-wgpu --example transient_textures` for the reuse benchmark. A local RTX 3050 run reused 2 slots over 10,000 prepares in 6.681 ms; this measures descriptor reuse and excludes frame rendering and driver allocation overhead ([result](../benchmarks/results/transient-textures-rtx3050.json)).
+
+## Combined transient budget
+
+`transient_budget::check_budget` totals aligned buffer slots and format-sized texture slots before either pool changes. `prepare_with_budget` stages both pools and publishes them together only after both preparations succeed. `current_usage` reports bytes held by both pools and `TransientUsage::remaining` reports headroom; the estimate excludes driver padding and resources outside these two transient pools.
 
 Asynchronous queues remain outside the pool. The GPU API exposes a single submission queue here.

@@ -92,7 +92,11 @@ fn sweep_triangle(
             return None;
         }
         let denominator = -bb + discriminant.sqrt();
-        (denominator > 0.).then(|| cc / denominator)
+        if denominator > 0. {
+            Some(cc / denominator)
+        } else {
+            None
+        }
     };
     for (u, v) in [(a, b), (b, c), (c, a)] {
         let edge = v - u;

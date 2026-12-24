@@ -825,6 +825,15 @@
           "evidencePresent": true
         },
         {
+          "name": "Format-derived frame attachment budget estimates",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/transient_textures.rs",
+            "crates/gv-render-wgpu/src/forward.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
           "name": "HDR and tone mapping",
           "status": "done",
           "paths": [
@@ -2065,6 +2074,15 @@
           "evidencePresent": true
         },
         {
+          "name": "Budget-aware hot reload admission",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/cache.rs",
+            "crates/gv-assets/src/reload.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
           "name": "Native integrations",
           "status": "done",
           "paths": [
@@ -2096,10 +2114,10 @@
     }
   ],
   "roadmap": {
-    "total": 1389,
-    "done": 287,
+    "total": 1394,
+    "done": 293,
     "partial": 82,
-    "productionTotal": 1223,
+    "productionTotal": 1226,
     "areas": [
       {
         "name": "Rendering",
@@ -2145,8 +2163,8 @@
       },
       {
         "name": "Assets",
-        "total": 76,
-        "done": 11,
+        "total": 78,
+        "done": 14,
         "partial": 5,
         "groups": 3
       },
@@ -2180,8 +2198,8 @@
       },
       {
         "name": "Performance",
-        "total": 75,
-        "done": 1,
+        "total": 76,
+        "done": 2,
         "partial": 0,
         "groups": 3
       },
@@ -2220,42 +2238,42 @@
   },
   "commits": [
     {
-      "hash": "1c977ce",
+      "hash": "1c977cee",
       "subject": "Report frame graph GPU memory usage",
       "date": "2026-12-24T19:45:39+05:30"
     },
     {
-      "hash": "cf6e752",
+      "hash": "cf6e7520",
       "subject": "Bound streamed mesh upload and scene memory",
       "date": "2026-12-24T18:35:20+05:30"
     },
     {
-      "hash": "2c12d26",
+      "hash": "2c12d26a",
       "subject": "Bound scene cache memory and report evictions",
       "date": "2026-12-24T17:31:03+05:30"
     },
     {
-      "hash": "901331e",
+      "hash": "901331e1",
       "subject": "Add scene memory budget diagnostics",
       "date": "2026-12-24T16:02:12+05:30"
     },
     {
-      "hash": "40432f1",
+      "hash": "40432f14",
       "subject": "Improve bounded world scene synchronization",
       "date": "2026-12-24T15:02:08+05:30"
     },
     {
-      "hash": "e5e0248",
+      "hash": "e5e02488",
       "subject": "Optimize open-world streaming and foliage updates",
       "date": "2026-12-24T13:57:02+05:30"
     },
     {
-      "hash": "a1af6ce",
+      "hash": "a1af6cee",
       "subject": "Skip unchanged streamed foliage uploads",
       "date": "2026-12-24T12:56:22+05:30"
     },
     {
-      "hash": "e10cfe9",
+      "hash": "e10cfe99",
       "subject": "Require asset alpha modes in renderer package",
       "date": "2026-12-24T12:49:26+05:30"
     }
@@ -4516,6 +4534,14 @@
           "status": "partial"
         },
         {
+          "name": "Asset cache LRU eviction and budget trim benchmark",
+          "status": "done"
+        },
+        {
+          "name": "Budget-aware hot reload admission",
+          "status": "done"
+        },
+        {
           "name": "Asset priority queues",
           "status": "done"
         },
@@ -4565,7 +4591,7 @@
         },
         {
           "name": "Asset cache eviction",
-          "status": "planned"
+          "status": "done"
         },
         {
           "name": "Asset platform variants",
@@ -7398,6 +7424,10 @@
           "status": "done"
         },
         {
+          "name": "Format-derived frame attachment budget estimates",
+          "status": "done"
+        },
+        {
           "name": "Audio allocation accounting",
           "status": "planned"
         },
@@ -7436,7 +7466,7 @@
       ]
     }
   ],
-  "branch": "main",
+  "branch": "unknown",
   "dirty": false,
-  "head": "1c977ce"
+  "head": "1c977cee"
 }

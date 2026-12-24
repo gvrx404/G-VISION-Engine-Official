@@ -1,7 +1,7 @@
 //! Coordinate file changes, dependency loading and atomic cache updates.
 use crate::{
     async_pack::AsyncPackLoader,
-    cache::AssetCache,
+    cache::{AssetCache, AssetLoadReport},
     dependencies::{DependencyGraph, DependencyLoader, DependencyProgress},
     AssetId,
 };
@@ -17,6 +17,7 @@ pub struct ReloadController {
     published_request: Option<ReloadRequest>,
     last_error: Option<String>,
     last_changed: Option<usize>,
+    last_load_report: Option<AssetLoadReport>,
     observed_graph_revision: Option<u64>,
     observed_root_signature: Option<(AssetId, u64)>,
     stopping: bool,
@@ -53,6 +54,7 @@ impl ReloadController {
             published_request: None,
             last_error: None,
             last_changed: None,
+            last_load_report: None,
             observed_graph_revision: None,
             observed_root_signature: None,
             stopping: false,
@@ -92,6 +94,11 @@ impl ReloadController {
     /// None means no load has been published yet.
     pub fn last_changed(&self) -> Option<usize> {
         self.last_changed
+    }
+
+    /// Snapshot from the most recently published cache load.
+    pub fn last_load_report(&self) -> Option<AssetLoadReport> {
+        self.last_load_report
     }
 
     pub fn status(&self) -> ReloadStatus {
@@ -160,10 +167,14 @@ impl ReloadController {
             if self.dirty {
                 return None;
             }
-            let applied = cache.apply_load_if_changed(result);
+            let applied = graph.load_order(request.root).map_err(|error| format!("{error:?}")).and_then(|ids| {
+                let protected = ids.into_iter().collect();
+                cache.apply_load_with_lru_eviction(result, &protected)
+            });
             match &applied {
-                Ok(changed) => {
-                    self.last_changed = Some(*changed);
+                Ok(report) => {
+                    self.last_changed = Some(report.changed_entries);
+                    self.last_load_report = Some(*report);
                     self.published_request = completed_request;
                     self.last_error = None;
                 }

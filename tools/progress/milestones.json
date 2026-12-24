@@ -25,6 +25,7 @@
     ]},
     {"name":"Rendering","items":[
       {"name":"Forward renderer","status":"done","paths":["crates/gv-render-wgpu/src/forward.rs"]},
+      {"name":"Format-derived frame attachment budget estimates","status":"done","paths":["crates/gv-render-wgpu/src/transient_textures.rs","crates/gv-render-wgpu/src/forward.rs"]},
       {"name":"HDR and tone mapping","status":"done","paths":["crates/gv-render-wgpu/src/post.wgsl"]},
       {"name":"Interactive Jolt character viewport","status":"done","paths":["crates/gv-render-wgpu/examples/character_view.rs","docs/GAMEPLAY_COLLISION.md"]},
       {"name":"Textured island with shared Jolt collision mesh","status":"done","paths":["crates/gv-render-wgpu/examples/character_support/island.rs","crates/gv-render-wgpu/examples/character_view.rs"]},
@@ -173,6 +174,7 @@
     ]},
     {"name":"Production","items":[
       {"name":"Asset cooking","status":"done","paths":["crates/gv-assets/src/pack.rs"]},
+      {"name":"Budget-aware hot reload admission","status":"done","paths":["crates/gv-assets/src/cache.rs","crates/gv-assets/src/reload.rs"]},
       {"name":"Native integrations","status":"done","paths":["docs/NATIVE_INTEGRATIONS.md"]},
       {"name":"CI checks","status":"partial","paths":[".github/workflows/ci.yml"]},
       {"name":"World streaming","status":"planned","paths":[]},

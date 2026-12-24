@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="9146" viewBox="0 0 1000 9146" role="img" aria-label="G-VISION milestone progress"><rect width="1000" height="9146" rx="14" fill="#000000"/><g font-family="Segoe UI,Arial,sans-serif">
 <text x="28" y="34" fill="#a8a8a8" font-size="12" font-weight="700" text-anchor="start">G-VISION / ENGINE PROGRESS</text>
 <text x="28" y="72" fill="#ffffff" font-size="31" font-weight="700" text-anchor="start">Development status</text>
-<text x="972" y="72" fill="#ffffff" font-size="34" font-weight="700" text-anchor="end">20.7%</text>
+<text x="972" y="72" fill="#ffffff" font-size="34" font-weight="700" text-anchor="end">21.0%</text>
 <rect x="28" y="90" width="944" height="8" rx="4" fill="#292929"/>
-<rect x="28" y="90" width="195.4" height="8" rx="4" fill="#30c96b"/>
-<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">287/1389 complete · 82 partial · 1020 planned</text>
+<rect x="28" y="90" width="198.2" height="8" rx="4" fill="#30c96b"/>
+<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">293/1394 complete · 82 partial · 1019 planned</text>
 <text x="28" y="164" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Prototype milestones</text>
 <circle cx="720" cy="159" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="730" y="164" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Done</text>
@@ -66,37 +66,40 @@
 <text x="58" y="927" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Asset records</text>
 <rect x="348" y="182" width="304" height="5112" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="362" y="205" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Rendering</text>
-<text x="362" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">10/13 complete</text>
+<text x="362" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">11/14 complete</text>
 <circle cx="366" cy="251" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="378" y="255" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Forward renderer</text>
 <circle cx="366" cy="279" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="283" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">HDR and tone mapping</text>
-<circle cx="366" cy="307" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="311" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Interactive Jolt character</text>
-<text x="378" y="327" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">viewport</text>
+<text x="378" y="283" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Format-derived frame</text>
+<text x="378" y="299" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">attachment budget estimates</text>
+<circle cx="366" cy="323" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="327" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">HDR and tone mapping</text>
 <circle cx="366" cy="351" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="355" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Textured island with shared</text>
-<text x="378" y="371" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Jolt collision mesh</text>
+<text x="378" y="355" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Interactive Jolt character</text>
+<text x="378" y="371" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">viewport</text>
 <circle cx="366" cy="395" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="399" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Animated island water surface</text>
-<circle cx="366" cy="423" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="427" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Procedural atmosphere and</text>
-<text x="378" y="443" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">island lighting</text>
+<text x="378" y="399" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Textured island with shared</text>
+<text x="378" y="415" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Jolt collision mesh</text>
+<circle cx="366" cy="439" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="443" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Animated island water surface</text>
 <circle cx="366" cy="467" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="471" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Reusable procedural surface</text>
-<text x="378" y="487" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">maps</text>
-<circle cx="366" cy="511" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
-<text x="378" y="515" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">GPU viewport in Studio</text>
-<circle cx="366" cy="539" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
-<text x="378" y="543" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Production PBR</text>
-<circle cx="366" cy="567" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="571" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Mesh import</text>
-<circle cx="366" cy="595" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="599" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Normal map decoding</text>
-<circle cx="366" cy="623" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="627" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Ambient occlusion inputs</text>
-<circle cx="366" cy="651" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
-<text x="378" y="655" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Material parameter blocks</text>
+<text x="378" y="471" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Procedural atmosphere and</text>
+<text x="378" y="487" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">island lighting</text>
+<circle cx="366" cy="511" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="515" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Reusable procedural surface</text>
+<text x="378" y="531" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">maps</text>
+<circle cx="366" cy="555" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="559" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">GPU viewport in Studio</text>
+<circle cx="366" cy="583" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="587" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Production PBR</text>
+<circle cx="366" cy="611" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="615" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Mesh import</text>
+<circle cx="366" cy="639" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="643" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Normal map decoding</text>
+<circle cx="366" cy="667" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="671" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Ambient occlusion inputs</text>
+<circle cx="366" cy="695" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="699" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Material parameter blocks</text>
 <rect x="668" y="182" width="304" height="5112" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="682" y="205" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Simulation</text>
 <text x="682" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">110/117 complete</text>
@@ -473,18 +476,21 @@
 <text x="378" y="5467" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Production multiplayer</text>
 <rect x="668" y="5310" width="304" height="260" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="682" y="5333" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Production</text>
-<text x="682" y="5358" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">2/5 complete</text>
+<text x="682" y="5358" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">3/6 complete</text>
 <circle cx="686" cy="5379" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="698" y="5383" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Asset cooking</text>
 <circle cx="686" cy="5407" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="698" y="5411" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Native integrations</text>
-<circle cx="686" cy="5435" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
-<text x="698" y="5439" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">CI checks</text>
-<circle cx="686" cy="5463" r="4" fill="#101010" stroke="#666666" stroke-width="1"/>
-<text x="698" y="5467" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World streaming</text>
-<circle cx="686" cy="5491" r="4" fill="#101010" stroke="#666666" stroke-width="1"/>
-<text x="698" y="5495" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Release packaging</text>
-<text x="28" y="5604" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Production roadmap · 1223 deliverables</text>
+<text x="698" y="5411" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Budget-aware hot reload</text>
+<text x="698" y="5427" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">admission</text>
+<circle cx="686" cy="5451" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="5455" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Native integrations</text>
+<circle cx="686" cy="5479" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="698" y="5483" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">CI checks</text>
+<circle cx="686" cy="5507" r="4" fill="#101010" stroke="#666666" stroke-width="1"/>
+<text x="698" y="5511" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World streaming</text>
+<circle cx="686" cy="5535" r="4" fill="#101010" stroke="#666666" stroke-width="1"/>
+<text x="698" y="5539" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Release packaging</text>
+<text x="28" y="5604" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Production roadmap · 1226 deliverables</text>
 <rect x="28" y="5620" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="42" y="5640" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Rendering</text>
 <text x="42" y="5663" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">52/219 complete</text>
@@ -517,9 +523,9 @@
 <rect x="682" y="5746" width="0.0" height="4" rx="2" fill="#30c96b"/>
 <rect x="28" y="5768" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="42" y="5788" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Assets</text>
-<text x="42" y="5811" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">11/76 complete</text>
+<text x="42" y="5811" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">14/78 complete</text>
 <rect x="42" y="5820" width="276" height="4" rx="2" fill="#303030"/>
-<rect x="42" y="5820" width="39.9" height="4" rx="2" fill="#30c96b"/>
+<rect x="42" y="5820" width="49.5" height="4" rx="2" fill="#30c96b"/>
 <rect x="348" y="5768" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="362" y="5788" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Studio</text>
 <text x="362" y="5811" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">15/55 complete</text>
@@ -542,9 +548,9 @@
 <rect x="362" y="5894" width="0.0" height="4" rx="2" fill="#30c96b"/>
 <rect x="668" y="5842" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="682" y="5862" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Performance</text>
-<text x="682" y="5885" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">1/75 complete</text>
+<text x="682" y="5885" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">2/76 complete</text>
 <rect x="682" y="5894" width="276" height="4" rx="2" fill="#303030"/>
-<rect x="682" y="5894" width="3.7" height="4" rx="2" fill="#30c96b"/>
+<rect x="682" y="5894" width="7.3" height="4" rx="2" fill="#30c96b"/>
 <rect x="28" y="5916" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="42" y="5936" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Production</text>
 <text x="42" y="5959" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">7/149 complete</text>
@@ -1147,5 +1153,5 @@
 <circle cx="366" cy="9051" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="378" y="9055" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Procedural terrain detail</text>
 <text x="378" y="9071" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">texture in World View</text>
-<text x="28" y="9130" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision 1c977ce · Repository milestones</text>
+<text x="28" y="9130" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision 1c977cee · Repository milestones</text>
 </g></svg>

@@ -1,0 +1,12 @@
+{
+  "os": "Windows 11",
+  "cpu": "AMD Ryzen 5 7600X",
+  "gpu": "NVIDIA GeForce RTX 3050",
+  "profile": "release",
+  "command": "cargo run --locked --release -p gv-render-wgpu --example transient_buffers",
+  "workload": "transient-reuse-32-v1",
+  "prepares": 10000,
+  "slots": 2,
+  "elapsed_ms": 7.1193,
+  "scope": "Pool descriptor reuse only; excludes frame rendering and GPU driver allocation overhead."
+}

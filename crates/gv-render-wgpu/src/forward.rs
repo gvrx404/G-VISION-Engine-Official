@@ -13,7 +13,7 @@ use crate::shadow_atlas::LocalShadowAtlas;
 use crate::shadow_cascades::{CascadeReceiver, CascadeShadowMap};
 use crate::sky::Sky;
 use crate::temporal_aa::{TemporalAA, TemporalConfig, TemporalTargets};
-use crate::transient_textures::{TextureClass, TransientTextures};
+use crate::transient_textures::{texture_bytes, texture_class_bytes, TextureClass, TransientTextures};
 use crate::underwater::{Underwater, UnderwaterConfig};
 use crate::volumetric_clouds::{CloudConfig, VolumetricClouds};
 use crate::volumetric_fog::{FogConfig, VolumetricFog};
@@ -646,7 +646,12 @@ struct Attachments {
 
 // Only the frame graph's HDR and depth attachments are counted here.
 fn attachment_bytes(width: u32, height: u32) -> Option<u64> {
-    u64::from(width).checked_mul(u64::from(height))?.checked_mul(12)
+    let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
+    texture_bytes(&[
+        TextureClass { width, height, format: HDR, usage },
+        TextureClass { width, height, format: DEPTH, usage },
+    ])
+    .ok()
 }
 
 impl Attachments {
@@ -663,11 +668,16 @@ impl Attachments {
         if width.min(height) == 0 || width.max(height) > device.limits().max_texture_dimension_2d {
             return Err(GpuError::Frame("unsupported surface size"));
         }
+        let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC;
+        let classes =
+            [TextureClass { width, height, format: HDR, usage }, TextureClass { width, height, format: DEPTH, usage }];
+        let hdr_bytes = texture_class_bytes(classes[0]).map_err(|_| GpuError::Frame("HDR attachment size overflow"))?;
+        let depth_bytes =
+            texture_class_bytes(classes[1]).map_err(|_| GpuError::Frame("depth attachment size overflow"))?;
         let mut graph = FrameGraph::default();
         let shadow = graph.resource(ResourceDesc { bytes: 0, class: 0 }, true);
-        let pixels = u64::from(width) * u64::from(height);
-        let hdr_id = graph.resource(ResourceDesc { bytes: pixels * 8, class: 0 }, false);
-        let depth_id = graph.resource(ResourceDesc { bytes: pixels * 4, class: 1 }, false);
+        let hdr_id = graph.resource(ResourceDesc { bytes: hdr_bytes, class: 0 }, false);
+        let depth_id = graph.resource(ResourceDesc { bytes: depth_bytes, class: 1 }, false);
         let output = graph.resource(ResourceDesc { bytes: 0, class: 0 }, true);
         graph.pass(&[shadow], &[hdr_id, depth_id]);
         // The sprite pass loads the existing HDR attachment and samples depth.
@@ -676,9 +686,6 @@ impl Attachments {
         let compiled = graph
             .compile_for_outputs_and_passes(&[output], &[sprites_pass])
             .map_err(|_| GpuError::Frame("invalid attachment graph"))?;
-        let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_SRC;
-        let classes =
-            [TextureClass { width, height, format: HDR, usage }, TextureClass { width, height, format: DEPTH, usage }];
         let mut textures = TransientTextures::default();
         match budget {
             Some(limit) => textures.prepare_with_budget(device, &compiled, &classes, limit),

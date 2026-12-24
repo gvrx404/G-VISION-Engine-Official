@@ -11,8 +11,10 @@ pub struct AssetCacheStats {
     pub resident_bytes: usize,
     pub pinned_resident_bytes: usize,
     pub retired_bytes: usize,
+    pub total_payload_bytes: usize,
     pub resident_budget: usize,
     pub total_budget: Option<usize>,
+    pub over_budget_bytes: usize,
     pub generation: u64,
 }
 
@@ -33,6 +35,14 @@ pub struct AssetTrim {
     pub retired_bytes: usize,
     /// Bytes still over either limit after all eligible entries were evicted.
     pub over_budget: usize,
+}
+
+/// Outcome and memory snapshot for a dependency load admitted with LRU eviction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AssetLoadReport {
+    pub evicted_entries: usize,
+    pub changed_entries: usize,
+    pub stats: AssetCacheStats,
 }
 
 /// An acquired payload and its asset identifier.
@@ -138,6 +148,10 @@ impl AssetCache {
     }
 
     pub fn stats(&self) -> AssetCacheStats {
+        let retired_bytes = self.retired_bytes();
+        let total_payload_bytes = self.bytes.saturating_add(retired_bytes);
+        let resident_over = self.bytes.saturating_sub(self.budget);
+        let total_over = self.total_budget.map_or(0, |total| total_payload_bytes.saturating_sub(total));
         AssetCacheStats {
             resident_bytes: self.bytes,
             pinned_resident_bytes: self
@@ -145,16 +159,21 @@ impl AssetCache {
                 .values()
                 .filter(|data| Arc::strong_count(data) > 1)
                 .fold(0usize, |sum, data| sum.saturating_add(data.len())),
-            retired_bytes: self.retired_bytes(),
+            retired_bytes,
+            total_payload_bytes,
             resident_budget: self.budget,
             total_budget: self.total_budget,
+            over_budget_bytes: resident_over.max(total_over),
             generation: self.generation,
         }
     }
 
-    /// Bytes held by replaced allocations, including weak allocations awaiting collection.
+    /// Bytes held by replaced allocations that still have external strong handles.
     pub fn retired_bytes(&self) -> usize {
-        self.retired.iter().fold(0usize, |sum, (_, len)| sum.saturating_add(*len))
+        self.retired
+            .iter()
+            .filter(|(data, _)| data.strong_count() != 0)
+            .fold(0usize, |sum, (_, len)| sum.saturating_add(*len))
     }
 
     /// Release bookkeeping and allocations whose external handles have been dropped.
@@ -329,6 +348,93 @@ impl AssetCache {
             }
             crate::dependencies::DependencyLoad::Failed(id, outcome) => Err(format!("Asset {id} failed: {outcome:?}")),
         }
+    }
+
+    /// Apply a completed dependency load while evicting eligible entries to fit.
+    /// Failed loads and batches that cannot fit leave resident entries unchanged.
+    pub fn apply_load_with_lru_eviction(
+        &mut self,
+        load: crate::dependencies::DependencyLoad,
+        protected: &std::collections::HashSet<AssetId>,
+    ) -> Result<AssetLoadReport, String> {
+        match load {
+            crate::dependencies::DependencyLoad::Complete(batch) => {
+                self.replace_batch_with_lru_eviction(batch, protected).map_err(str::to_owned)
+            }
+            crate::dependencies::DependencyLoad::Failed(id, outcome) => Err(format!("Asset {id} failed: {outcome:?}")),
+        }
+    }
+
+    /// Admit a batch by evicting least-recently-used unpinned entries as needed.
+    /// Protected IDs are preserved. If the batch cannot fit, no resident entry is removed.
+    pub fn replace_batch_with_lru_eviction(
+        &mut self,
+        mut batch: HashMap<AssetId, Vec<u8>>,
+        protected: &std::collections::HashSet<AssetId>,
+    ) -> Result<AssetLoadReport, &'static str> {
+        // Reload batches commonly contain unchanged dependencies. Preserve their
+        // resident allocations and external handles instead of charging the
+        // total budget for duplicate old/new payloads.
+        batch.retain(|id, data| self.entries.get(id).is_none_or(|old| old.as_ref() != data.as_slice()));
+        let changed_entries = batch.len();
+        if batch.is_empty() {
+            return Ok(AssetLoadReport { evicted_entries: 0, changed_entries: 0, stats: self.stats() });
+        }
+        self.collect_retired();
+
+        let mut resident_after = self.bytes;
+        let mut replaced_pinned_bytes = 0usize;
+        for (&id, data) in &batch {
+            if let Some(old) = self.entries.get(&id) {
+                resident_after = resident_after.checked_sub(old.len()).ok_or("Asset cache size underflow")?;
+                if Arc::strong_count(old) > 1 {
+                    replaced_pinned_bytes =
+                        replaced_pinned_bytes.checked_add(old.len()).ok_or("Asset cache size overflow")?;
+                }
+            }
+            resident_after = resident_after.checked_add(data.len()).ok_or("Asset cache size overflow")?;
+        }
+
+        let retired_after =
+            self.retired_bytes().checked_add(replaced_pinned_bytes).ok_or("Asset cache size overflow")?;
+        if self.total_budget.is_some_and(|total| retired_after > total) {
+            return Err("Asset cache total budget exceeded");
+        }
+        let resident_limit =
+            self.total_budget.map_or(self.budget, |total| self.budget.min(total.saturating_sub(retired_after)));
+        let mut candidates: Vec<_> = self
+            .entries
+            .iter()
+            .filter(|(id, data)| !batch.contains_key(id) && !protected.contains(id) && Arc::strong_count(data) == 1)
+            .map(|(&id, data)| (self.last_used.get(&id).copied().unwrap_or(0), id, data.len()))
+            .collect();
+        candidates.sort_unstable_by_key(|&(age, id, _)| (age, id));
+
+        let mut victim_ids = Vec::new();
+        for (_, id, bytes) in candidates {
+            if resident_after <= resident_limit {
+                break;
+            }
+            resident_after = resident_after.saturating_sub(bytes);
+            victim_ids.push(id);
+        }
+        if resident_after > resident_limit {
+            return if resident_after > self.budget {
+                Err("Asset cache budget exceeded")
+            } else {
+                Err("Asset cache total budget exceeded")
+            };
+        }
+        self.generation.checked_add(1).ok_or("Asset cache generation exhausted")?;
+
+        for id in &victim_ids {
+            if let Some(data) = self.entries.remove(id) {
+                self.bytes = self.bytes.saturating_sub(data.len());
+                self.last_used.remove(id);
+            }
+        }
+        self.replace_batch(batch)?;
+        Ok(AssetLoadReport { evicted_entries: victim_ids.len(), changed_entries, stats: self.stats() })
     }
 
     /// Commit only changed payloads. Equal bytes preserve handles and do not
