@@ -424,7 +424,11 @@ fn evaluate_mesh(s: Surface, front: bool) -> MeshEvaluation {
 
 @fragment fn mesh_fs(s: Surface, @builtin(front_facing) front:bool) -> GeometryOutput {
     let mesh = evaluate_mesh(s, front);
-    let alpha = select(1., mesh.alpha, s.alpha.y < 0.);
-    return GeometryOutput(vec4f(mesh.color, alpha),
+    return GeometryOutput(vec4f(mesh.color, 1.),
         encode_surface(mesh.normal, mesh.roughness, mesh.metallic), surface_motion(s, s.local));
+}
+
+@fragment fn mesh_transparent_fs(s: Surface, @builtin(front_facing) front:bool) -> @location(0) vec4f {
+    let mesh = evaluate_mesh(s, front);
+    return vec4f(mesh.color, mesh.alpha);
 }

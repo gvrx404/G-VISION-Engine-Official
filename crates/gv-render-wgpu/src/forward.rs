@@ -305,6 +305,7 @@ struct MeshBatchDraw {
     transparent: bool,
     vertex_range: std::ops::Range<usize>,
     color: BindGroup,
+    transparent_color: BindGroup,
     shadow: BindGroup,
 }
 
@@ -435,13 +436,15 @@ enum Stage {
     Sprites,
     Tonemap,
     Mesh,
+    TransparentMesh,
     MeshShadow,
     Billboard,
 }
 
 fn pipeline(gpu: &GpuContext, source: &str, format: TextureFormat, stage: Stage) -> Result<RenderPipeline, GpuError> {
     let sprites = stage == Stage::Sprites;
-    let mesh = matches!(stage, Stage::Mesh | Stage::MeshShadow);
+    let mesh = matches!(stage, Stage::Mesh | Stage::TransparentMesh | Stage::MeshShadow);
+    let transparent_mesh = stage == Stage::TransparentMesh;
     let geometry = matches!(stage, Stage::Opaque | Stage::Shadow | Stage::Mesh | Stage::MeshShadow | Stage::Billboard);
     let label = match stage {
         Stage::Shadow => "shadow",
@@ -449,6 +452,7 @@ fn pipeline(gpu: &GpuContext, source: &str, format: TextureFormat, stage: Stage)
         Stage::Sprites => "sprites",
         Stage::Tonemap => "tonemap",
         Stage::Mesh => "mesh",
+        Stage::TransparentMesh => "transparent mesh",
         Stage::MeshShadow => "mesh shadow",
         Stage::Billboard => "box billboard",
     };
@@ -481,7 +485,7 @@ fn pipeline(gpu: &GpuContext, source: &str, format: TextureFormat, stage: Stage)
     if sprites {
         target.blend = Some(BlendState::ALPHA_BLENDING)
     }
-    if stage == Stage::Mesh {
+    if transparent_mesh {
         target.blend = Some(BlendState::ALPHA_BLENDING)
     }
     let color_targets = [Some(target), Some(ColorTargetState::from(HDR)), Some(ColorTargetState::from(HDR))];
@@ -492,13 +496,13 @@ fn pipeline(gpu: &GpuContext, source: &str, format: TextureFormat, stage: Stage)
             module: &module,
             entry_point: Some(match stage {
                 Stage::Shadow => "shadow",
-                Stage::Mesh => "mesh_vs",
+                Stage::Mesh | Stage::TransparentMesh => "mesh_vs",
                 Stage::MeshShadow => "mesh_shadow",
                 Stage::Billboard => "billboard",
                 _ => "vs",
             }),
             compilation_options: Default::default(),
-            buffers: if stage == Stage::Mesh {
+            buffers: if matches!(stage, Stage::Mesh | Stage::TransparentMesh) {
                 &mesh_layout
             } else if stage == Stage::MeshShadow {
                 &mesh_layout[..1]
@@ -511,10 +515,10 @@ fn pipeline(gpu: &GpuContext, source: &str, format: TextureFormat, stage: Stage)
             },
         },
         primitive: PrimitiveState { cull_mode: (!mesh).then_some(Face::Back), ..Default::default() },
-        depth_stencil: geometry.then_some(DepthStencilState {
+        depth_stencil: (geometry || transparent_mesh).then_some(DepthStencilState {
             format: DEPTH,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(CompareFunction::Less),
+            depth_write_enabled: Some(!transparent_mesh),
+            depth_compare: Some(if transparent_mesh { CompareFunction::LessEqual } else { CompareFunction::Less }),
             stencil: Default::default(),
             bias: Default::default(),
         }),
@@ -524,12 +528,15 @@ fn pipeline(gpu: &GpuContext, source: &str, format: TextureFormat, stage: Stage)
             entry_point: Some(match stage {
                 Stage::Opaque | Stage::Billboard => "box_fs",
                 Stage::Mesh => "mesh_fs",
+                Stage::TransparentMesh => "mesh_transparent_fs",
                 Stage::MeshShadow => "mesh_shadow_fs",
                 _ => "fs",
             }),
             compilation_options: Default::default(),
             targets: if stage == Stage::MeshShadow {
                 &[]
+            } else if transparent_mesh {
+                &color_targets[..1]
             } else if matches!(stage, Stage::Opaque | Stage::Mesh | Stage::Billboard) {
                 &color_targets
             } else {
@@ -1278,13 +1285,16 @@ pub struct ForwardRenderer {
     visible_count: u32,
     shadow_count: u32,
     mesh: RenderPipeline,
+    transparent_mesh: RenderPipeline,
     mesh_shadow: RenderPipeline,
     mesh_scene: BindGroup,
     mesh_sun: BindGroup,
+    transparent_mesh_scene: BindGroup,
+    transparent_mesh_sun: BindGroup,
     mesh_shadow_camera: BindGroup,
     mesh_buffers: Option<MeshBatch>,
-    indexed_materials: Option<(MaterialTable, BindGroup, BindGroup)>,
-    virtual_material: Option<(crate::virtual_texture::VirtualTexture, BindGroup, BindGroup)>,
+    indexed_materials: Option<(MaterialTable, BindGroup, BindGroup, BindGroup)>,
+    virtual_material: Option<(crate::virtual_texture::VirtualTexture, BindGroup, BindGroup, BindGroup)>,
     virtual_feedback: Option<crate::virtual_feedback::VirtualFeedback>,
     white_texture: MeshTexture,
     neutral_mr_texture: MeshTexture,
@@ -1537,12 +1547,14 @@ impl ForwardRenderer {
         let clouds = VolumetricClouds::new(&gpu, HDR, &targets.depth, targets.size)?;
         let scene = bind(&gpu.device, 0, &opaque, camera.as_entire_binding())?;
         let mesh = pipeline(&gpu, SCENE, HDR, Stage::Mesh)?;
+        let transparent_mesh = pipeline(&gpu, SCENE, HDR, Stage::TransparentMesh)?;
         let mesh_shadow = pipeline(&gpu, SCENE, HDR, Stage::MeshShadow)?;
         let cascades = ForwardCascades::new(&gpu, None, 0., &shadow, &mesh_shadow)?;
         let spot_shadow = ForwardSpotShadow::new(&gpu, &shadow, &mesh_shadow)?;
         let point_shadows = PointShadows::new(&gpu, None, &[], &[], &shadow, &mesh_shadow)?;
         let environment = EnvironmentLighting::new(&gpu, None, 1.)?;
         let mesh_scene = bind(&gpu.device, 0, &mesh, camera.as_entire_binding())?;
+        let transparent_mesh_scene = bind(&gpu.device, 0, &transparent_mesh, camera.as_entire_binding())?;
         let clustered_lights = ClusteredLights::new(&gpu, None, Vec::new())?;
         let foliage_lighting = foliage_lighting_binding(
             &gpu.device,
@@ -1562,6 +1574,13 @@ impl ForwardRenderer {
         let mesh_sun = clustered_lights.bind(
             &gpu,
             &mesh,
+            &sun_depth,
+            &cascades.receiver,
+            (&spot_shadow, &point_shadows, &environment),
+        );
+        let transparent_mesh_sun = clustered_lights.bind(
+            &gpu,
+            &transparent_mesh,
             &sun_depth,
             &cascades.receiver,
             (&spot_shadow, &point_shadows, &environment),
@@ -1648,9 +1667,12 @@ impl ForwardRenderer {
             visible_count: 0,
             shadow_count: 0,
             mesh,
+            transparent_mesh,
             mesh_shadow,
             mesh_scene,
             mesh_sun,
+            transparent_mesh_scene,
+            transparent_mesh_sun,
             mesh_shadow_camera,
             mesh_buffers: None,
             indexed_materials: None,
@@ -2126,6 +2148,13 @@ impl ForwardRenderer {
                 &self.cascades.receiver,
                 (&self.spot_shadow, &self.point_shadows, &self.environment),
             );
+            self.transparent_mesh_sun = clusters.bind(
+                &self.gpu,
+                &self.transparent_mesh,
+                &self.sun_depth,
+                &self.cascades.receiver,
+                (&self.spot_shadow, &self.point_shadows, &self.environment),
+            );
             self.box_lighting_dirty = true;
             self.clustered_lights = clusters;
             self.refresh_foliage_lighting();
@@ -2532,9 +2561,17 @@ impl ForwardRenderer {
             &self.cascades.receiver,
             (&self.spot_shadow, &self.point_shadows, &environment),
         );
+        let transparent_binding = self.clustered_lights.bind(
+            &self.gpu,
+            &self.transparent_mesh,
+            &self.sun_depth,
+            &self.cascades.receiver,
+            (&self.spot_shadow, &self.point_shadows, &environment),
+        );
         self.environment = environment;
         self.refresh_foliage_lighting();
         self.mesh_sun = binding;
+        self.transparent_mesh_sun = transparent_binding;
         self.box_lighting_dirty = true;
         Ok(())
     }
@@ -2547,6 +2584,13 @@ impl ForwardRenderer {
         self.mesh_sun = self.clustered_lights.bind(
             &self.gpu,
             &self.mesh,
+            &self.sun_depth,
+            &self.cascades.receiver,
+            (&self.spot_shadow, &self.point_shadows, &self.environment),
+        );
+        self.transparent_mesh_sun = self.clustered_lights.bind(
+            &self.gpu,
+            &self.transparent_mesh,
             &self.sun_depth,
             &self.cascades.receiver,
             (&self.spot_shadow, &self.point_shadows, &self.environment),
@@ -2664,11 +2708,19 @@ impl ForwardRenderer {
             &self.cascades.receiver,
             (&self.spot_shadow, &points, &self.environment),
         );
+        let transparent_binding = clusters.bind(
+            &self.gpu,
+            &self.transparent_mesh,
+            &self.sun_depth,
+            &self.cascades.receiver,
+            (&self.spot_shadow, &points, &self.environment),
+        );
         self.temporal_aa.scene_changed();
         self.point_shadows = points;
         self.clustered_lights = clusters;
         self.refresh_foliage_lighting();
         self.mesh_sun = binding;
+        self.transparent_mesh_sun = transparent_binding;
         self.box_lighting_dirty = true;
         Ok(())
     }
@@ -2721,9 +2773,17 @@ impl ForwardRenderer {
             &self.cascades.receiver,
             (&self.spot_shadow, &points, &self.environment),
         );
+        let transparent_binding = self.clustered_lights.bind(
+            &self.gpu,
+            &self.transparent_mesh,
+            &self.sun_depth,
+            &self.cascades.receiver,
+            (&self.spot_shadow, &points, &self.environment),
+        );
         self.point_shadows = points;
         self.refresh_foliage_lighting();
         self.mesh_sun = binding;
+        self.transparent_mesh_sun = transparent_binding;
         self.box_lighting_dirty = true;
         Ok(())
     }
@@ -2770,6 +2830,13 @@ impl ForwardRenderer {
             &cascades.receiver,
             (&self.spot_shadow, &self.point_shadows, &self.environment),
         );
+        let transparent_mesh_sun = self.clustered_lights.bind(
+            &self.gpu,
+            &self.transparent_mesh,
+            &self.sun_depth,
+            &cascades.receiver,
+            (&self.spot_shadow, &self.point_shadows, &self.environment),
+        );
         if let Some(lod) = &mut self.box_lod {
             lod.sun = self.clustered_lights.bind(
                 &self.gpu,
@@ -2791,6 +2858,7 @@ impl ForwardRenderer {
         self.cascades = cascades;
         self.sun_read = sun_read;
         self.mesh_sun = mesh_sun;
+        self.transparent_mesh_sun = transparent_mesh_sun;
         self.box_lighting_dirty = true;
         self.shadow_map_key = None;
         self.spot_shadow.dirty = true;
@@ -3014,8 +3082,10 @@ impl ForwardRenderer {
             self.scene_source.clone()
         };
         let mesh = pipeline(&self.gpu, &source, HDR, Stage::Mesh)?;
+        let transparent_mesh = pipeline(&self.gpu, &source, HDR, Stage::TransparentMesh)?;
         let shadow = pipeline(&self.gpu, &source, HDR, Stage::MeshShadow)?;
         let scene = bind(&self.gpu.device, 0, &mesh, self.camera.as_entire_binding())?;
+        let transparent_scene = bind(&self.gpu.device, 0, &transparent_mesh, self.camera.as_entire_binding())?;
         let shadow_camera = bind(&self.gpu.device, 0, &shadow, self.camera.as_entire_binding())?;
         let sun = self.clustered_lights.bind(
             &self.gpu,
@@ -3024,18 +3094,30 @@ impl ForwardRenderer {
             &self.cascades.receiver,
             (&self.spot_shadow, &self.point_shadows, &self.environment),
         );
+        let transparent_sun = self.clustered_lights.bind(
+            &self.gpu,
+            &transparent_mesh,
+            &self.sun_depth,
+            &self.cascades.receiver,
+            (&self.spot_shadow, &self.point_shadows, &self.environment),
+        );
         let virtual_material = texture.map(|texture| {
             let color = texture.bind_at(&self.gpu.device, &mesh.get_bind_group_layout(3), feedback.as_ref());
+            let transparent_color =
+                texture.bind_at(&self.gpu.device, &transparent_mesh.get_bind_group_layout(3), feedback.as_ref());
             let depth = texture.bind_at(&self.gpu.device, &shadow.get_bind_group_layout(3), None);
-            (texture, color, depth)
+            (texture, color, depth, transparent_color)
         });
         self.mesh = mesh;
+        self.transparent_mesh = transparent_mesh;
         self.mesh_shadow = shadow;
         self.cascades.rebind(&self.gpu, &self.shadow, &self.mesh_shadow)?;
         self.spot_shadow.rebind(&self.gpu, &self.shadow, &self.mesh_shadow)?;
         self.point_shadows.rebind(&self.gpu, &self.shadow, &self.mesh_shadow)?;
         self.mesh_scene = scene;
         self.mesh_sun = sun;
+        self.transparent_mesh_scene = transparent_scene;
+        self.transparent_mesh_sun = transparent_sun;
         self.mesh_shadow_camera = shadow_camera;
         self.virtual_material = virtual_material;
         self.virtual_feedback = feedback;
@@ -3049,7 +3131,7 @@ impl ForwardRenderer {
 
     /// Access the active page cache for feedback, reservations and uploads.
     pub fn virtual_material_mut(&mut self) -> Option<&mut crate::virtual_texture::VirtualTexture> {
-        self.virtual_material.as_mut().map(|(texture, _, _)| texture)
+        self.virtual_material.as_mut().map(|(texture, _, _, _)| texture)
     }
 
     /// Upload a reserved virtual page through the renderer's GPU context.
@@ -3059,7 +3141,7 @@ impl ForwardRenderer {
         page: gv_terrain::virtual_texture::Page,
         data: Option<&[u8]>,
     ) -> Result<bool, GpuError> {
-        let (texture, _, _) = self.virtual_material.as_mut().ok_or(GpuError::Frame("virtual material disabled"))?;
+        let (texture, _, _, _) = self.virtual_material.as_mut().ok_or(GpuError::Frame("virtual material disabled"))?;
         let changed = texture.finish(&self.gpu, page, data)?;
         if changed {
             self.invalidate_virtual_material_history();
@@ -3081,7 +3163,7 @@ impl ForwardRenderer {
         budget: usize,
         mut load: impl FnMut(gv_terrain::virtual_texture::Page) -> Option<Vec<u8>>,
     ) -> Result<usize, GpuError> {
-        let (texture, _, _) = self.virtual_material.as_mut().ok_or(GpuError::Frame("virtual material disabled"))?;
+        let (texture, _, _, _) = self.virtual_material.as_mut().ok_or(GpuError::Frame("virtual material disabled"))?;
         let pages = texture.reserve(budget);
         let mut uploaded = 0;
         for (index, &page) in pages.iter().enumerate() {
@@ -3152,8 +3234,10 @@ impl ForwardRenderer {
             self.scene_source.clone()
         };
         let mesh = pipeline(&self.gpu, &source, HDR, Stage::Mesh)?;
+        let transparent_mesh = pipeline(&self.gpu, &source, HDR, Stage::TransparentMesh)?;
         let shadow = pipeline(&self.gpu, &source, HDR, Stage::MeshShadow)?;
         let scene = bind(&self.gpu.device, 0, &mesh, self.camera.as_entire_binding())?;
+        let transparent_scene = bind(&self.gpu.device, 0, &transparent_mesh, self.camera.as_entire_binding())?;
         let sun = self.clustered_lights.bind(
             &self.gpu,
             &mesh,
@@ -3161,19 +3245,34 @@ impl ForwardRenderer {
             &self.cascades.receiver,
             (&self.spot_shadow, &self.point_shadows, &self.environment),
         );
+        let transparent_sun = self.clustered_lights.bind(
+            &self.gpu,
+            &transparent_mesh,
+            &self.sun_depth,
+            &self.cascades.receiver,
+            (&self.spot_shadow, &self.point_shadows, &self.environment),
+        );
         let shadow_camera = bind(&self.gpu.device, 0, &shadow, self.camera.as_entire_binding())?;
         let indexed = table.map(|table| {
             let color = table.bind_with_maps(&self.gpu.device, &mesh.get_bind_group_layout(3), table.has_pbr_maps());
+            let transparent_color = table.bind_with_maps(
+                &self.gpu.device,
+                &transparent_mesh.get_bind_group_layout(3),
+                table.has_pbr_maps(),
+            );
             let depth = table.bind(&self.gpu.device, &shadow.get_bind_group_layout(3));
-            (table, color, depth)
+            (table, color, depth, transparent_color)
         });
         self.mesh = mesh;
+        self.transparent_mesh = transparent_mesh;
         self.mesh_shadow = shadow;
         self.cascades.rebind(&self.gpu, &self.shadow, &self.mesh_shadow)?;
         self.spot_shadow.rebind(&self.gpu, &self.shadow, &self.mesh_shadow)?;
         self.point_shadows.rebind(&self.gpu, &self.shadow, &self.mesh_shadow)?;
         self.mesh_scene = scene;
         self.mesh_sun = sun;
+        self.transparent_mesh_scene = transparent_scene;
+        self.transparent_mesh_sun = transparent_sun;
         self.box_lighting_dirty = true;
         self.mesh_shadow_camera = shadow_camera;
         self.indexed_materials = indexed;
@@ -3827,6 +3926,22 @@ impl ForwardRenderer {
                 BindGroupEntry { binding: 9, resource: BindingResource::Sampler(&ao.sampler) },
             ],
         });
+        let transparent_color = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("transparent mesh material"),
+            layout: &self.transparent_mesh.get_bind_group_layout(2),
+            entries: &[
+                BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&base.view) },
+                BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&base.sampler) },
+                BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&mr.view) },
+                BindGroupEntry { binding: 3, resource: BindingResource::Sampler(&mr.sampler) },
+                BindGroupEntry { binding: 4, resource: BindingResource::TextureView(&emissive.view) },
+                BindGroupEntry { binding: 5, resource: BindingResource::Sampler(&emissive.sampler) },
+                BindGroupEntry { binding: 6, resource: BindingResource::TextureView(&normal.view) },
+                BindGroupEntry { binding: 7, resource: BindingResource::Sampler(&normal.sampler) },
+                BindGroupEntry { binding: 8, resource: BindingResource::TextureView(&ao.view) },
+                BindGroupEntry { binding: 9, resource: BindingResource::Sampler(&ao.sampler) },
+            ],
+        });
         let shadow = device.create_bind_group(&BindGroupDescriptor {
             label: Some("mesh alpha shadow"),
             layout: &self.mesh_shadow.get_bind_group_layout(2),
@@ -3845,6 +3960,7 @@ impl ForwardRenderer {
             transparent: false,
             vertex_range: 0..0,
             color,
+            transparent_color,
             shadow,
         })
     }
@@ -4010,7 +4126,7 @@ impl RenderBackend for Frame<'_> {
             return Err(GpuError::Frame("already recording"));
         }
         let r = &mut self.renderer;
-        if let (Some((texture, _, _)), Some(feedback)) = (&mut r.virtual_material, &mut r.virtual_feedback) {
+        if let (Some((texture, _, _, _)), Some(feedback)) = (&mut r.virtual_material, &mut r.virtual_feedback) {
             texture.begin_frame();
             feedback.poll(&r.gpu, texture)?;
         }
@@ -4261,8 +4377,8 @@ impl RenderBackend for Frame<'_> {
                         r.mesh_buffers.as_ref(),
                         r.indexed_materials
                             .as_ref()
-                            .map(|(_, _, depth)| depth)
-                            .or_else(|| r.virtual_material.as_ref().map(|(_, _, depth)| depth)),
+                            .map(|(_, _, depth, _)| depth)
+                            .or_else(|| r.virtual_material.as_ref().map(|(_, _, depth, _)| depth)),
                         (&r.gpu, &self.foliage),
                     )?;
                     if r.spot_shadow.active && r.spot_shadow.pending {
@@ -4284,10 +4400,10 @@ impl RenderBackend for Frame<'_> {
                         if let Some(batch) = &r.mesh_buffers {
                             pass.set_pipeline(&r.mesh_shadow);
                             pass.set_bind_group(0, &r.spot_shadow.mesh_binding, &[]);
-                            if let Some((_, _, depth)) = &r.indexed_materials {
+                            if let Some((_, _, depth, _)) = &r.indexed_materials {
                                 pass.set_bind_group(3, depth, &[]);
                             }
-                            if let Some((_, _, depth)) = &r.virtual_material {
+                            if let Some((_, _, depth, _)) = &r.virtual_material {
                                 pass.set_bind_group(3, depth, &[]);
                             }
                             pass.set_vertex_buffer(0, batch.vertices.slice(..));
@@ -4334,10 +4450,10 @@ impl RenderBackend for Frame<'_> {
                                 if let Some(batch) = &r.mesh_buffers {
                                     pass.set_pipeline(&r.mesh_shadow);
                                     pass.set_bind_group(0, &r.cascades.mesh_bindings[layer], &[]);
-                                    if let Some((_, _, depth)) = &r.indexed_materials {
+                                    if let Some((_, _, depth, _)) = &r.indexed_materials {
                                         pass.set_bind_group(3, depth, &[]);
                                     }
-                                    if let Some((_, _, depth)) = &r.virtual_material {
+                                    if let Some((_, _, depth, _)) = &r.virtual_material {
                                         pass.set_bind_group(3, depth, &[]);
                                     }
                                     pass.set_vertex_buffer(0, batch.vertices.slice(..));
@@ -4383,10 +4499,10 @@ impl RenderBackend for Frame<'_> {
                             if let Some(batch) = &r.mesh_buffers {
                                 pass.set_pipeline(&r.mesh_shadow);
                                 pass.set_bind_group(0, &r.mesh_shadow_camera, &[]);
-                                if let Some((_, _, depth)) = &r.indexed_materials {
+                                if let Some((_, _, depth, _)) = &r.indexed_materials {
                                     pass.set_bind_group(3, depth, &[]);
                                 }
-                                if let Some((_, _, depth)) = &r.virtual_material {
+                                if let Some((_, _, depth, _)) = &r.virtual_material {
                                     pass.set_bind_group(3, depth, &[]);
                                 }
                                 pass.set_vertex_buffer(0, batch.vertices.slice(..));
@@ -4475,10 +4591,10 @@ impl RenderBackend for Frame<'_> {
                         pass.set_pipeline(&r.mesh);
                         pass.set_bind_group(0, &r.mesh_scene, &[]);
                         pass.set_bind_group(1, &r.mesh_sun, &[]);
-                        if let Some((_, color, _)) = &r.indexed_materials {
+                        if let Some((_, color, _, _)) = &r.indexed_materials {
                             pass.set_bind_group(3, color, &[]);
                         }
-                        if let Some((_, color, _)) = &r.virtual_material {
+                        if let Some((_, color, _, _)) = &r.virtual_material {
                             pass.set_bind_group(3, color, &[]);
                         }
                         pass.set_vertex_buffer(0, batch.vertices.slice(..));
@@ -4519,13 +4635,9 @@ impl RenderBackend for Frame<'_> {
                         if !batch.transparent_order.is_empty() {
                             let mut hdr = color(&r.targets.hdr);
                             hdr.ops.load = LoadOp::Load;
-                            let mut surface = color(&r.targets.surface);
-                            surface.ops.load = LoadOp::Load;
-                            let mut motion = color(&r.targets.motion);
-                            motion.ops.load = LoadOp::Load;
                             let mut pass = e.begin_render_pass(&RenderPassDescriptor {
                                 label: Some("transparent mesh"),
-                                color_attachments: &[Some(hdr), Some(surface), Some(motion)],
+                                color_attachments: &[Some(hdr)],
                                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                                     view: &r.targets.depth,
                                     depth_ops: Some(Operations { load: LoadOp::Load, store: StoreOp::Store }),
@@ -4533,13 +4645,13 @@ impl RenderBackend for Frame<'_> {
                                 }),
                                 ..Default::default()
                             });
-                            pass.set_pipeline(&r.mesh);
-                            pass.set_bind_group(0, &r.mesh_scene, &[]);
-                            pass.set_bind_group(1, &r.mesh_sun, &[]);
-                            if let Some((_, color, _)) = &r.indexed_materials {
+                            pass.set_pipeline(&r.transparent_mesh);
+                            pass.set_bind_group(0, &r.transparent_mesh_scene, &[]);
+                            pass.set_bind_group(1, &r.transparent_mesh_sun, &[]);
+                            if let Some((_, _, _, color)) = &r.indexed_materials {
                                 pass.set_bind_group(3, color, &[]);
                             }
-                            if let Some((_, color, _)) = &r.virtual_material {
+                            if let Some((_, _, _, color)) = &r.virtual_material {
                                 pass.set_bind_group(3, color, &[]);
                             }
                             pass.set_vertex_buffer(0, batch.vertices.slice(..));
@@ -4547,7 +4659,7 @@ impl RenderBackend for Frame<'_> {
                             pass.set_index_buffer(batch.indices.slice(..), IndexFormat::Uint32);
                             for &index in &batch.transparent_order {
                                 let draw = &batch.draws[index];
-                                pass.set_bind_group(2, &draw.color, &[]);
+                                pass.set_bind_group(2, &draw.transparent_color, &[]);
                                 pass.draw_indexed(draw.indices.clone(), 0, draw.material_id..draw.material_id + 1);
                             }
                         }

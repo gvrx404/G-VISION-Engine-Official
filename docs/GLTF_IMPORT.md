@@ -18,11 +18,10 @@ animated non-joint ancestors remain unsupported.
 
 Static materials using glTF `OPAQUE`, `MASK` and `BLEND` alpha modes are
 supported. Blend sections render before fog in back-to-front order using each
-section's world-space bounds center and alpha blending. Intersecting transparent
-sections can still sort imperfectly because sorting is per section rather than
-per triangle. The current shared mesh pipeline still writes depth for blend
-draws, which can hide later overlapping transparent surfaces. Transparent
-sections do not cast shadow maps.
+section's world-space bounds center, with depth testing enabled, depth writes
+disabled and alpha blending. Intersecting transparent sections can still sort
+imperfectly because sorting is per section rather than per triangle.
+Transparent sections do not cast shadow maps.
 
 ## GPU skinning
 
