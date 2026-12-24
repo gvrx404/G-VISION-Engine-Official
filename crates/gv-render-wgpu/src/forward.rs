@@ -2887,8 +2887,9 @@ impl ForwardRenderer {
             .collect()
     }
 
+    /// Rebuild scene, mesh, and shadow pipelines. Clear mesh batches and disable indexed or virtual
+    /// materials first so every recreated pipeline starts without stale layout-bound resources.
     pub fn reload_scene(&mut self, source: &str) -> Result<(), GpuError> {
-        self.temporal_aa.scene_changed();
         let mut assembled = source.to_owned();
         if !source.contains("struct CascadeReceiverParams") {
             assembled.push_str(include_str!("cascade_scene_bindings.wgsl"));
@@ -2913,6 +2914,9 @@ impl ForwardRenderer {
         if self.indexed_materials.is_some() || self.virtual_material.is_some() {
             return Err(GpuError::Frame("disable indexed and virtual materials before reloading the scene shader"));
         }
+        if self.mesh_buffers.is_some() {
+            return Err(GpuError::Frame("clear mesh batches before reloading the scene shader"));
+        }
         let opaque = pipeline(&self.gpu, source, HDR, Stage::Opaque)?;
         let scene = bind(&self.gpu.device, 0, &opaque, self.camera.as_entire_binding())?;
         let sun_read = self.clustered_lights.bind(
@@ -2924,6 +2928,25 @@ impl ForwardRenderer {
         );
         let shadow = pipeline(&self.gpu, source, HDR, Stage::Shadow)?;
         let shadow_camera = bind(&self.gpu.device, 0, &shadow, self.camera.as_entire_binding())?;
+        let mesh = pipeline(&self.gpu, source, HDR, Stage::Mesh)?;
+        let transparent_mesh = pipeline(&self.gpu, source, HDR, Stage::TransparentMesh)?;
+        let mesh_shadow = pipeline(&self.gpu, source, HDR, Stage::MeshShadow)?;
+        let mesh_scene = bind(&self.gpu.device, 0, &mesh, self.camera.as_entire_binding())?;
+        let transparent_mesh_scene = bind(&self.gpu.device, 0, &transparent_mesh, self.camera.as_entire_binding())?;
+        let mesh_sun = self.clustered_lights.bind(
+            &self.gpu,
+            &mesh,
+            &self.sun_depth,
+            &self.cascades.receiver,
+            (&self.spot_shadow, &self.point_shadows, &self.environment),
+        );
+        let transparent_mesh_sun = self.clustered_lights.bind(
+            &self.gpu,
+            &transparent_mesh,
+            &self.sun_depth,
+            &self.cascades.receiver,
+            (&self.spot_shadow, &self.point_shadows, &self.environment),
+        );
         let lod = if let Some(lod) = &self.box_lod {
             let boxes = self.gpu_boxes.as_ref().ok_or(GpuError::Frame("GPU culling unavailable"))?;
             let mut reloaded = BoxLod::new(
@@ -2948,7 +2971,11 @@ impl ForwardRenderer {
         } else {
             None
         };
+        self.temporal_aa.scene_changed();
         self.shadow = shadow;
+        self.mesh = mesh;
+        self.transparent_mesh = transparent_mesh;
+        self.mesh_shadow = mesh_shadow;
         self.cascades.rebind(&self.gpu, &self.shadow, &self.mesh_shadow)?;
         self.spot_shadow.rebind(&self.gpu, &self.shadow, &self.mesh_shadow)?;
         self.point_shadows.rebind(&self.gpu, &self.shadow, &self.mesh_shadow)?;
@@ -2956,6 +2983,10 @@ impl ForwardRenderer {
         self.sun_read = sun_read;
         self.opaque = opaque;
         self.scene = scene;
+        self.mesh_scene = mesh_scene;
+        self.mesh_sun = mesh_sun;
+        self.transparent_mesh_scene = transparent_mesh_scene;
+        self.transparent_mesh_sun = transparent_mesh_sun;
         self.scene_source = source.to_owned();
         self.box_lod = lod;
         Ok(())
@@ -6588,6 +6619,9 @@ mod frustum_tests {
         renderer.set_cascaded_shadows(None, 0.).unwrap();
         renderer.upload_mesh(&[], &[]).unwrap();
         renderer.set_indexed_materials(None).unwrap();
+        renderer.upload_mesh(&vertices[..3], &[0, 1, 2]).unwrap();
+        assert!(renderer.reload_scene(include_str!("scene.wgsl")).is_err());
+        renderer.upload_mesh(&[], &[]).unwrap();
         renderer.set_cascaded_shadows(Some(cascades), 0.2).unwrap();
         renderer.reload_scene(include_str!("scene.wgsl")).unwrap();
         renderer
