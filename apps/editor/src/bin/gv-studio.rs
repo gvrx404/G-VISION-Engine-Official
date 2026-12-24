@@ -348,6 +348,9 @@ fn trim_history(undo: &mut Vec<Vec<Object>>, redo: &mut Vec<Vec<Object>>, max_en
 
 struct PlaySnapshot {
     objects: Vec<Object>,
+    sun: SunSettings,
+    point: PointSettings,
+    spot: SpotSettings,
     selected_id: uuid::Uuid,
     extra_selection: std::collections::HashSet<uuid::Uuid>,
     focus: Vec3,
@@ -364,6 +367,7 @@ struct ProjectDialog {
 struct Studio {
     project: Option<std::path::PathBuf>,
     project_dialog: Option<ProjectDialog>,
+    saved_scene: Option<SceneDocument>,
     palette_open: bool,
     palette_query: String,
     palette_command: Option<StudioCommand>,
@@ -423,6 +427,20 @@ struct Studio {
 }
 
 impl Studio {
+    fn scene_document(&self) -> SceneDocument {
+        SceneDocument { objects: self.objects.clone(), sun: self.sun, point: self.point, spot: self.spot }
+    }
+
+    fn scene_is_dirty(&self) -> bool {
+        let (objects, sun, point, spot) =
+            self.snapshot.as_ref().map_or((self.objects.as_slice(), self.sun, self.point, self.spot), |snapshot| {
+                (snapshot.objects.as_slice(), snapshot.sun, snapshot.point, snapshot.spot)
+            });
+        self.saved_scene.as_ref().is_some_and(|saved| {
+            saved.objects != objects || saved.sun != sun || saved.point != point || saved.spot != spot
+        })
+    }
+
     fn project_scene_path(&self) -> std::path::PathBuf {
         self.project.as_deref().map(studio_project::scene_path).unwrap_or_else(|| "studio-scene.gvscene".into())
     }
@@ -434,6 +452,7 @@ impl Studio {
         self.sun = scene.sun;
         self.point = scene.point;
         self.spot = scene.spot;
+        self.saved_scene = Some(self.scene_document());
         self.selected = 0;
         self.extra_selection.clear();
         self.undo.clear();
@@ -463,6 +482,11 @@ impl Studio {
                 });
             });
         if submit {
+            if self.scene_is_dirty() {
+                self.status = "Save the current scene before switching projects".into();
+                self.project_dialog = Some(dialog);
+                return;
+            }
             let path = std::path::Path::new(&dialog.path);
             let result = if dialog.create {
                 let scene = encode_scene_document(
@@ -1586,6 +1610,9 @@ impl eframe::App for Studio {
                         }
                         if let Some(snapshot) = self.snapshot.take() {
                             self.objects = snapshot.objects;
+                            self.sun = snapshot.sun;
+                            self.point = snapshot.point;
+                            self.spot = snapshot.spot;
                             self.selected =
                                 self.objects.iter().position(|object| object.id == snapshot.selected_id).unwrap_or(0);
                             self.extra_selection = snapshot.extra_selection;
@@ -1644,6 +1671,9 @@ impl eframe::App for Studio {
                         self.clock = gv_core::FixedClock::new(std::time::Duration::from_nanos(7_812_500), 8);
                         self.snapshot = Some(PlaySnapshot {
                             objects: self.objects.clone(),
+                            sun: self.sun,
+                            point: self.point,
+                            spot: self.spot,
                             selected_id: self.objects[self.selected].id,
                             extra_selection: self.extra_selection.clone(),
                             focus: self.focus,
@@ -1670,7 +1700,10 @@ impl eframe::App for Studio {
                     self.status =
                         match save_scene_at(&self.objects, self.sun, self.point, self.spot, &self.project_scene_path())
                         {
-                            Ok(()) => "Saved studio-scene.gvscene".into(),
+                            Ok(()) => {
+                                self.saved_scene = Some(self.scene_document());
+                                "Saved studio-scene.gvscene".into()
+                            }
                             Err(e) => e.to_string(),
                         };
                 }
@@ -1683,6 +1716,7 @@ impl eframe::App for Studio {
                             self.sun = scene.sun;
                             self.point = scene.point;
                             self.spot = scene.spot;
+                            self.saved_scene = Some(self.scene_document());
                             self.selected = 0;
                             self.extra_selection.clear();
                             #[cfg(feature = "native")]
@@ -1807,6 +1841,9 @@ impl eframe::App for Studio {
                 });
                 if let Some(root) = &self.project {
                     ui.label(root.file_name().unwrap_or_default().to_string_lossy());
+                }
+                if self.scene_is_dirty() {
+                    ui.label("Unsaved changes");
                 }
                 ui.label(&self.status);
             });
@@ -2636,6 +2673,7 @@ fn main() -> eframe::Result {
     let app = Studio {
         project: None,
         project_dialog: None,
+        saved_scene: None,
         palette_open: false,
         palette_query: String::new(),
         palette_command: None,
@@ -2709,6 +2747,7 @@ fn main() -> eframe::Result {
         box_physics: None,
     };
     let mut app = app;
+    app.saved_scene = Some(app.scene_document());
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--project" {
@@ -2733,6 +2772,7 @@ fn main() -> eframe::Result {
                     app.sun = scene.sun;
                     app.point = scene.point;
                     app.spot = scene.spot;
+                    app.saved_scene = Some(app.scene_document());
                     app.selected = 0;
                     app.frame_selection = true;
                 }
