@@ -15,7 +15,7 @@ pub struct Vertex {
     pub map_factors: [f32; 2],
     /// Linear RGB modulation applied to the object's base color.
     pub color: Vec3,
-    /// Base alpha multiplied by vertex alpha, and the MASK cutoff. A negative cutoff marks BLEND mode.
+    /// Base alpha multiplied by vertex alpha, and the MASK cutoff.
     pub alpha: [f32; 2],
     pub double_sided: bool,
     /// Linear RGB light emitted by the imported material.

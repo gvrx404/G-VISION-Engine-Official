@@ -585,7 +585,7 @@ fn append_primitive(
             uv_occlusion,
             map_factors,
             color: color * base_color,
-            alpha: [rgba[3] * factor_alpha, if alpha_mode == AlphaMode::Blend { -1. } else { cutoff }],
+            alpha: [rgba[3] * factor_alpha, cutoff],
             double_sided: material.double_sided(),
             emissive,
             pbr: factors,
@@ -790,7 +790,7 @@ mod tests {
             .replace("\"buffers\":", "\"materials\": [{\"alphaMode\":\"BLEND\"}], \"buffers\":");
         let mesh = import_gltf(source.as_bytes()).unwrap();
         assert_eq!(mesh.sections[0].alpha_mode, AlphaMode::Blend);
-        assert!(mesh.vertices.iter().all(|vertex| vertex.alpha == [1., -1.]));
+        assert!(mesh.vertices.iter().all(|vertex| vertex.alpha == [1., 0.]));
     }
 
     #[test]

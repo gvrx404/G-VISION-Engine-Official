@@ -189,6 +189,7 @@ fn normal_and_occlusion_textures_change_rendered_pixels() {
             vec![
                 MeshDraw {
                     indices: 0..3,
+                    alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                     base_color: None,
                     metallic_roughness: None,
                     emissive: None,
@@ -197,6 +198,7 @@ fn normal_and_occlusion_textures_change_rendered_pixels() {
                 },
                 MeshDraw {
                     indices: 3..6,
+                    alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                     base_color: None,
                     metallic_roughness: None,
                     emissive: None,
@@ -205,6 +207,7 @@ fn normal_and_occlusion_textures_change_rendered_pixels() {
                 },
                 MeshDraw {
                     indices: 6..9,
+                    alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                     base_color: None,
                     metallic_roughness: None,
                     emissive: None,
@@ -366,6 +369,7 @@ fn indexed_mesh_draws_textured_and_untextured_sections() {
             &indices,
             vec![MeshDraw {
                 indices: 0..4,
+                alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                 base_color: None,
                 metallic_roughness: None,
                 emissive: None,
@@ -381,6 +385,7 @@ fn indexed_mesh_draws_textured_and_untextured_sections() {
             vec![
                 MeshDraw {
                     indices: 0..3,
+                    alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                     base_color: Some(texture),
                     metallic_roughness: None,
                     emissive: None,
@@ -389,6 +394,7 @@ fn indexed_mesh_draws_textured_and_untextured_sections() {
                 },
                 MeshDraw {
                     indices: 3..6,
+                    alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                     base_color: Some(mipmapped),
                     metallic_roughness: None,
                     emissive: None,
@@ -397,6 +403,7 @@ fn indexed_mesh_draws_textured_and_untextured_sections() {
                 },
                 MeshDraw {
                     indices: 6..9,
+                    alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                     base_color: None,
                     metallic_roughness: None,
                     emissive: None,
@@ -405,6 +412,7 @@ fn indexed_mesh_draws_textured_and_untextured_sections() {
                 },
                 MeshDraw {
                     indices: 9..12,
+                    alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                     base_color: None,
                     metallic_roughness: None,
                     emissive: None,
@@ -413,6 +421,7 @@ fn indexed_mesh_draws_textured_and_untextured_sections() {
                 },
                 MeshDraw {
                     indices: 12..15,
+                    alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                     base_color: None,
                     metallic_roughness: None,
                     emissive: None,
@@ -421,6 +430,7 @@ fn indexed_mesh_draws_textured_and_untextured_sections() {
                 },
                 MeshDraw {
                     indices: 15..24,
+                    alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                     base_color: None,
                     metallic_roughness: None,
                     emissive: None,

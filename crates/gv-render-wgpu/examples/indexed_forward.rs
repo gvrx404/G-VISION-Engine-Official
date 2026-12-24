@@ -86,6 +86,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let draw = |indices| MeshDraw {
         indices,
+        alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
         base_color: None,
         metallic_roughness: None,
         emissive: None,

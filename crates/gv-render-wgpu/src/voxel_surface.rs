@@ -177,6 +177,7 @@ impl VoxelBatch {
             .iter()
             .map(|(_, indices)| MeshDraw {
                 indices: indices.clone(),
+                alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                 base_color: None,
                 metallic_roughness: None,
                 emissive: None,

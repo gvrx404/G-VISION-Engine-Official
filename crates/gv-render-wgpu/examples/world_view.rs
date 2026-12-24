@@ -883,6 +883,7 @@ impl App {
                         .iter()
                         .map(|(_, range)| gv_render_wgpu::MeshDraw {
                             indices: range.clone(),
+                            alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                             base_color: Some(d.texture.clone()),
                             metallic_roughness: None,
                             emissive: None,

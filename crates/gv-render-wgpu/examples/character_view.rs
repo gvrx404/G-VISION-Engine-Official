@@ -182,6 +182,7 @@ impl Display {
             vec![
                 MeshDraw {
                     indices: 0..terrain_end,
+                    alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                     base_color: Some(base),
                     normal_map: Some(normal),
                     metallic_roughness: None,
@@ -190,6 +191,7 @@ impl Display {
                 },
                 MeshDraw {
                     indices: terrain_end..indices.len() as u32,
+                    alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                     base_color: None,
                     normal_map: None,
                     metallic_roughness: None,

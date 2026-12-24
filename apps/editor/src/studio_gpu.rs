@@ -213,6 +213,7 @@ impl GpuViewport {
             )?;
             draws.push(MeshDraw {
                 indices: section.indices.clone(),
+                alpha_mode: section.alpha_mode,
                 base_color,
                 metallic_roughness,
                 emissive,

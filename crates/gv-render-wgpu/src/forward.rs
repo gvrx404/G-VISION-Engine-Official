@@ -19,6 +19,7 @@ use crate::volumetric_clouds::{CloudConfig, VolumetricClouds};
 use crate::volumetric_fog::{FogConfig, VolumetricFog};
 use crate::{depth_pyramid::DepthPyramid, occlusion::OcclusionFilter};
 use crate::{GpuContext, GpuError};
+use gv_assets::mesh::AlphaMode;
 use gv_render::forward_plan::{forward_schedule, ForwardPass};
 use gv_render::frame_graph::{FrameGraph, ResourceDesc};
 use gv_render::shadow_cascades::{build_cascades_with_overlap, CascadeConfig};
@@ -129,7 +130,7 @@ pub struct MeshVertex {
     pub normal: [f32; 3],
     pub material: [f32; 4],
     pub uv: [f32; 2],
-    /// Opacity and alpha cutoff; a negative cutoff marks a glTF BLEND material.
+    /// Opacity and alpha cutoff for glTF MASK materials.
     pub alpha: [f32; 2],
     pub double_sided: u32,
     pub emissive: [f32; 3],
@@ -176,6 +177,7 @@ impl MeshVertex {
 
 pub struct MeshDraw {
     pub indices: std::ops::Range<u32>,
+    pub alpha_mode: AlphaMode,
     pub base_color: Option<MeshTexture>,
     pub metallic_roughness: Option<MeshTexture>,
     pub emissive: Option<MeshTexture>,
@@ -327,24 +329,6 @@ fn sort_indices_far_to_near(indices: &mut [usize], view: glam::Mat4, center: imp
     });
 }
 
-fn mesh_draw_is_transparent(vertices: &[MeshVertex], indices: &[u32]) -> Result<bool, GpuError> {
-    let Some(&first) = indices.first() else { return Err(GpuError::Frame("empty mesh draw")) };
-    let transparent = vertices[first as usize].alpha[1] < 0.;
-    if indices.iter().any(|&index| (vertices[index as usize].alpha[1] < 0.) != transparent) {
-        return Err(GpuError::Frame("mesh draw mixes opaque and transparent alpha modes"));
-    }
-    Ok(transparent)
-}
-
-fn mesh_draw_alpha_mode(modes: &[bool], indices: &[u32]) -> Result<bool, GpuError> {
-    let Some(&first) = indices.first() else { return Err(GpuError::Frame("empty mesh draw")) };
-    let transparent = modes[first as usize];
-    if indices.iter().any(|&index| modes[index as usize] != transparent) {
-        return Err(GpuError::Frame("mesh draw mixes opaque and transparent alpha modes"));
-    }
-    Ok(transparent)
-}
-
 // Previously validated indices remain valid when the vertex count does not shrink.
 fn valid_mesh_indices(indices: &[u32], vertex_count: usize, old: Option<(&[u32], usize)>) -> bool {
     let checked = old
@@ -357,7 +341,6 @@ struct MeshBatch {
     vertices: Buffer,
     previous_positions: Buffer,
     vertex_count: usize,
-    alpha_modes: Vec<bool>,
     current_positions: Vec<[f32; 3]>,
     motion_pending: bool,
     motion_ranges: Vec<std::ops::Range<usize>>,
@@ -3430,6 +3413,7 @@ impl ForwardRenderer {
         if draws.is_empty() {
             draws.push(MeshDraw {
                 indices: 0..count,
+                alpha_mode: AlphaMode::Opaque,
                 base_color: None,
                 metallic_roughness: None,
                 emissive: None,
@@ -3452,7 +3436,6 @@ impl ForwardRenderer {
             return Err(GpuError::Frame("mesh draw ranges do not cover all indices"));
         }
         let current_positions: Vec<_> = vertices.iter().map(|v| v.position).collect();
-        let alpha_modes: Vec<_> = vertices.iter().map(|vertex| vertex.alpha[1] < 0.).collect();
         let mut material_bindings: std::collections::HashMap<[usize; 5], MeshBatchDraw> =
             std::collections::HashMap::new();
         let draws = draws
@@ -3462,7 +3445,7 @@ impl ForwardRenderer {
                 let mut bounds = (glam::Vec3::splat(f32::INFINITY), glam::Vec3::splat(f32::NEG_INFINITY));
                 let mut vertex_range = std::ops::Range { start: usize::MAX, end: 0 };
                 let index_range = draw.indices.start as usize..draw.indices.end as usize;
-                let transparent = mesh_draw_is_transparent(vertices, &indices[index_range.clone()])?;
+                let transparent = draw.alpha_mode == AlphaMode::Blend;
                 let cached = self.mesh_buffers.as_ref().and_then(|batch| {
                     let old_draw = batch.draws.get(draw_index)?;
                     if batch.skin_target.is_some()
@@ -3628,7 +3611,6 @@ impl ForwardRenderer {
             vertices: vertex,
             previous_positions,
             vertex_count: vertices.len(),
-            alpha_modes,
             current_positions,
             motion_pending: false,
             motion_ranges: Vec::new(),
@@ -3783,32 +3765,6 @@ impl ForwardRenderer {
         if ranges.iter().all(|(_, indices)| indices.is_empty()) {
             return Ok(());
         }
-        let mut draw_alpha_updates = Vec::new();
-        for (draw_index, draw) in batch.draws.iter().enumerate() {
-            let draw_start = draw.indices.start as usize;
-            let draw_end = draw.indices.end as usize;
-            if !ranges
-                .iter()
-                .any(|(start, indices)| *start < draw_end && start.saturating_add(indices.len()) > draw_start)
-            {
-                continue;
-            }
-            let mut mode = None;
-            for position in draw_start..draw_end {
-                let updated =
-                    ranges.partition_point(|(start, indices)| start.saturating_add(indices.len()) <= position);
-                let vertex_index = ranges
-                    .get(updated)
-                    .filter(|(start, indices)| *start <= position && position < start.saturating_add(indices.len()))
-                    .map_or(batch.index_data[position], |(start, indices)| indices[position - start]);
-                let transparent = batch.alpha_modes[vertex_index as usize];
-                if mode.is_some_and(|mode| mode != transparent) {
-                    return Err(GpuError::Frame("mesh index update mixes opaque and transparent alpha modes"));
-                }
-                mode = Some(transparent);
-            }
-            draw_alpha_updates.push((draw_index, mode.unwrap_or(false)));
-        }
         self.temporal_aa.scene_changed();
         for &(start, indices) in ranges.iter().filter(|(_, indices)| !indices.is_empty()) {
             self.gpu.queue.write_buffer(
@@ -3840,9 +3796,6 @@ impl ForwardRenderer {
             batch.bounds_updates.push((draw_index, bounds.0, bounds.1));
             draw.vertex_range = vertex_range;
         }
-        for (draw_index, transparent) in draw_alpha_updates {
-            batch.draws[draw_index].transparent = transparent;
-        }
         batch.refit_changed_bounds();
         self.shadow_map_key = None;
         self.spot_shadow.dirty = true;
@@ -3866,25 +3819,6 @@ impl ForwardRenderer {
         }
         if ranges.iter().all(|(_, vertices)| vertices.is_empty()) {
             return Ok(());
-        }
-        let mut alpha_modes = batch.alpha_modes.clone();
-        for &(start, vertices) in ranges {
-            for (mode, vertex) in alpha_modes[start..start + vertices.len()].iter_mut().zip(vertices) {
-                *mode = vertex.alpha[1] < 0.;
-            }
-        }
-        let mut draw_alpha_updates = Vec::new();
-        for (draw_index, draw) in batch.draws.iter().enumerate() {
-            let draw_start = draw.vertex_range.start;
-            let draw_end = draw.vertex_range.end;
-            if !ranges
-                .iter()
-                .any(|(start, vertices)| *start < draw_end && start.saturating_add(vertices.len()) > draw_start)
-            {
-                continue;
-            }
-            let draw_indices = &batch.index_data[draw.indices.start as usize..draw.indices.end as usize];
-            draw_alpha_updates.push((draw_index, mesh_draw_alpha_mode(&alpha_modes, draw_indices)?));
         }
         self.temporal_aa.scene_changed();
         for &(start, vertices) in ranges.iter().filter(|(_, v)| !v.is_empty()) {
@@ -3920,10 +3854,6 @@ impl ForwardRenderer {
             }
             draw.bounds = bounds;
             batch.bounds_updates.push((draw_index, bounds.0, bounds.1));
-        }
-        batch.alpha_modes = alpha_modes;
-        for (draw_index, transparent) in draw_alpha_updates {
-            batch.draws[draw_index].transparent = transparent;
         }
         batch.refit_changed_bounds();
         batch.motion_pending = true;
@@ -4865,16 +4795,6 @@ mod frustum_tests {
         changed.push(5);
         assert!(!valid_mesh_indices(&changed, 5, Some((&old, 4))));
         assert!(valid_mesh_indices(&old[..300], 4, Some((&old, 4))));
-    }
-
-    #[test]
-    fn transparent_mesh_draws_require_a_consistent_alpha_mode() {
-        let opaque = MeshVertex { alpha: [1., 0.], ..bytemuck::Zeroable::zeroed() };
-        let blended = MeshVertex { alpha: [0.5, -1.], ..bytemuck::Zeroable::zeroed() };
-        assert!(!mesh_draw_is_transparent(&[opaque], &[0]).unwrap());
-        assert!(mesh_draw_is_transparent(&[blended], &[0]).unwrap());
-        assert!(mesh_draw_is_transparent(&[opaque, blended], &[0, 1]).is_err());
-        assert!(mesh_draw_is_transparent(&[opaque], &[]).is_err());
     }
 
     #[test]
@@ -6351,27 +6271,42 @@ mod frustum_tests {
             position: [px, py, 0.4],
             normal: [0., 0., -1.],
             material: [1., 1., 1., 0.],
-            alpha: [0.5, -1.],
+            alpha: [0.5, 0.],
             emissive: [0.1; 3],
             ..MeshVertex::zeroed()
         }));
-        let draw = |indices| MeshDraw {
+        let draw = |indices, alpha_mode| MeshDraw {
             indices,
+            alpha_mode,
             base_color: None,
             metallic_roughness: None,
             emissive: None,
             normal_map: None,
             ambient_occlusion: None,
         };
-        assert!(renderer.upload_indexed_mesh_draws(&vertices, &[0, 1, 2], vec![(draw(0..3), 2)]).is_err());
+        assert!(renderer
+            .upload_indexed_mesh_draws(&vertices, &[0, 1, 2], vec![(draw(0..3, AlphaMode::Opaque), 2)])
+            .is_err());
         let indices = [0, 1, 2, 3, 4, 5, 6, 7, 8];
-        let draws = vec![(draw(0..3), 0), (draw(3..6), 1), (draw(6..9), 0)];
-        renderer
-            .upload_indexed_mesh_draws(&vertices, &indices, vec![(draw(0..3), 0), (draw(3..6), 1), (draw(6..9), 0)])
-            .unwrap();
+        let draws = vec![
+            (draw(0..3, AlphaMode::Opaque), 0),
+            (draw(3..6, AlphaMode::Opaque), 1),
+            (draw(6..9, AlphaMode::Blend), 0),
+        ];
+        renderer.upload_indexed_mesh_draws(&vertices, &indices, draws).unwrap();
         let old_vertex = renderer.mesh_buffers.as_ref().unwrap().vertices.clone();
         let old_index = renderer.mesh_buffers.as_ref().unwrap().indices.clone();
-        renderer.upload_indexed_mesh_draws(&vertices, &indices, draws).unwrap();
+        renderer
+            .upload_indexed_mesh_draws(
+                &vertices,
+                &indices,
+                vec![
+                    (draw(0..3, AlphaMode::Opaque), 0),
+                    (draw(3..6, AlphaMode::Opaque), 1),
+                    (draw(6..9, AlphaMode::Blend), 0),
+                ],
+            )
+            .unwrap();
         assert_eq!(renderer.mesh_buffers.as_ref().unwrap().vertices, old_vertex);
         assert_eq!(renderer.mesh_buffers.as_ref().unwrap().indices, old_index);
         let capture_with_camera = |renderer: &mut ForwardRenderer, camera: Camera| {
@@ -6420,18 +6355,14 @@ mod frustum_tests {
         assert_eq!(renderer.mesh_buffers.as_ref().unwrap().transparent_order, [2]);
         assert!(renderer.shadow_map_key.is_some());
         let mixed_alpha = [MeshVertex { alpha: [0.5, 0.], ..vertices[6] }];
-        assert!(renderer.update_mesh_vertex_ranges(&[(6, &mixed_alpha)]).is_err());
+        renderer.update_mesh_vertex_ranges(&[(6, &mixed_alpha)]).unwrap();
         assert!(renderer.mesh_buffers.as_ref().unwrap().draws[2].transparent);
-        assert!(renderer.update_mesh_index_ranges(&[(6, &[0, 1, 6])]).is_err());
+        renderer.update_mesh_index_ranges(&[(6, &[0, 1, 6])]).unwrap();
+        assert!(renderer.mesh_buffers.as_ref().unwrap().draws[2].transparent);
+        renderer.update_mesh_index_ranges(&[(6, &[6, 7, 8])]).unwrap();
         assert_eq!(&renderer.mesh_buffers.as_ref().unwrap().index_data[6..9], &[6, 7, 8]);
-        let opaque_vertices: Vec<_> =
-            vertices[6..9].iter().map(|vertex| MeshVertex { alpha: [1., 0.], ..*vertex }).collect();
-        renderer.update_mesh_vertex_ranges(&[(6, &opaque_vertices)]).unwrap();
-        assert!(!renderer.mesh_buffers.as_ref().unwrap().draws[2].transparent);
-        renderer.update_mesh_vertex_ranges(&[(6, &vertices[6..9])]).unwrap();
-        assert!(renderer.mesh_buffers.as_ref().unwrap().draws[2].transparent);
         let transparent_off: Vec<_> =
-            vertices[6..9].iter().map(|vertex| MeshVertex { alpha: [0., -1.], ..*vertex }).collect();
+            vertices[6..9].iter().map(|vertex| MeshVertex { alpha: [0., 0.], ..*vertex }).collect();
         renderer.update_mesh_vertex_ranges(&[(6, &transparent_off)]).unwrap();
         let without_blend = capture(&mut renderer);
         let center = 32 * 256 + 32 * 4;
@@ -6585,7 +6516,11 @@ mod frustum_tests {
             .upload_indexed_mesh_draws(
                 &extended,
                 &[0, 1, 2, 3, 4, 5, 6, 7, 8],
-                vec![(draw(0..3), 0), (draw(3..6), 1), (draw(6..9), 0)],
+                vec![
+                    (draw(0..3, AlphaMode::Opaque), 0),
+                    (draw(3..6, AlphaMode::Opaque), 1),
+                    (draw(6..9, AlphaMode::Blend), 0),
+                ],
             )
             .unwrap();
         renderer

@@ -1173,6 +1173,7 @@ impl PartitionScene {
             if mesh.sections.is_empty() {
                 draws.push(MeshDraw {
                     indices: first..indices.len() as u32,
+                    alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                     base_color: None,
                     metallic_roughness: None,
                     emissive: None,
@@ -1183,6 +1184,7 @@ impl PartitionScene {
                 for section in &mesh.sections {
                     draws.push(MeshDraw {
                         indices: first + section.indices.start..first + section.indices.end,
+                        alpha_mode: section.alpha_mode,
                         base_color: cached.texture(&section.base_color),
                         metallic_roughness: cached.texture(&section.metallic_roughness),
                         emissive: cached.texture(&section.emissive),
@@ -1241,6 +1243,7 @@ impl PartitionScene {
                 indices.extend(cached.indices.iter().map(|i| i + offset));
                 draws.push(MeshDraw {
                     indices: first..indices.len() as u32,
+                    alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                     base_color: None,
                     metallic_roughness: None,
                     emissive: None,
@@ -1278,6 +1281,7 @@ impl PartitionScene {
             for range in &voxels.ranges {
                 draws.push(MeshDraw {
                     indices: first + range.start..first + range.end,
+                    alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                     base_color: None,
                     metallic_roughness: None,
                     emissive: None,
