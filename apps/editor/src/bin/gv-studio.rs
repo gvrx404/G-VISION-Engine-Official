@@ -395,6 +395,10 @@ struct ProjectDialog {
     create: bool,
 }
 
+fn normalize_project_path(input: &str) -> &str {
+    input.trim().trim_matches('"').trim()
+}
+
 struct Studio {
     project: Option<std::path::PathBuf>,
     project_dialog: Option<ProjectDialog>,
@@ -620,7 +624,7 @@ impl Studio {
                 self.project_dialog = Some(dialog);
                 return;
             }
-            let path = std::path::Path::new(&dialog.path);
+            let path = std::path::Path::new(normalize_project_path(&dialog.path));
             let result = if dialog.create {
                 let scene = encode_scene_document(
                     &starter_scene_objects(),
@@ -3081,6 +3085,13 @@ mod tests {
             encode_scene_document(&objects, SunSettings::default(), PointSettings::default(), SpotSettings::default());
         let decoded = decode_scene_document(&encoded).unwrap();
         assert_eq!(decoded.objects, objects);
+    }
+
+    #[test]
+    fn project_path_input_trims_copied_quotes_and_spaces() {
+        assert_eq!(normalize_project_path("  \"C:\\Games\\My Project\"  "), "C:\\Games\\My Project");
+        assert_eq!(normalize_project_path("  C:\\Games\\My Project  "), "C:\\Games\\My Project");
+        assert!(normalize_project_path("  \"  ").is_empty());
     }
 
     #[cfg(not(feature = "native"))]
