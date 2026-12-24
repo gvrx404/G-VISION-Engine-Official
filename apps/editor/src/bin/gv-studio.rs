@@ -2482,7 +2482,8 @@ impl eframe::App for Studio {
                                 ui.add(TextEdit::singleline(&mut self.asset_import_path).hint_text("Source file path"));
                             let enter = path.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
                             if ui.button("Import file").clicked() || enter {
-                                import_path = Some(std::path::PathBuf::from(self.asset_import_path.trim()));
+                                import_path =
+                                    Some(std::path::PathBuf::from(normalize_project_path(&self.asset_import_path)));
                             }
                         });
                         if let Some(path) = import_path {

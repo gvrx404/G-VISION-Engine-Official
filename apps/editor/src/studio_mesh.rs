@@ -62,6 +62,10 @@ pub fn save_terrain(name: &str, cell: &gv_editor::Cell) -> Result<(), String> {
 }
 
 pub fn import_file(path: &std::path::Path) -> Result<String, String> {
+    import_file_into(path, std::path::Path::new("assets/meshes"))
+}
+
+fn import_file_into(path: &std::path::Path, directory: &std::path::Path) -> Result<String, String> {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -69,7 +73,8 @@ pub fn import_file(path: &std::path::Path) -> Result<String, String> {
         .ok_or("Use an OBJ, GLB, glTF or GVC filename with ASCII letters, numbers, hyphens or underscores")?;
     let source = read_asset_source(path)?;
     decode_mesh(name, &source)?;
-    write_asset(name, &source)?;
+    std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
+    write_new_file(&directory.join(name), &source).map_err(|e| e.to_string())?;
     Ok(name.to_owned())
 }
 
@@ -116,6 +121,21 @@ fn a_new_asset_cannot_replace_an_existing_terrain_file() {
     std::fs::remove_file(path).unwrap();
     assert_eq!(overwrite.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
     assert_eq!(saved, original);
+}
+
+#[test]
+fn mesh_import_validates_source_and_never_overwrites_project_asset() {
+    let root = std::env::temp_dir().join(format!("gv-import-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&root).unwrap();
+    let source = root.join("sample.obj");
+    let destination = root.join("assets/meshes");
+    let mesh = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    std::fs::write(&source, mesh).unwrap();
+    assert_eq!(import_file_into(&source, &destination).unwrap(), "sample.obj");
+    assert_eq!(std::fs::read(destination.join("sample.obj")).unwrap(), mesh);
+    assert!(import_file_into(&source, &destination).is_err());
+    assert_eq!(std::fs::read(destination.join("sample.obj")).unwrap(), mesh);
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[derive(Default)]
