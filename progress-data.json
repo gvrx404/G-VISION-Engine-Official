@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "07135c5",
+      "subject": "Create Studio projects atomically",
+      "date": "2026-12-24T06:06:43+05:30"
+    },
+    {
       "hash": "9c81829",
       "subject": "Clear project-specific Studio state on switch",
       "date": "2026-12-24T06:05:26+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "f5011ed",
       "subject": "Audit the playable editor path and stabilize UDP loopback checks",
       "date": "2026-12-24T05:47:09+05:30"
-    },
-    {
-      "hash": "b32e497",
-      "subject": "Buffer pack index reads and share index names during verification",
-      "date": "2026-12-24T05:32:10+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "9c81829"
+  "head": "07135c5"
 }
