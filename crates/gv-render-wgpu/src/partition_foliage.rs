@@ -12,6 +12,7 @@ struct Batch {
     mesh: InstancedMesh,
     vertices: Vec<InstanceVertex>,
     indices: Vec<u32>,
+    instances: Vec<MeshInstance>,
     capacity: u32,
 }
 
@@ -19,6 +20,10 @@ struct Batch {
 pub struct FoliageUpdate {
     pub batches: usize,
     pub instances: usize,
+    /// Batches whose instance transforms were uploaded during this sync.
+    pub uploaded_batches: usize,
+    /// Instance transforms written to GPU buffers during this sync.
+    pub uploaded_instances: usize,
     /// Entities successfully assigned to the foliage pass.
     pub instanced: HashSet<Entity>,
     pub fallback: Vec<Entity>,
@@ -119,7 +124,8 @@ impl PartitionFoliage {
                 };
                 if let Some((vertices, indices)) = mesh.as_ref().and_then(convert) {
                     let mesh = InstancedMesh::new(gpu, &vertices, &indices, 1, self.color_format, self.depth_format)?;
-                    self.batches.insert(asset.0.clone(), Batch { mesh, vertices, indices, capacity: 1 });
+                    self.batches
+                        .insert(asset.0.clone(), Batch { mesh, vertices, indices, instances: Vec::new(), capacity: 1 });
                 } else {
                     unsupported.insert(asset.0.clone());
                 }
@@ -148,8 +154,16 @@ impl PartitionFoliage {
                 )?;
                 batch.capacity = capacity;
             }
-            batch.mesh.upload(&gpu.queue, &placements)?;
             result.instances += placements.len();
+            let unchanged = bytemuck::cast_slice::<MeshInstance, u8>(&batch.instances)
+                == bytemuck::cast_slice::<MeshInstance, u8>(&placements);
+            if !unchanged {
+                batch.mesh.upload(&gpu.queue, &placements)?;
+                batch.instances.clear();
+                batch.instances.extend_from_slice(&placements);
+                result.uploaded_batches += 1;
+                result.uploaded_instances += placements.len();
+            }
         }
         result.batches = self.batches.len();
         Ok(result)
@@ -262,6 +276,15 @@ mod gpu_tests {
         let mut foliage = PartitionFoliage::new(TextureFormat::Rgba8Unorm, TextureFormat::Depth32Float);
         let update = foliage.sync(&renderer.gpu, &stream, &world).unwrap();
         assert_eq!((update.batches, update.instances, update.fallback.len()), (1, 2, 1));
+        assert_eq!((update.uploaded_batches, update.uploaded_instances), (1, 2));
+        let unchanged = foliage.sync(&renderer.gpu, &stream, &world).unwrap();
+        assert_eq!((unchanged.uploaded_batches, unchanged.uploaded_instances), (0, 0));
+        let moved = entities.entity(1).unwrap();
+        let mut transform = *world.get::<Transform>(moved).unwrap();
+        transform.translation.x += 2.;
+        world.insert(moved, transform);
+        let moved_update = foliage.sync(&renderer.gpu, &stream, &world).unwrap();
+        assert_eq!((moved_update.uploaded_batches, moved_update.uploaded_instances), (1, 2));
         let mut scene = crate::partition_scene::PartitionScene::default();
         let filtered = scene.sync_excluding(&mut renderer, &stream, &world, &update.instanced).unwrap();
         assert!(filtered.rebuilt);
