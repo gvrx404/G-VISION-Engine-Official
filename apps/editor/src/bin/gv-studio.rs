@@ -2590,10 +2590,14 @@ impl eframe::App for Studio {
                     })
                     .collect::<Vec<_>>()
             });
-            if r.drag_started() && ui.input(|i| i.modifiers.shift) && !self.playing {
+            if r.drag_started_by(PointerButton::Primary) && ui.input(|i| i.modifiers.shift) && !self.playing {
                 self.marquee_start = ui.input(|i| i.pointer.press_origin());
             }
-            if r.drag_started() && self.marquee_start.is_none() && self.tool != Tool::Select && !self.playing {
+            if r.drag_started_by(PointerButton::Primary)
+                && self.marquee_start.is_none()
+                && self.tool != Tool::Select
+                && !self.playing
+            {
                 self.snap_remainder = 0.;
                 if let Some(pointer) = r.interact_pointer_pos() {
                     self.active_axis = (0..3)
@@ -2611,7 +2615,7 @@ impl eframe::App for Studio {
                         .map(|v| v.0);
                 }
             }
-            if r.dragged() && self.marquee_start.is_none() {
+            if r.dragged_by(PointerButton::Primary) && self.marquee_start.is_none() {
                 if let Some(i) = self.active_axis {
                     let d = ends[i] - origin;
                     let delta = r.drag_delta().dot(d) / d.length_sq().max(0.001) * gizmo_len;
@@ -2667,6 +2671,26 @@ impl eframe::App for Studio {
                 } else {
                     self.yaw -= r.drag_delta().x * 0.009;
                     self.pitch = (self.pitch + r.drag_delta().y * 0.009).clamp(0.05, 1.53);
+                }
+            }
+            if r.hovered() && !self.playing {
+                let (pointer_delta, look, pan) = ctx.input(|input| {
+                    (
+                        input.pointer.delta(),
+                        input.pointer.button_down(PointerButton::Secondary),
+                        input.pointer.button_down(PointerButton::Middle),
+                    )
+                });
+                if look {
+                    self.yaw -= pointer_delta.x * 0.009;
+                    self.pitch = (self.pitch + pointer_delta.y * 0.009).clamp(0.05, 1.53);
+                }
+                if pan {
+                    let forward = (self.focus - eye).normalize_or_zero();
+                    let right = forward.cross(Vec3::Y).normalize_or_zero();
+                    let up = right.cross(forward).normalize_or_zero();
+                    let scale = self.distance / r.rect.height().max(1.) * 1.7;
+                    self.focus += (-right * pointer_delta.x + up * pointer_delta.y) * scale;
                 }
             }
             if r.drag_stopped() {
