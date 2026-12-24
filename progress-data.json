@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "f5011ed",
+      "subject": "Audit the playable editor path and stabilize UDP loopback checks",
+      "date": "2026-12-24T05:47:09+05:30"
+    },
+    {
       "hash": "b32e497",
       "subject": "Buffer pack index reads and share index names during verification",
       "date": "2026-12-24T05:32:10+05:30"
@@ -7347,5 +7352,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "b32e497"
+  "head": "f5011ed"
 }
