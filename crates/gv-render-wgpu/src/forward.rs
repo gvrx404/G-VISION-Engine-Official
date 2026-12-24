@@ -321,9 +321,9 @@ fn common_index_prefix(indices: &[u32], previous: &[u32]) -> usize {
     prefix + indices[prefix..].iter().zip(&previous[prefix..]).take_while(|(a, b)| a == b).count()
 }
 
-fn sort_indices_far_to_near(indices: &mut [usize], camera: glam::Vec3, center: impl Fn(usize) -> glam::Vec3) {
+fn sort_indices_far_to_near(indices: &mut [usize], view: glam::Mat4, center: impl Fn(usize) -> glam::Vec3) {
     indices.sort_by(|&a, &b| {
-        center(b).distance_squared(camera).total_cmp(&center(a).distance_squared(camera)).then(a.cmp(&b))
+        view.transform_point3(center(a)).z.total_cmp(&view.transform_point3(center(b)).z).then(a.cmp(&b))
     });
 }
 
@@ -4256,7 +4256,7 @@ impl RenderBackend for Frame<'_> {
                     .enumerate()
                     .filter_map(|(index, (draw, visible))| (draw.transparent && *visible).then_some(index)),
             );
-            sort_indices_far_to_near(&mut batch.transparent_order, camera.position, |index| {
+            sort_indices_far_to_near(&mut batch.transparent_order, camera.view, |index| {
                 (batch.draws[index].bounds.0 + batch.draws[index].bounds.1) * 0.5
             });
         }
@@ -4848,9 +4848,9 @@ mod frustum_tests {
 
     #[test]
     fn transparent_mesh_sort_is_far_to_near_with_stable_ties() {
-        let centers = [Vec3::new(1., 0., 0.), Vec3::new(4., 0., 0.), Vec3::new(-4., 0., 0.)];
+        let centers = [Vec3::new(8., 0., -3.), Vec3::new(1., 0., -8.), Vec3::new(-9., 0., -8.)];
         let mut order = vec![0, 1, 2];
-        sort_indices_far_to_near(&mut order, Vec3::ZERO, |index| centers[index]);
+        sort_indices_far_to_near(&mut order, Mat4::IDENTITY, |index| centers[index]);
         assert_eq!(order, [1, 2, 0]);
     }
 
