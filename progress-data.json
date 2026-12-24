@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "4d914ed",
+      "subject": "Reload mesh pipelines with scene shaders",
+      "date": "2026-12-24T11:34:58+05:30"
+    },
+    {
       "hash": "b6aef1f",
       "subject": "Sort blended meshes by camera depth",
       "date": "2026-12-24T11:30:19+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "ac8889a",
       "subject": "Validate mesh imports without overwriting assets",
       "date": "2026-12-24T10:43:33+05:30"
-    },
-    {
-      "hash": "a486a34",
-      "subject": "Add file path import to asset browser",
-      "date": "2026-12-24T10:42:28+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "b6aef1f"
+  "head": "4d914ed"
 }
