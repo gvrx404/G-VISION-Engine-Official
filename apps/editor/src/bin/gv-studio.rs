@@ -322,6 +322,37 @@ impl Object {
         self.mesh.as_deref().is_some_and(|name| name.ends_with(".gvc"))
     }
 }
+
+fn starter_scene_objects() -> Vec<Object> {
+    [
+        Object {
+            id: uuid::Uuid::new_v4(),
+            parent: None,
+            name: "Ground".into(),
+            position: Vec3::new(0., -0.25, 0.),
+            size: Vec3::new(24., 0.5, 24.),
+            rotation: Quat::IDENTITY,
+            mesh: None,
+            material: [0.28, 0.32, 0.27, 0.],
+            pbr_override: None,
+            dynamic_body: false,
+        },
+        Object {
+            id: uuid::Uuid::new_v4(),
+            parent: None,
+            name: "Cube".into(),
+            position: Vec3::Y * 2.,
+            size: Vec3::ONE,
+            rotation: Quat::IDENTITY,
+            mesh: None,
+            material: DEFAULT_MATERIAL,
+            pbr_override: None,
+            dynamic_body: true,
+        },
+    ]
+    .into()
+}
+
 const HISTORY_MAX_ENTRIES: usize = 64;
 const HISTORY_MAX_BYTES: usize = 64 * 1024 * 1024;
 
@@ -588,18 +619,7 @@ impl Studio {
             let path = std::path::Path::new(&dialog.path);
             let result = if dialog.create {
                 let scene = encode_scene_document(
-                    &[Object {
-                        id: uuid::Uuid::new_v4(),
-                        parent: None,
-                        name: "Cube".into(),
-                        position: Vec3::Y * 2.,
-                        size: Vec3::ONE,
-                        rotation: Quat::IDENTITY,
-                        mesh: None,
-                        material: DEFAULT_MATERIAL,
-                        pbr_override: None,
-                        dynamic_body: true,
-                    }],
+                    &starter_scene_objects(),
                     SunSettings::default(),
                     PointSettings::default(),
                     SpotSettings::default(),
@@ -3037,6 +3057,20 @@ mod tests {
         assert_eq!(previous_scene.objects[0].pbr_override, Some([0.8, 0.2]));
         let legacy = format!("GVSC9\nSUN -65 22.5 2.25\n{}", encode_scene(&objects).strip_prefix("GVSC8\n").unwrap());
         assert_eq!(decode_scene_document(&legacy).unwrap().objects[0].pbr_override, None);
+    }
+
+    #[test]
+    fn starter_project_scene_has_editable_static_ground_and_dynamic_cube() {
+        let objects = starter_scene_objects();
+        assert_eq!(objects.len(), 2);
+        assert_eq!(objects[0].name, "Ground");
+        assert!(!objects[0].dynamic_body);
+        assert_eq!(objects[1].name, "Cube");
+        assert!(objects[1].dynamic_body);
+        let encoded =
+            encode_scene_document(&objects, SunSettings::default(), PointSettings::default(), SpotSettings::default());
+        let decoded = decode_scene_document(&encoded).unwrap();
+        assert_eq!(decoded.objects, objects);
     }
 
     #[cfg(not(feature = "native"))]
