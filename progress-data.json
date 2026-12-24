@@ -2220,6 +2220,16 @@
   },
   "commits": [
     {
+      "hash": "4120c43",
+      "subject": "Test imported mesh collision bounds under scale",
+      "date": "2026-12-24T10:19:30+05:30"
+    },
+    {
+      "hash": "4c01aa0",
+      "subject": "Add new scene to Studio shortcuts and command palette",
+      "date": "2026-12-24T10:18:34+05:30"
+    },
+    {
       "hash": "1563a6b",
       "subject": "Create new scenes inside active Studio projects",
       "date": "2026-12-24T10:17:03+05:30"
@@ -2248,16 +2258,6 @@
       "hash": "65b7bef",
       "subject": "Use imported mesh bounds for primitive Play colliders",
       "date": "2026-12-24T10:11:03+05:30"
-    },
-    {
-      "hash": "092395e",
-      "subject": "Show live scene selection in the status strip",
-      "date": "2026-12-24T10:09:31+05:30"
-    },
-    {
-      "hash": "e5f8f5b",
-      "subject": "Test viewport fly camera movement axes",
-      "date": "2026-12-24T10:08:37+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "1563a6b"
+  "head": "4120c43"
 }
