@@ -1982,6 +1982,8 @@ impl eframe::App for Studio {
                 if let Some(root) = &self.project {
                     ui.label(root.file_name().unwrap_or_default().to_string_lossy());
                 }
+                ui.label(format!("{} objects", self.objects.len()));
+                ui.label(format!("Selected: {}", self.objects[self.selected].name));
                 if self.cached_scene_dirty {
                     ui.label("Unsaved changes");
                 }
