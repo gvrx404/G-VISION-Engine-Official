@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "9c81829",
+      "subject": "Clear project-specific Studio state on switch",
+      "date": "2026-12-24T06:05:26+05:30"
+    },
+    {
       "hash": "41f88d4",
       "subject": "Track unsaved Studio scenes and restore lighting after Play",
       "date": "2026-12-24T06:03:06+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "b32e497",
       "subject": "Buffer pack index reads and share index names during verification",
       "date": "2026-12-24T05:32:10+05:30"
-    },
-    {
-      "hash": "97b2983",
-      "subject": "Reprioritize queued pack reads as the camera and terrain forecast move",
-      "date": "2026-12-24T05:29:04+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "41f88d4"
+  "head": "9c81829"
 }
