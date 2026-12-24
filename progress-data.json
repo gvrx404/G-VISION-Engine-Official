@@ -2220,6 +2220,31 @@
   },
   "commits": [
     {
+      "hash": "11573b5",
+      "subject": "Clear multi-selection with Escape",
+      "date": "2026-12-24T10:30:20+05:30"
+    },
+    {
+      "hash": "4635a2d",
+      "subject": "Respect text focus when opening command palette",
+      "date": "2026-12-24T10:29:04+05:30"
+    },
+    {
+      "hash": "2398fb3",
+      "subject": "Gate Studio shortcuts while dialogs are active",
+      "date": "2026-12-24T10:28:14+05:30"
+    },
+    {
+      "hash": "bca6e5c",
+      "subject": "Frame selected objects from hierarchy focus",
+      "date": "2026-12-24T10:26:12+05:30"
+    },
+    {
+      "hash": "5c646df",
+      "subject": "Add select all shortcut to Studio",
+      "date": "2026-12-24T10:25:18+05:30"
+    },
+    {
       "hash": "f5b3aa0",
       "subject": "Disable scene structure edits during Play",
       "date": "2026-12-24T10:23:33+05:30"
@@ -2233,31 +2258,6 @@
       "hash": "b4c19ab",
       "subject": "Reset terrain navigation when scenes change",
       "date": "2026-12-24T10:21:24+05:30"
-    },
-    {
-      "hash": "649f40c",
-      "subject": "Cover new scene command palette search",
-      "date": "2026-12-24T10:20:26+05:30"
-    },
-    {
-      "hash": "4120c43",
-      "subject": "Test imported mesh collision bounds under scale",
-      "date": "2026-12-24T10:19:30+05:30"
-    },
-    {
-      "hash": "4c01aa0",
-      "subject": "Add new scene to Studio shortcuts and command palette",
-      "date": "2026-12-24T10:18:34+05:30"
-    },
-    {
-      "hash": "1563a6b",
-      "subject": "Create new scenes inside active Studio projects",
-      "date": "2026-12-24T10:17:03+05:30"
-    },
-    {
-      "hash": "6b59cec",
-      "subject": "Duplicate selected objects with the platform shortcut",
-      "date": "2026-12-24T10:15:15+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "f5b3aa0"
+  "head": "11573b5"
 }
