@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "be3b82a",
+      "subject": "Make mesh alpha mode explicit per draw",
+      "date": "2026-12-24T11:44:48+05:30"
+    },
+    {
       "hash": "4d914ed",
       "subject": "Reload mesh pipelines with scene shaders",
       "date": "2026-12-24T11:34:58+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "c002a80",
       "subject": "Document transparent glTF import boundary",
       "date": "2026-12-24T10:46:33+05:30"
-    },
-    {
-      "hash": "ac8889a",
-      "subject": "Validate mesh imports without overwriting assets",
-      "date": "2026-12-24T10:43:33+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "4d914ed"
+  "head": "be3b82a"
 }
