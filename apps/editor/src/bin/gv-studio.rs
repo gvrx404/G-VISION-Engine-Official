@@ -1791,7 +1791,7 @@ impl eframe::App for Studio {
                 }
                 let save_shortcut = !self.playing
                     && !ctx.egui_wants_keyboard_input()
-                    && ctx.input_mut(|input| input.consume_key(Modifiers::CTRL, Key::S));
+                    && ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::S));
                 if ui.add_enabled(!self.playing, Button::new("Save · Ctrl+S")).clicked()
                     || self.take_palette_command(StudioCommand::Save)
                     || save_shortcut
@@ -1809,7 +1809,7 @@ impl eframe::App for Studio {
                 }
                 let load_shortcut = !self.playing
                     && !ctx.egui_wants_keyboard_input()
-                    && ctx.input_mut(|input| input.consume_key(Modifiers::CTRL, Key::L));
+                    && ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::L));
                 if ui.add_enabled(!self.playing, Button::new("Load · Ctrl+L")).clicked()
                     || self.take_palette_command(StudioCommand::Load)
                     || load_shortcut
