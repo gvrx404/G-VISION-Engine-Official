@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "768310f",
+      "subject": "Disable depth writes for blended meshes",
+      "date": "2026-12-24T11:29:24+05:30"
+    },
+    {
       "hash": "fbc3749",
       "subject": "Keep mesh alpha classification valid on updates",
       "date": "2026-12-24T11:19:34+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "7392da9",
       "subject": "Make shift marquee selection additive",
       "date": "2026-12-24T10:40:43+05:30"
-    },
-    {
-      "hash": "7522514",
-      "subject": "Select objects by projected bounds in marquee",
-      "date": "2026-12-24T10:39:18+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "fbc3749"
+  "head": "768310f"
 }
