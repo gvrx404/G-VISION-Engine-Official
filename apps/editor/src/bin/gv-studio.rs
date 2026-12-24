@@ -595,7 +595,11 @@ impl Studio {
             .resizable(false)
             .show(ctx, |ui| {
                 ui.label("Project folder");
-                let path = ui.add(TextEdit::singleline(&mut dialog.path).desired_width(360.));
+                let path = ui
+                    .add(TextEdit::singleline(&mut dialog.path).desired_width(360.).hint_text("C:\\Games\\MyProject"));
+                if dialog.path.is_empty() {
+                    path.request_focus();
+                }
                 if path.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
                     submit = true;
                 }
