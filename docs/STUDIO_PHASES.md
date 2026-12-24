@@ -3,11 +3,11 @@
 ## Implemented
 
 - Studio shell, scene outliner and numeric transform inspector.
-- Scene save/load through GVSC17 with persistent object IDs, lighting and exposure settings and mesh material overrides; older scene versions remain readable.
+- Scene save/load through GVSC18 with persistent object IDs, lighting and exposure settings, mesh material overrides and rigid-body roles; older scene versions remain readable.
 - Play/Stop with native Jolt boxes and static mesh colliders.
 - Authored static or dynamic primitive rigid bodies persist in GVSC18 scenes. The default Play path uses box collision and the native path uses Jolt.
 - Play, Pause, Resume, Step and Stop operate on the simulation clock. Stop restores authored objects, selection and the editor camera from the start of the session.
-- New Project creates a versioned project descriptor, starter scene and asset directories. Open Project loads the saved scene and switches the active asset library. Enter a folder path in the project dialog.
+- New Project creates a versioned project descriptor, a static ground and dynamic cube, and asset directories. Open Project loads the saved scene and switches the active asset library. Enter a folder path in the project dialog; Enter submits and Escape cancels.
 - Studio shows unsaved scene changes and requires a save before switching projects. Loading another scene asks before discarding edits and clears scene undo history. Switching projects clears the previous project's asset, terrain, animation, and GPU state. Play restores authored lighting along with objects and the editor view.
 - Parent-child transforms, reparenting and cycle validation.
 - Multi-selection, marquee selection, undo/redo, move/scale/rotation gizmos and snapping.
@@ -37,4 +37,4 @@ From the workspace root run `cargo run -p gv-editor --bin gv-studio --features n
 
 To reopen a project directly, add `-- --project C:\\path\\to\\project`. Studio also offers New project and Open project in the toolbar.
 
-Use Ctrl+click for multi-selection and Shift+drag for a selection rectangle. **Frame selection** fits the camera to the selected objects. Choose Move, Scale or Rotate to edit. Snap uses the grid step for movement and 15-degree increments for rotation. Assets opens the mesh and scene library.
+Use Ctrl/Command+S to save and Ctrl/Command+L to load. Loading asks before discarding edits. Ctrl/Command+Z and Ctrl/Command+Shift+Z undo and redo. Use Ctrl/Command+click for multi-selection and Shift+drag for a selection rectangle. **Frame selection** or F fits the camera to selected objects. Hover the viewport for WASD movement, Q/E vertical movement, Shift to move faster, mouse drag to orbit and wheel to zoom. Choose Move, Scale or Rotate to edit. Snap uses the grid step for movement and 15-degree increments for rotation. Assets opens the mesh and scene library.
