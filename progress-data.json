@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "1563a6b",
+      "subject": "Create new scenes inside active Studio projects",
+      "date": "2026-12-24T10:17:03+05:30"
+    },
+    {
       "hash": "6b59cec",
       "subject": "Duplicate selected objects with the platform shortcut",
       "date": "2026-12-24T10:15:15+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "e5f8f5b",
       "subject": "Test viewport fly camera movement axes",
       "date": "2026-12-24T10:08:37+05:30"
-    },
-    {
-      "hash": "67b0499",
-      "subject": "Throttle unsaved scene status comparisons",
-      "date": "2026-12-24T10:07:09+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "6b59cec"
+  "head": "1563a6b"
 }
