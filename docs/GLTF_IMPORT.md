@@ -16,6 +16,11 @@ up to four joint influences per vertex and up to 128 clips per skin.
 The current file and embedded resource limit is 32 MiB. Morph animation and
 animated non-joint ancestors remain unsupported.
 
+Static materials using glTF `OPAQUE` and `MASK` alpha modes are supported.
+`BLEND` materials are rejected during import because the forward renderer does
+not yet have a sorted transparent mesh pass. No partially imported asset is
+written when this validation fails.
+
 ## GPU skinning
 
 Enable the renderer's `asset-skinning` feature and pass the imported geometry to
