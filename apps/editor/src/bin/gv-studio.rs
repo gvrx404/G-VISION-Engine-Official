@@ -427,6 +427,26 @@ impl Studio {
         self.project.as_deref().map(studio_project::scene_path).unwrap_or_else(|| "studio-scene.gvscene".into())
     }
 
+    fn activate_project(&mut self, root: std::path::PathBuf, scene: SceneDocument) -> Result<(), String> {
+        std::env::set_current_dir(&root).map_err(|error| error.to_string())?;
+        self.project = Some(root);
+        self.objects = scene.objects;
+        self.sun = scene.sun;
+        self.point = scene.point;
+        self.spot = scene.spot;
+        self.selected = 0;
+        self.extra_selection.clear();
+        self.undo.clear();
+        self.redo.clear();
+        self.meshes = studio_mesh::MeshLibrary::default();
+        self.asset_index = studio_mesh::AssetIndex::default();
+        self.asset_index.refresh();
+        self.uploaded_mesh_revision = None;
+        self.frame_selection = true;
+        self.status = "Project opened".into();
+        Ok(())
+    }
+
     fn project_dialog(&mut self, ctx: &Context) {
         let Some(mut dialog) = self.project_dialog.take() else { return };
         let mut submit = false;
@@ -472,26 +492,10 @@ impl Studio {
             });
             match result {
                 Ok((root, scene)) => {
-                    if let Err(error) = std::env::set_current_dir(&root) {
+                    if let Err(error) = self.activate_project(root, scene) {
                         self.status = error.to_string();
                         self.project_dialog = Some(dialog);
-                        return;
                     }
-                    self.project = Some(root);
-                    self.objects = scene.objects;
-                    self.sun = scene.sun;
-                    self.point = scene.point;
-                    self.spot = scene.spot;
-                    self.selected = 0;
-                    self.extra_selection.clear();
-                    self.undo.clear();
-                    self.redo.clear();
-                    self.meshes = studio_mesh::MeshLibrary::default();
-                    self.asset_index = studio_mesh::AssetIndex::default();
-                    self.asset_index.refresh();
-                    self.uploaded_mesh_revision = None;
-                    self.frame_selection = true;
-                    self.status = "Project opened".into();
                 }
                 Err(error) => {
                     self.status = error;
@@ -2707,6 +2711,17 @@ fn main() -> eframe::Result {
     let mut app = app;
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
+        if arg == "--project" {
+            let result = args.next().ok_or_else(|| "Missing project folder".to_owned()).and_then(|path| {
+                let root = studio_project::open(std::path::Path::new(&path))?;
+                let scene = load_scene_at(&studio_project::scene_path(&root)).map_err(|error| error.to_string())?;
+                app.activate_project(root, scene)
+            });
+            if let Err(error) = result {
+                eprintln!("Could not open startup project: {error}");
+                app.status = format!("Could not open startup project: {error}");
+            }
+        }
         if arg == "--scene" {
             match args
                 .next()

@@ -33,4 +33,6 @@ The GPU viewport shares the UI device and displays the render texture directly. 
 
 From the workspace root run `cargo run -p gv-editor --bin gv-studio --features native`.
 
+To reopen a project directly, add `-- --project C:\\path\\to\\project`. Studio also offers New project and Open project in the toolbar.
+
 Use Ctrl+click for multi-selection and Shift+drag for a selection rectangle. **Frame selection** fits the camera to the selected objects. Choose Move, Scale or Rotate to edit. Snap uses the grid step for movement and 15-degree increments for rotation. Assets opens the mesh and scene library.
