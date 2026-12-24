@@ -2220,44 +2220,44 @@
   },
   "commits": [
     {
-      "hash": "2c12d26a",
+      "hash": "cf6e752",
+      "subject": "Bound streamed mesh upload and scene memory",
+      "date": "2026-12-24T18:35:20+05:30"
+    },
+    {
+      "hash": "2c12d26",
       "subject": "Bound scene cache memory and report evictions",
       "date": "2026-12-24T17:31:03+05:30"
     },
     {
-      "hash": "901331e1",
+      "hash": "901331e",
       "subject": "Add scene memory budget diagnostics",
       "date": "2026-12-24T16:02:12+05:30"
     },
     {
-      "hash": "40432f14",
+      "hash": "40432f1",
       "subject": "Improve bounded world scene synchronization",
       "date": "2026-12-24T15:02:08+05:30"
     },
     {
-      "hash": "e5e02488",
+      "hash": "e5e0248",
       "subject": "Optimize open-world streaming and foliage updates",
       "date": "2026-12-24T13:57:02+05:30"
     },
     {
-      "hash": "a1af6cee",
+      "hash": "a1af6ce",
       "subject": "Skip unchanged streamed foliage uploads",
       "date": "2026-12-24T12:56:22+05:30"
     },
     {
-      "hash": "e10cfe99",
+      "hash": "e10cfe9",
       "subject": "Require asset alpha modes in renderer package",
       "date": "2026-12-24T12:49:26+05:30"
     },
     {
-      "hash": "efdbdefd",
+      "hash": "efdbdef",
       "subject": "Build only mesh material bindings used by draw mode",
       "date": "2026-12-24T12:20:24+05:30"
-    },
-    {
-      "hash": "dee5e570",
-      "subject": "Allocate blend material bindings only when needed",
-      "date": "2026-12-24T12:16:10+05:30"
     }
   ],
   "groups": [
@@ -7432,7 +7432,7 @@
       ]
     }
   ],
-  "branch": "unknown",
+  "branch": "main",
   "dirty": false,
-  "head": "2c12d26a"
+  "head": "cf6e752"
 }
