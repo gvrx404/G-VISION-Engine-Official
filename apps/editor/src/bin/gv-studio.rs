@@ -1517,14 +1517,14 @@ fn set_world_poses(objects: &mut [Object], positions: &[Vec3], rotations: &[Quat
 }
 
 #[cfg(not(feature = "native"))]
-fn scene_box_world(objects: &[Object]) -> Option<gv_physics::box_world::BoxWorld> {
+fn scene_box_world(objects: &[Object], meshes: &studio_mesh::MeshLibrary) -> Option<gv_physics::box_world::BoxWorld> {
     use gv_physics::box_world::{BoxBody, BoxWorld};
     let transforms = world_transforms(objects)?;
     let bodies = transforms
         .iter()
         .zip(objects)
         .map(|(transform, object)| {
-            let half = transform.scale * 0.5;
+            let half = meshes.bounds(object, *transform).map_or(transform.scale, |bounds| bounds.scale) * 0.5;
             let x = (transform.rotation * Vec3::X).abs() * half.x;
             let y = (transform.rotation * Vec3::Y).abs() * half.y;
             let z = (transform.rotation * Vec3::Z).abs() * half.z;
@@ -1774,7 +1774,7 @@ impl eframe::App for Studio {
                     } else {
                         #[cfg(not(feature = "native"))]
                         {
-                            self.box_physics = scene_box_world(&self.objects);
+                            self.box_physics = scene_box_world(&self.objects, &self.meshes);
                             if self.box_physics.is_none() {
                                 self.status = "Invalid primitive physics geometry".into();
                                 return;
@@ -3122,7 +3122,7 @@ mod tests {
     #[test]
     fn starter_project_cube_lands_on_its_ground() {
         let mut objects = starter_scene_objects();
-        let mut physics = scene_box_world(&objects).unwrap();
+        let mut physics = scene_box_world(&objects, &studio_mesh::MeshLibrary::default()).unwrap();
         for _ in 0..256 {
             assert!(physics.step(1. / 128.));
         }
@@ -3147,7 +3147,7 @@ mod tests {
             encode_scene_document(&authored, SunSettings::default(), PointSettings::default(), SpotSettings::default());
         let mut runtime = decode_scene_document(&encoded).unwrap().objects;
         assert_eq!(runtime, authored);
-        let mut physics = scene_box_world(&runtime).unwrap();
+        let mut physics = scene_box_world(&runtime, &studio_mesh::MeshLibrary::default()).unwrap();
         for _ in 0..240 {
             assert!(physics.step(1. / 128.));
         }
