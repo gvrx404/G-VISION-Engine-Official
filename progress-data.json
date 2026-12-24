@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "e10cfe9",
+      "subject": "Require asset alpha modes in renderer package",
+      "date": "2026-12-24T12:49:26+05:30"
+    },
+    {
       "hash": "efdbdef",
       "subject": "Build only mesh material bindings used by draw mode",
       "date": "2026-12-24T12:20:24+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "768310f",
       "subject": "Disable depth writes for blended meshes",
       "date": "2026-12-24T11:29:24+05:30"
-    },
-    {
-      "hash": "fbc3749",
-      "subject": "Keep mesh alpha classification valid on updates",
-      "date": "2026-12-24T11:19:34+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "efdbdef"
+  "head": "e10cfe9"
 }
