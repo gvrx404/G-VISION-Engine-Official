@@ -2220,44 +2220,44 @@
   },
   "commits": [
     {
+      "hash": "d9745b0",
+      "subject": "Delete selected objects with the keyboard",
+      "date": "2026-12-24T10:14:08+05:30"
+    },
+    {
+      "hash": "29b9e95",
+      "subject": "Clarify imported mesh collision limits",
+      "date": "2026-12-24T10:12:42+05:30"
+    },
+    {
+      "hash": "17301b3",
+      "subject": "Keep imported meshes static in default Play physics",
+      "date": "2026-12-24T10:12:02+05:30"
+    },
+    {
+      "hash": "65b7bef",
+      "subject": "Use imported mesh bounds for primitive Play colliders",
+      "date": "2026-12-24T10:11:03+05:30"
+    },
+    {
+      "hash": "092395e",
+      "subject": "Show live scene selection in the status strip",
+      "date": "2026-12-24T10:09:31+05:30"
+    },
+    {
+      "hash": "e5f8f5b",
+      "subject": "Test viewport fly camera movement axes",
+      "date": "2026-12-24T10:08:37+05:30"
+    },
+    {
+      "hash": "67b0499",
+      "subject": "Throttle unsaved scene status comparisons",
+      "date": "2026-12-24T10:07:09+05:30"
+    },
+    {
       "hash": "dc0c632",
       "subject": "Use a project path hint for each host platform",
       "date": "2026-12-24T10:05:18+05:30"
-    },
-    {
-      "hash": "3f5b3ec",
-      "subject": "Normalize pasted project folder paths",
-      "date": "2026-12-24T10:04:20+05:30"
-    },
-    {
-      "hash": "55e2503",
-      "subject": "Focus and hint the Studio project folder field",
-      "date": "2026-12-24T10:03:24+05:30"
-    },
-    {
-      "hash": "9956f1f",
-      "subject": "Document current Studio project and editor controls",
-      "date": "2026-12-24T10:02:34+05:30"
-    },
-    {
-      "hash": "3fabc3f",
-      "subject": "Show the active Studio project in the toolbar",
-      "date": "2026-12-24T10:01:47+05:30"
-    },
-    {
-      "hash": "d8d6ecc",
-      "subject": "Report the active scene path after saving",
-      "date": "2026-12-24T10:00:51+05:30"
-    },
-    {
-      "hash": "4881d75",
-      "subject": "Verify starter project ground supports the cube",
-      "date": "2026-12-24T10:00:02+05:30"
-    },
-    {
-      "hash": "aa3be60",
-      "subject": "Start new Studio projects with a static ground and cube",
-      "date": "2026-12-24T09:59:12+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "dc0c632"
+  "head": "d9745b0"
 }
