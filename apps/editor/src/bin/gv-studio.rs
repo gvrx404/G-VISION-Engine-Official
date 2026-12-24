@@ -520,6 +520,15 @@ impl Studio {
         self.extra_selection.clear();
         self.undo.clear();
         self.redo.clear();
+        self.material_clipboard = None;
+        if let Some(recording) = self.camera_recording.take() {
+            self.status = match recording.finish() {
+                Ok(path) => format!("Camera recording saved to {}", path.display()),
+                Err(error) => format!("Camera recording failed: {error}"),
+            };
+        }
+        self.palette_query.clear();
+        self.palette_command = None;
         self.meshes = studio_mesh::MeshLibrary::default();
         self.asset_index = studio_mesh::AssetIndex::default();
         self.asset_index.refresh();
@@ -536,6 +545,7 @@ impl Studio {
         #[cfg(feature = "native")]
         {
             self.terrain_route = None;
+            self.route_endpoints = [glam::UVec2::splat(2), glam::UVec2::splat(29)];
         }
         self.gpu = None;
         self.gpu_failed = false;
