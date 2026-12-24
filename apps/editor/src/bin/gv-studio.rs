@@ -1579,6 +1579,10 @@ fn nearest_ring_segment(points: &[Pos2], pointer: Pos2) -> (f32, Vec2) {
         .unwrap_or((f32::INFINITY, Vec2::ZERO))
 }
 
+fn camera_fly_direction(yaw: f32, forward: f32, lateral: f32, vertical: f32) -> Vec3 {
+    Vec3::new(yaw.cos() * lateral, vertical, -yaw.sin() * lateral) + Vec3::new(-yaw.sin(), 0., -yaw.cos()) * forward
+}
+
 impl eframe::App for Studio {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -2404,8 +2408,7 @@ impl eframe::App for Studio {
                 let horizontal = (forward as i8 - backward as i8) as f32;
                 let lateral = (right as i8 - left as i8) as f32;
                 let vertical = (up as i8 - down as i8) as f32;
-                let movement = Vec3::new(self.yaw.cos() * lateral, vertical, -self.yaw.sin() * lateral)
-                    + Vec3::new(-self.yaw.sin(), 0., -self.yaw.cos()) * horizontal;
+                let movement = camera_fly_direction(self.yaw, horizontal, lateral, vertical);
                 if movement != Vec3::ZERO {
                     let speed = self.distance * if fast { 2.4 } else { 0.8 };
                     self.focus += movement.normalize() * speed * dt;
@@ -3103,6 +3106,14 @@ mod tests {
         assert_eq!(normalize_project_path("  \"C:\\Games\\My Project\"  "), "C:\\Games\\My Project");
         assert_eq!(normalize_project_path("  C:\\Games\\My Project  "), "C:\\Games\\My Project");
         assert!(normalize_project_path("  \"  ").is_empty());
+    }
+
+    #[test]
+    fn free_camera_forward_right_and_vertical_axes_are_consistent() {
+        assert!(camera_fly_direction(0., 1., 0., 0.).abs_diff_eq(-Vec3::Z, 1e-6));
+        assert!(camera_fly_direction(0., 0., 1., 0.).abs_diff_eq(Vec3::X, 1e-6));
+        assert!(camera_fly_direction(0., 0., 0., 1.).abs_diff_eq(Vec3::Y, 1e-6));
+        assert!(camera_fly_direction(std::f32::consts::FRAC_PI_2, 1., 0., 0.).abs_diff_eq(-Vec3::X, 1e-6));
     }
 
     #[cfg(not(feature = "native"))]
