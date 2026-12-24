@@ -1946,8 +1946,15 @@ impl eframe::App for Studio {
                             size: Vec3::new(10., 0.5, 10.),
                         });
                     }
-                    if ui.add_enabled(self.objects.len() < 4096, Button::new("Duplicate primary")).clicked()
+                    let duplicate_shortcut = self.objects.len() < 4096
+                        && !self.playing
+                        && !ctx.egui_wants_keyboard_input()
+                        && ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::D));
+                    if ui
+                        .add_enabled(self.objects.len() < 4096 && !self.playing, Button::new("Duplicate primary"))
+                        .clicked()
                         || self.take_palette_command(StudioCommand::Duplicate)
+                        || duplicate_shortcut
                     {
                         self.extra_selection.clear();
                         let mut copy = self.objects[self.selected].clone();
