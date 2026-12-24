@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "3259382",
+      "subject": "Reset project scoped Studio tools on switch",
+      "date": "2026-12-24T09:50:11+05:30"
+    },
+    {
       "hash": "e55dbfe",
       "subject": "Add keyboard movement to the Studio viewport camera",
       "date": "2026-12-24T09:48:55+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "d852f80",
       "subject": "Create and open Studio projects with isolated scene and asset paths",
       "date": "2026-12-24T05:57:16+05:30"
-    },
-    {
-      "hash": "a4cab4c",
-      "subject": "Add pause and step controls with editor state restoration",
-      "date": "2026-12-24T05:53:48+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "e55dbfe"
+  "head": "3259382"
 }
