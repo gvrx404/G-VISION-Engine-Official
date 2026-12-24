@@ -15,6 +15,7 @@ use std::{
 
 type TerrainSource<'a> = (&'a PartitionTerrain, glam::DVec3, Option<(glam::DVec3, PartitionTerrainLod, f64)>);
 type SceneInstance = (Entity, Transform, Arc<str>, bool);
+const DEFAULT_INSTANCE_SCRATCH_BUDGET_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Copy)]
 struct MeshRange {
@@ -344,8 +345,12 @@ pub struct SceneUpdate {
     pub deferred_mesh_decodes: usize,
     /// Decoded mesh assets uploaded to the GPU during this sync call.
     pub mesh_uploads: usize,
+    /// Estimated mesh geometry and unique material texel bytes admitted per sync.
+    pub mesh_upload_payload_bytes: usize,
     /// CPU payload capacity retained by decoded mesh and material caches.
     pub mesh_cache_cpu_bytes: usize,
+    /// Completed decode payload bytes staged before renderer-thread uploads.
+    pub decoded_mesh_staging_bytes: usize,
     pub instances: usize,
     pub rejected: Vec<String>,
 }
@@ -355,6 +360,10 @@ pub struct SceneUpdate {
 pub struct PartitionSceneMemory {
     /// Optional limit for decoded mesh and material CPU payload.
     pub mesh_cache_budget_bytes: Option<usize>,
+    /// Optional limit for completed decodes waiting for renderer-thread upload.
+    pub decoded_mesh_staging_budget_bytes: Option<usize>,
+    /// Optional estimated mesh payload upload limit per sync.
+    pub mesh_upload_payload_budget_bytes: Option<usize>,
     /// Cumulative decoded mesh entries removed by budget trimming.
     pub mesh_cache_evictions: u64,
     /// Effective transformed-instance cache limit, including its default.
@@ -377,6 +386,12 @@ pub struct PartitionSceneMemory {
     pub terrain_meshes: usize,
     /// Retained scene vertex, index and draw-range snapshot payload.
     pub scene_snapshot: usize,
+    /// Capacity of the retained previous scene instance list.
+    pub previous_scene_instances: usize,
+    /// Capacity of the reusable scene instance scratch list.
+    pub scene_instance_scratch: usize,
+    /// Maximum capacity retained by the reusable scene instance scratch list.
+    pub scene_instance_scratch_budget_bytes: usize,
     /// Saturating sum of the tracked CPU payload categories above.
     pub total_tracked_cpu_payload: usize,
 }
@@ -395,6 +410,8 @@ pub struct PartitionScene {
     decode_pool: Option<JobPool>,
     decode_tasks: HashMap<String, Task<Result<Mesh, &'static str>>>,
     decoded_meshes: HashMap<String, Mesh>,
+    decoded_mesh_staging_budget: Option<usize>,
+    mesh_upload_payload_budget: Option<usize>,
     decode_task_limit: usize,
     decode_upload_budget: usize,
     synced_world_id: Option<u64>,
@@ -425,6 +442,8 @@ pub struct PartitionScene {
     lod_tick: u64,
     last_lod_camera: Option<glam::DVec3>,
     batch_snapshot: Option<SceneBatchSnapshot>,
+    instance_scratch: Vec<SceneInstance>,
+    instance_scratch_budget: Option<usize>,
     geometry_spans: Vec<GeometrySpan>,
     snapshot_budget: Option<usize>,
 }
@@ -499,6 +518,33 @@ impl CachedMesh {
     fn texture(&self, source: &Option<Arc<MaterialTexture>>) -> Option<MeshTexture> {
         source.as_ref().and_then(|s| self.textures.get(&(Arc::as_ptr(s) as usize))).cloned()
     }
+}
+
+fn estimate_mesh_upload_payload_bytes(mesh: &Mesh) -> usize {
+    let bytes_per_vertex = std::mem::size_of::<MeshVertex>().saturating_add(std::mem::size_of::<[f32; 3]>());
+    let geometry_bytes = mesh
+        .vertices
+        .len()
+        .saturating_mul(bytes_per_vertex)
+        .saturating_add(mesh.indices.len().saturating_mul(std::mem::size_of::<u32>()));
+    let mut textures = HashSet::new();
+    let texture_bytes = mesh
+        .sections
+        .iter()
+        .flat_map(|section| {
+            [
+                &section.base_color,
+                &section.metallic_roughness,
+                &section.emissive,
+                &section.normal_map,
+                &section.ambient_occlusion,
+            ]
+        })
+        .flatten()
+        .filter(|texture| textures.insert(Arc::as_ptr(texture) as usize))
+        .map(|texture| texture.rgba.len())
+        .fold(0usize, usize::saturating_add);
+    geometry_bytes.saturating_add(texture_bytes)
 }
 
 /// Build forward vertices and indices for a sampled terrain region.
@@ -614,6 +660,20 @@ pub fn build_partition_terrain_mesh(
 }
 
 impl PartitionScene {
+    fn retain_instance_scratch(&mut self, mut candidate: Vec<SceneInstance>) {
+        let bytes = candidate.capacity().saturating_mul(std::mem::size_of::<SceneInstance>());
+        let budget = self.instance_scratch_budget.unwrap_or(DEFAULT_INSTANCE_SCRATCH_BUDGET_BYTES);
+        if bytes <= budget && candidate.capacity() > self.instance_scratch.capacity() {
+            candidate.clear();
+            self.instance_scratch = candidate;
+        }
+    }
+
+    fn invalidate_previous(&mut self) {
+        let Some(previous) = self.previous.take() else { return };
+        self.retain_instance_scratch(previous);
+    }
+
     fn insert_cached_mesh(&mut self, name: String, mut mesh: CachedMesh) {
         self.mesh_cache_clock = self.mesh_cache_clock.saturating_add(1);
         mesh.last_used = self.mesh_cache_clock;
@@ -669,13 +729,46 @@ impl PartitionScene {
         self.decode_task_limit = workers.saturating_add(queued_jobs);
         self.decode_upload_budget = 2;
         self.decode_pool = Some(JobPool::with_capacity(workers, queued_jobs));
-        self.previous = None;
+        self.invalidate_previous();
     }
 
     /// Limit completed background decodes uploaded during each scene sync.
     /// At least one mesh is uploaded per call to ensure forward progress.
     pub fn set_background_mesh_upload_budget(&mut self, max_uploads: usize) {
         self.decode_upload_budget = max_uploads.max(1);
+    }
+
+    /// Bound completed decoded mesh payload waiting for renderer-thread upload.
+    /// One mesh may push the staging total over the limit because payloads
+    /// cannot be split.
+    /// The budget excludes worker allocations and running decode tasks.
+    pub fn set_background_mesh_staging_budget(&mut self, bytes: usize) {
+        self.decoded_mesh_staging_budget = Some(bytes);
+    }
+
+    /// Remove the completed decode staging limit.
+    pub fn clear_background_mesh_staging_budget(&mut self) {
+        self.decoded_mesh_staging_budget = None;
+    }
+
+    /// Limit estimated geometry and material texel bytes admitted for mesh
+    /// upload during each background-decoding sync. One mesh may exceed it.
+    pub fn set_background_mesh_upload_byte_budget(&mut self, bytes: usize) {
+        self.mesh_upload_payload_budget = Some(bytes);
+    }
+
+    /// Remove the background mesh upload payload limit.
+    pub fn clear_background_mesh_upload_byte_budget(&mut self) {
+        self.mesh_upload_payload_budget = None;
+    }
+
+    /// Limit retained capacity for the reusable scene instance scratch vector.
+    /// The default is 1 MiB; zero disables scratch capacity retention.
+    pub fn set_scene_instance_scratch_budget(&mut self, bytes: usize) {
+        self.instance_scratch_budget = Some(bytes);
+        if self.instance_scratch.capacity().saturating_mul(std::mem::size_of::<SceneInstance>()) > bytes {
+            self.instance_scratch = Vec::new();
+        }
     }
 
     /// Disable background decoding and return to synchronous mesh loading.
@@ -685,7 +778,7 @@ impl PartitionScene {
         self.decode_pool = None;
         self.decode_task_limit = 0;
         self.decode_upload_budget = 0;
-        self.previous = None;
+        self.invalidate_previous();
     }
 
     /// Set terrain culling from an origin-relative view-projection matrix.
@@ -707,7 +800,7 @@ impl PartitionScene {
             return Err(GpuError::Frame("invalid terrain frustum"));
         }
         if self.terrain_frustum != planes {
-            self.previous = None;
+            self.invalidate_previous();
         }
         self.terrain_frustum = planes;
         if planes.is_none() {
@@ -1224,7 +1317,7 @@ impl PartitionScene {
         self.rejected.clear();
         self.instance_vertices.clear();
         self.instance_bytes = 0;
-        self.previous = None;
+        self.invalidate_previous();
         self.batch_snapshot = None;
         self.geometry_spans.clear();
     }
@@ -1369,7 +1462,8 @@ impl PartitionScene {
             let keep_radius = range.radius * (1. + range.hysteresis);
             (range.camera - range.origin, range.radius * range.radius, keep_radius * keep_radius)
         });
-        let mut instances = Vec::new();
+        let mut instances = std::mem::take(&mut self.instance_scratch);
+        instances.clear();
         let mut culled_instances = 0;
         for (entity, _, asset) in world.pairs::<Transform, MeshAsset>() {
             if excluded.contains(&entity) {
@@ -1403,13 +1497,21 @@ impl PartitionScene {
             instances.push((entity, transform, name, stream.asset(&asset.0).is_some()));
         }
         instances.sort_unstable_by_key(|(entity, _, _, _)| entity.0);
-        let active_assets: HashSet<String> =
-            instances.iter().filter(|(_, _, _, resident)| *resident).map(|(_, _, name, _)| name.to_string()).collect();
-        self.decode_tasks.retain(|name, _| active_assets.contains(name));
-        self.decoded_meshes.retain(|name, _| active_assets.contains(name));
-        let task_names: Vec<String> = self.decode_tasks.keys().cloned().collect();
+        let active_assets: HashSet<&str> =
+            instances.iter().filter(|(_, _, _, resident)| *resident).map(|(_, _, name, _)| name.as_ref()).collect();
+        self.decode_tasks.retain(|name, _| active_assets.contains(name.as_str()));
+        self.decoded_meshes.retain(|name, _| active_assets.contains(name.as_str()));
+        let mut task_names: Vec<String> = self.decode_tasks.keys().cloned().collect();
+        task_names.sort_unstable();
+        let mut decoded_staging_bytes =
+            self.decoded_meshes.values().map(mesh_cpu_bytes).fold(0usize, usize::saturating_add);
         let mut decode_rejected = Vec::new();
         for name in task_names {
+            if self.decoded_mesh_staging_budget.is_some_and(|budget| decoded_staging_bytes >= budget)
+                && decoded_staging_bytes > 0
+            {
+                break;
+            }
             let result = self.decode_tasks.get_mut(&name).and_then(|task| match task.try_take() {
                 Ok(Some(result)) => Some(Ok(result)),
                 Err(error) => Some(Err(error)),
@@ -1418,7 +1520,8 @@ impl PartitionScene {
             let Some(result) = result else { continue };
             self.decode_tasks.remove(&name);
             match result {
-                Ok(Ok(mesh)) if stream.asset(&name).is_some() && active_assets.contains(&name) => {
+                Ok(Ok(mesh)) if stream.asset(&name).is_some() && active_assets.contains(name.as_str()) => {
+                    decoded_staging_bytes = decoded_staging_bytes.saturating_add(mesh_cpu_bytes(&mesh));
                     self.decoded_meshes.insert(name, mesh);
                 }
                 Ok(Err(_)) | Err(TaskError::Panicked | TaskError::Disconnected) => {
@@ -1429,32 +1532,40 @@ impl PartitionScene {
             }
         }
         let mut mesh_uploads = 0;
+        let mut mesh_upload_payload_bytes = 0usize;
         let mut ready_names: Vec<String> = self.decoded_meshes.keys().cloned().collect();
         ready_names.sort_unstable();
         for name in ready_names.into_iter().take(self.decode_upload_budget) {
+            if self.mesh_upload_payload_budget.is_some_and(|budget| mesh_upload_payload_bytes >= budget)
+                && mesh_upload_payload_bytes > 0
+            {
+                break;
+            }
             if let Some(mesh) = self.decoded_meshes.remove(&name) {
+                mesh_upload_payload_bytes =
+                    mesh_upload_payload_bytes.saturating_add(estimate_mesh_upload_payload_bytes(&mesh));
                 self.insert_cached_mesh(name, CachedMesh::upload(renderer, mesh)?);
                 mesh_uploads += 1;
             }
         }
         if mesh_uploads > 0 {
-            self.previous = None;
+            self.invalidate_previous();
         }
         let mut pending_mesh_decodes = active_assets
             .iter()
-            .filter(|name| {
-                !self.cache.contains_key(name.as_str())
-                    && !self.rejected.contains(name.as_str())
-                    && (self.decode_pool.is_some() || self.decode_tasks.contains_key(name.as_str()))
+            .filter(|&&name| {
+                !self.cache.contains_key(name)
+                    && !self.rejected.contains(name)
+                    && (self.decode_pool.is_some() || self.decode_tasks.contains_key(name))
             })
             .count();
         let mut deferred_mesh_decodes = active_assets
             .iter()
-            .filter(|name| {
-                !self.cache.contains_key(name.as_str())
-                    && !self.rejected.contains(name.as_str())
-                    && !self.decode_tasks.contains_key(name.as_str())
-                    && !self.decoded_meshes.contains_key(name.as_str())
+            .filter(|&&name| {
+                !self.cache.contains_key(name)
+                    && !self.rejected.contains(name)
+                    && !self.decode_tasks.contains_key(name)
+                    && !self.decoded_meshes.contains_key(name)
             })
             .count();
         if self.decode_pool.is_none() {
@@ -1466,12 +1577,15 @@ impl PartitionScene {
         {
             let count = instances.len();
             self.prune_asset_names();
+            self.retain_instance_scratch(instances);
             return Ok(SceneUpdate {
                 instances: count,
                 culled_instances,
                 pending_mesh_decodes,
                 deferred_mesh_decodes,
                 mesh_uploads,
+                mesh_upload_payload_bytes,
+                decoded_mesh_staging_bytes: decoded_staging_bytes,
                 mesh_cache_cpu_bytes: self.mesh_cache_cpu_bytes,
                 rejected: decode_rejected,
                 ..Default::default()
@@ -1481,11 +1595,14 @@ impl PartitionScene {
             if let Some(geometry) = voxels {
                 if let Some(update) = self.update_geometry_only(renderer, geometry, geometry_key, instances.len())? {
                     self.prune_asset_names();
+                    self.retain_instance_scratch(instances);
                     return Ok(SceneUpdate {
                         culled_instances,
                         pending_mesh_decodes,
                         deferred_mesh_decodes,
                         mesh_uploads,
+                        mesh_upload_payload_bytes,
+                        decoded_mesh_staging_bytes: decoded_staging_bytes,
                         mesh_cache_cpu_bytes: self.mesh_cache_cpu_bytes,
                         rejected: decode_rejected,
                         ..update
@@ -1675,15 +1792,15 @@ impl PartitionScene {
         if self.decode_pool.is_some() {
             pending_mesh_decodes = active_assets
                 .iter()
-                .filter(|name| !self.cache.contains_key(name.as_str()) && !self.rejected.contains(name.as_str()))
+                .filter(|&&name| !self.cache.contains_key(name) && !self.rejected.contains(name))
                 .count();
             deferred_mesh_decodes = active_assets
                 .iter()
-                .filter(|name| {
-                    !self.cache.contains_key(name.as_str())
-                        && !self.rejected.contains(name.as_str())
-                        && !self.decode_tasks.contains_key(name.as_str())
-                        && !self.decoded_meshes.contains_key(name.as_str())
+                .filter(|&&name| {
+                    !self.cache.contains_key(name)
+                        && !self.rejected.contains(name)
+                        && !self.decode_tasks.contains_key(name)
+                        && !self.decoded_meshes.contains_key(name)
                 })
                 .count();
         }
@@ -1846,7 +1963,9 @@ impl PartitionScene {
             }
         }
         let count = instances.len();
-        self.previous = Some(instances);
+        if let Some(previous) = self.previous.replace(instances) {
+            self.retain_instance_scratch(previous);
+        }
         self.synced_world_id = Some(world.id());
         self.synced_transform_revision = Some(world.component_revision::<Transform>());
         self.synced_parent_revision = Some(world.component_revision::<gv_ecs::hierarchy::Parent>());
@@ -1873,6 +1992,8 @@ impl PartitionScene {
             pending_mesh_decodes,
             deferred_mesh_decodes,
             mesh_uploads,
+            mesh_upload_payload_bytes,
+            decoded_mesh_staging_bytes: decoded_staging_bytes,
             mesh_cache_cpu_bytes: self.mesh_cache_cpu_bytes,
             instances: count,
             rejected,
@@ -1922,13 +2043,23 @@ impl PartitionScene {
         let transformed_instances = self.instance_cache_bytes();
         let terrain_meshes = self.terrain_cache_bytes();
         let scene_snapshot = self.scene_snapshot_bytes();
+        let previous_scene_instances = self
+            .previous
+            .as_ref()
+            .map_or(0, |instances| instances.capacity().saturating_mul(std::mem::size_of::<SceneInstance>()));
+        let scene_instance_scratch =
+            self.instance_scratch.capacity().saturating_mul(std::mem::size_of::<SceneInstance>());
         let total_tracked_cpu_payload = decoded_mesh_assets
             .saturating_add(decoded_meshes_waiting_upload)
             .saturating_add(transformed_instances)
             .saturating_add(terrain_meshes)
-            .saturating_add(scene_snapshot);
+            .saturating_add(scene_snapshot)
+            .saturating_add(previous_scene_instances)
+            .saturating_add(scene_instance_scratch);
         PartitionSceneMemory {
             mesh_cache_budget_bytes: self.mesh_cache_budget,
+            decoded_mesh_staging_budget_bytes: self.decoded_mesh_staging_budget,
+            mesh_upload_payload_budget_bytes: self.mesh_upload_payload_budget,
             mesh_cache_evictions: self.mesh_cache_evictions,
             instance_cache_budget_bytes: self.instance_budget.unwrap_or(64 * 1024 * 1024),
             instance_cache_evictions: self.instance_evictions,
@@ -1940,6 +2071,11 @@ impl PartitionScene {
             transformed_instances,
             terrain_meshes,
             scene_snapshot,
+            previous_scene_instances,
+            scene_instance_scratch,
+            scene_instance_scratch_budget_bytes: self
+                .instance_scratch_budget
+                .unwrap_or(DEFAULT_INSTANCE_SCRATCH_BUDGET_BYTES),
             total_tracked_cpu_payload,
         }
     }

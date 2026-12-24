@@ -2096,15 +2096,15 @@
     }
   ],
   "roadmap": {
-    "total": 1383,
-    "done": 281,
+    "total": 1388,
+    "done": 286,
     "partial": 82,
-    "productionTotal": 1217,
+    "productionTotal": 1222,
     "areas": [
       {
         "name": "Rendering",
-        "total": 214,
-        "done": 47,
+        "total": 219,
+        "done": 52,
         "partial": 13,
         "groups": 7
       },
@@ -2220,42 +2220,42 @@
   },
   "commits": [
     {
-      "hash": "2c12d26",
+      "hash": "2c12d26a",
       "subject": "Bound scene cache memory and report evictions",
       "date": "2026-12-24T17:31:03+05:30"
     },
     {
-      "hash": "901331e",
+      "hash": "901331e1",
       "subject": "Add scene memory budget diagnostics",
       "date": "2026-12-24T16:02:12+05:30"
     },
     {
-      "hash": "40432f1",
+      "hash": "40432f14",
       "subject": "Improve bounded world scene synchronization",
       "date": "2026-12-24T15:02:08+05:30"
     },
     {
-      "hash": "e5e0248",
+      "hash": "e5e02488",
       "subject": "Optimize open-world streaming and foliage updates",
       "date": "2026-12-24T13:57:02+05:30"
     },
     {
-      "hash": "a1af6ce",
+      "hash": "a1af6cee",
       "subject": "Skip unchanged streamed foliage uploads",
       "date": "2026-12-24T12:56:22+05:30"
     },
     {
-      "hash": "e10cfe9",
+      "hash": "e10cfe99",
       "subject": "Require asset alpha modes in renderer package",
       "date": "2026-12-24T12:49:26+05:30"
     },
     {
-      "hash": "efdbdef",
+      "hash": "efdbdefd",
       "subject": "Build only mesh material bindings used by draw mode",
       "date": "2026-12-24T12:20:24+05:30"
     },
     {
-      "hash": "dee5e57",
+      "hash": "dee5e570",
       "subject": "Allocate blend material bindings only when needed",
       "date": "2026-12-24T12:16:10+05:30"
     }
@@ -2526,6 +2526,14 @@
           "status": "done"
         },
         {
+          "name": "Budget completed streamed mesh decode staging bytes",
+          "status": "done"
+        },
+        {
+          "name": "Budget streamed mesh upload payload bytes per sync",
+          "status": "done"
+        },
+        {
           "name": "Budgeted streamed mesh GPU uploads",
           "status": "done"
         },
@@ -2555,6 +2563,18 @@
         },
         {
           "name": "Streamed mesh cache eviction telemetry",
+          "status": "done"
+        },
+        {
+          "name": "Streamed mesh geometry GPU buffer byte telemetry",
+          "status": "done"
+        },
+        {
+          "name": "Bound and reuse streamed scene instance scratch allocation",
+          "status": "done"
+        },
+        {
+          "name": "Avoid streamed scene active asset name copies",
           "status": "done"
         },
         {
@@ -7412,7 +7432,7 @@
       ]
     }
   ],
-  "branch": "main",
+  "branch": "unknown",
   "dirty": false,
-  "head": "2c12d26"
+  "head": "2c12d26a"
 }

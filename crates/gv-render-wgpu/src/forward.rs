@@ -115,6 +115,21 @@ pub struct MeshVisibilityStats {
     pub shadow: usize,
 }
 
+/// GPU allocation sizes for the active forward mesh batch's geometry buffers.
+/// Material textures, transient attachments and driver allocations are excluded.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MeshBufferMemory {
+    pub vertex_bytes: u64,
+    pub previous_position_bytes: u64,
+    pub index_bytes: u64,
+}
+
+impl MeshBufferMemory {
+    pub fn total_bytes(self) -> u64 {
+        self.vertex_bytes.saturating_add(self.previous_position_bytes).saturating_add(self.index_bytes)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ToneMapper {
     #[default]
@@ -1455,6 +1470,15 @@ impl ForwardRenderer {
             total: batch.draws.len(),
             opaque: batch.camera_visible.iter().filter(|&&visible| visible).count(),
             shadow: batch.shadow_visible.iter().filter(|&&visible| visible).count(),
+        })
+    }
+
+    /// GPU allocation sizes for active forward mesh geometry buffers.
+    pub fn mesh_buffer_memory(&self) -> MeshBufferMemory {
+        self.mesh_buffers.as_ref().map_or_else(MeshBufferMemory::default, |batch| MeshBufferMemory {
+            vertex_bytes: batch.vertices.size(),
+            previous_position_bytes: batch.previous_positions.size(),
+            index_bytes: batch.indices.size(),
         })
     }
 

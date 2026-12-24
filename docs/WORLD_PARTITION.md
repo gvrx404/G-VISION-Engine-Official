@@ -71,6 +71,18 @@ The snapshot reports the configured mesh budget and effective instance, terrain
 and scene snapshot budgets, including defaults.
 It also reports cumulative LRU evictions for mesh, transformed-instance and
 terrain caches.
+The scene reuses one scratch instance vector across syncs rather than allocating
+a new list on each rebuild. Active asset membership keeps borrowed names from the
+instance list, avoiding a duplicate owned string for each resident mesh. Its retained capacity is limited to 1 MiB by default;
+`set_scene_instance_scratch_budget` can change the limit, and zero drops scratch
+capacity after use. Memory snapshots include both instance-list capacities.
+`ForwardRenderer::mesh_buffer_memory` reports the active geometry vertex,
+previous-position and index buffer allocation sizes. Its total excludes material
+textures, transient render attachments and driver allocations.
+`set_background_mesh_upload_byte_budget` limits estimated vertex, previous-
+position, index and unique material texel payload bytes admitted per sync. One mesh
+may exceed the limit to guarantee forward progress; this estimate does not count
+GPU alignment or driver overhead.
 
 `PartitionScene::sync_with_camera_range` optionally culls streamed mesh entity
 origins by horizontal distance before building the forward batch. Pass the same
@@ -97,8 +109,13 @@ With background decoding enabled, at most two completed meshes upload per sync
 by default; configure this with
 `set_background_mesh_upload_budget`. `SceneUpdate::mesh_uploads` reports actual
 GPU uploads during that call. Decoded meshes waiting for upload remain bounded by
-the worker and queue task limit. Tasks for assets that leave residency or the
-visible range receive a cooperative cancellation request. OBJ and glTF geometry
+the worker and queue task limit. `set_background_mesh_staging_budget` adds a
+byte limit for completed meshes waiting on the renderer thread. One completed
+mesh may push staging over the limit because payloads cannot be split; worker
+allocations and running tasks are outside this staging budget.
+Completed tasks are inspected in sorted asset-name order for repeatable upload
+selection. Tasks for assets that leave residency or the visible range receive a
+cooperative cancellation request. OBJ and glTF geometry
 loops check it periodically. Bounded JSON, base64 and image decode steps can
 finish before releasing their buffers.
 Cancelled results are discarded. Call `disable_background_mesh_decoding` to

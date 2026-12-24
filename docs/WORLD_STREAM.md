@@ -104,6 +104,9 @@ Run the square traversal stress test with
 The default generates 63,504 regions and traverses a 16 km square in a
 continuous serpentine route at one 64 m region per 16.67 ms frame. This takes
 about 17 minutes after pack generation. Use `-- --side 8` for a small check.
+The [RTX 3050 integrated smoke result](../benchmarks/results/integrated-traversal-smoke-rtx3050.json)
+completed 64 frames across 512 m with zero terrain gaps, collision misses or
+hitches; p95 wall time was 3.352 ms.
 `--fast` disables pacing and changes the IO workload. The report measures
 world streaming update work and missing center regions. It excludes GPU
 rendering, collision cooking and allocator overhead. It cannot establish the
@@ -132,7 +135,7 @@ See [world partition manifests](WORLD_PARTITION.md) for cell indexing and depend
 ### Paced traversal acceptance check
 
 Run `python tools/benchmarks/world_stream_gate.py --output target/world-stream-gate.json`.
-The default check traverses a 24×24 region square twice with prefetch enabled.
+The default check traverses a 24 x 24 region square twice with prefetch enabled.
 It requires zero missing center regions and hitches, at most 25 resident
 regions and p95 update work at or below 4 ms. Limits can be configured with
 `--side`, `--laps`, `--max-p95-ms` and `--max-regions`. The script exits
@@ -154,9 +157,14 @@ process memory still require production validation.
 
 Run `cargo run --locked --release -q -p gv-render-wgpu --features world-physics --example integrated_world_benchmark`.
 This combines partition IO, terrain activation, native collision installation,
-ray queries, forward rendering and GPU synchronization in a 4×4 region scene.
+ray queries, forward rendering and GPU synchronization in a 4 x 4 region scene.
 Pass `-- --mesh-cache-budget BYTES` to cap retained decoded mesh CPU payload.
 Pass `-- --background-decode` to enable bounded worker decoding.
+Either byte-budget flag enables background decoding automatically.
+Pass `-- --decode-staging-budget BYTES` to cap completed decodes waiting for upload; a single mesh may push the staging total over the limit.
+Pass `-- --mesh-upload-byte-budget BYTES` to cap estimated per-sync mesh payload uploads.
+Pass `-- --instance-scratch-budget BYTES` to bound retained sync scratch; zero releases it.
+Pass `-- --mesh-variants COUNT` (1 to 16) to include distinct glTF assets in the decode queue workload.
 The integrated workload includes 16 instances of the embedded-texture glTF mesh.
 The first five of 80 frames are warmup. Wall timing includes the update and
 synchronized render. Process working set is sampled after each frame on Windows
@@ -164,18 +172,30 @@ and RSS on Linux. Other platforms report no process-memory value. The sampled
 peak excludes GPU VRAM and does not capture allocations between samples.
 
 The [local RTX 3050 release result](../benchmarks/results/integrated-world-rtx3050.json)
-recorded p95 1.004 ms, 79 collision hits, and 16 streamed instances of an
+recorded p95 1.038 ms, 79 collision hits, and 16 streamed instances of an
 embedded-texture glTF mesh. Tracked scene CPU payload peaked at 2,188,168
 bytes: 959,112 bytes of terrain geometry, 1,298,528 bytes of upload snapshots,
-776 bytes of decoded mesh cache and 7,680 bytes of transformed instance cache.
+776 bytes of decoded mesh cache, 7,680 bytes of transformed instance cache,
+and 1,280 bytes each for previous and scratch instance lists.
+Active mesh vertex, previous-position and index buffers used 1,310,720 GPU
+bytes; material textures and other renderer resources are excluded.
 Sampled process memory peaked at 132,726,784 bytes.
 A 512-byte cache budget evicted the 776-byte mesh after upload, leaving zero
 decoded mesh-cache bytes, 20 LRU evictions and 20 uploads across 21 scene
-rebuilds. Background decoding peaked at one pending mesh, deferred none and
-uploaded once over 22 scene rebuilds. Decoded staging payload sampled at zero
-bytes. With a zero-byte cache budget, background mode uploaded 16 times with
-16 LRU evictions, peaked at one pending and one deferred decode. Wall p95 was
-1.341 ms with no mesh-cache limit and 1.342 ms with a zero-byte limit.
+rebuilds. Background decoding peaked at one pending mesh, deferred none and uploaded
+once over 22 scene rebuilds. The single-mesh run captured 776 bytes before renderer upload. A 16-variant
+run with a 512-byte staging budget peaked at 776 bytes (one indivisible mesh
+over the limit), deferred one decode, and uploaded 22 meshes over 38 scene
+rebuilds. The latest recorded wall p95 was 1.887 ms. A 500-byte upload-payload budget limited each sync to one mesh;
+the largest estimated per-sync payload was 616 bytes. The unbudgeted 16-variant
+run admitted 1,232 estimated bytes per sync and rebuilt 32 times; byte budgeting
+kept this payload to one mesh per sync and rebuilt 38 times.
+With a zero-byte scene-instance scratch budget, the 16-variant background
+run retained 0 scratch bytes; the previous-scene list still used 1,280 bytes.
+With a zero-byte mesh cache budget, background mode uploaded 16 times with 16
+LRU evictions and peaked at one pending and one deferred decode. These are
+small smoke workloads; a paced 16 km integrated run and production memory
+limits remain to be validated.
 These are small smoke workloads; a paced 16 km integrated run and production
 memory limits remain to be validated.
 

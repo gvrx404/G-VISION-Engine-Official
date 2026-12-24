@@ -854,6 +854,8 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Frustum culling (in progress)
 - [x] Streamed mesh camera range culling
 - [x] Bounded background streamed mesh decoding
+- [x] Budget completed streamed mesh decode staging bytes
+- [x] Budget streamed mesh upload payload bytes per sync
 - [x] Budgeted streamed mesh GPU uploads
 - [x] Cooperative streamed mesh import cancellation
 - [x] Preallocated streamed scene batch buffers
@@ -862,6 +864,9 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [x] Streamed mesh CPU cache memory telemetry
 - [x] Budgeted decoded mesh CPU cache residency
 - [x] Streamed mesh cache eviction telemetry
+- [x] Streamed mesh geometry GPU buffer byte telemetry
+- [x] Bound and reuse streamed scene instance scratch allocation
+- [x] Avoid streamed scene active asset name copies
 - [x] Batch LRU victim selection for scene CPU caches
 - [x] LRU eviction counters for all scene CPU caches
 - [x] Aggregate partition scene CPU memory snapshot

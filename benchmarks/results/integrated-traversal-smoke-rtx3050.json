@@ -1,0 +1,33 @@
+{
+  "os": "Windows 11",
+  "cpu": "AMD Ryzen 5 7600X",
+  "gpu": "NVIDIA GeForce RTX 3050",
+  "profile": "release",
+  "command": "cargo run --locked --release -q -p gv-render-wgpu --features world-physics --example integrated_world_traversal -- --side 8",
+  "mode": "paced integrated",
+  "side": 8,
+  "steps_per_cell": 1,
+  "span_m": 512,
+  "frames": 64,
+  "missing_terrain": 0,
+  "collision_misses": 0,
+  "hitches": 0,
+  "peak_regions": 20,
+  "collider_installs": 185,
+  "scene_full_uploads": 24,
+  "scene_vertex_updates": 40,
+  "peak_stream_resident_bytes": 760900,
+  "peak_stream_evicted_bytes": 0,
+  "peak_stream_reserved_bytes": 190225,
+  "peak_sampled_rss_bytes": 140943360,
+  "p95_wall_ms": 3.352,
+  "max_wall_ms": 4.169,
+  "elapsed_ms": 1066.966,
+  "mean_stage_ms": {
+    "stream": 0.2154890625,
+    "physics": 0.06876875,
+    "scene": 1.970678125,
+    "render": 0.55525625
+  },
+  "pass": true
+}
