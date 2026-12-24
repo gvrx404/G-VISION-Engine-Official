@@ -852,6 +852,14 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Mesh normal validation
 - [ ] Mesh bounds generation
 - [ ] Frustum culling (in progress)
+- [x] Streamed mesh camera range culling
+- [x] Bounded background streamed mesh decoding
+- [x] Budgeted streamed mesh GPU uploads
+- [x] Cooperative streamed mesh import cancellation
+- [x] Preallocated streamed scene batch buffers
+- [x] Revision-gated unchanged partition scene sync
+- [x] Revision-gated unchanged terrain scene sync
+- [x] Streamed mesh CPU cache memory telemetry
 - [x] Opaque mesh section frustum culling
 - [x] Sun shadow mesh section frustum culling
 - [x] Rotated box instance camera culling
@@ -1245,18 +1253,18 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [x] Camera driven prefetch
 - [x] Cell unload hysteresis
 - [ ] Streaming memory budgets (in progress)
-- [ ] Async IO cancellation (in progress)
-- [ ] Async IO error recovery
+- [x] Async IO cancellation
+- [x] Async IO error recovery
 - [ ] Background asset decoding
 - [x] Streamed collision activation
 - [x] Streamed navigation activation
 - [x] Streamed entity spawning
-- [ ] Entity identity across cells
+- [x] Entity identity across cells
 - [x] Cell transition testing
-- [ ] World origin rebasing (in progress)
-- [ ] Large coordinate precision (in progress)
-- [ ] Streaming latency metrics
-- [ ] Streaming stall detection (in progress)
+- [x] World origin rebasing
+- [x] Large coordinate precision
+- [x] Streaming latency metrics
+- [x] Streaming stall detection
 - [ ] Streaming debug map (in progress)
 - [ ] Cell version migration
 - [ ] Streaming save coordination

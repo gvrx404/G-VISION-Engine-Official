@@ -2,6 +2,10 @@
 use crate::{ForwardRenderer, GpuError, MeshDraw, MeshTexture, MeshVertex};
 use gv_assets::mesh::{MaterialTexture, Mesh, Wrap};
 use gv_ecs::{Entity, Transform, World};
+use gv_jobs::{
+    task::{Task, TaskError},
+    JobPool,
+};
 use gv_world::{partition_entities::MeshAsset, partition_stream::PartitionStream, partition_terrain::PartitionTerrain};
 use std::{
     collections::{HashMap, HashSet},
@@ -10,6 +14,15 @@ use std::{
 };
 
 type TerrainSource<'a> = (&'a PartitionTerrain, glam::DVec3, Option<(glam::DVec3, PartitionTerrainLod, f64)>);
+type SceneInstance = (Entity, Transform, Arc<str>, bool);
+
+#[derive(Clone, Copy)]
+struct MeshRange {
+    origin: glam::DVec3,
+    camera: glam::DVec3,
+    radius: f64,
+    hysteresis: f64,
+}
 
 #[derive(Clone)]
 struct SceneGeometry<'a> {
@@ -165,7 +178,7 @@ fn changed_index_ranges(current: &[u32], previous: &[u32]) -> Option<Vec<std::op
 }
 
 struct CachedInstance {
-    name: String,
+    name: Arc<str>,
     transform: Transform,
     vertices: Vec<MeshVertex>,
     last_used: u64,
@@ -174,6 +187,39 @@ struct CachedInstance {
 struct CachedMesh {
     mesh: Mesh,
     textures: HashMap<usize, MeshTexture>,
+}
+
+impl CachedMesh {
+    fn cpu_bytes(&self) -> usize {
+        let mut bytes = self
+            .mesh
+            .vertices
+            .capacity()
+            .saturating_mul(std::mem::size_of::<gv_assets::mesh::Vertex>())
+            .saturating_add(self.mesh.indices.capacity().saturating_mul(std::mem::size_of::<u32>()))
+            .saturating_add(
+                self.mesh.sections.capacity().saturating_mul(std::mem::size_of::<gv_assets::mesh::MeshSection>()),
+            );
+        let mut seen = HashSet::new();
+        for section in &self.mesh.sections {
+            for source in [
+                &section.base_color,
+                &section.metallic_roughness,
+                &section.emissive,
+                &section.normal_map,
+                &section.ambient_occlusion,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let key = Arc::as_ptr(source) as usize;
+                if seen.insert(key) {
+                    bytes = bytes.saturating_add(source.rgba.capacity());
+                }
+            }
+        }
+        bytes
+    }
 }
 
 fn region_in_range(region: &gv_terrain::TerrainRegion, camera: glam::DVec3, radius: f64) -> bool {
@@ -289,6 +335,16 @@ pub struct SceneUpdate {
     pub vertex_update: bool,
     /// Triangle indices were updated in place.
     pub index_update: bool,
+    /// Streamed mesh entities omitted by an opt-in camera range.
+    pub culled_instances: usize,
+    /// Streamed mesh assets still waiting for background CPU decoding.
+    pub pending_mesh_decodes: usize,
+    /// Visible resident assets not admitted to the bounded decode pool yet.
+    pub deferred_mesh_decodes: usize,
+    /// Decoded mesh assets uploaded to the GPU during this sync call.
+    pub mesh_uploads: usize,
+    /// CPU payload capacity retained by decoded mesh and material caches.
+    pub mesh_cache_cpu_bytes: usize,
     pub instances: usize,
     pub rejected: Vec<String>,
 }
@@ -298,13 +354,27 @@ pub struct SceneUpdate {
 pub struct PartitionScene {
     stream_id: Option<u64>,
     hierarchy: gv_ecs::hierarchy::HierarchyCache,
+    asset_names: HashMap<String, Arc<str>>,
     cache: HashMap<String, CachedMesh>,
+    mesh_cache_cpu_bytes: usize,
+    decode_pool: Option<JobPool>,
+    decode_tasks: HashMap<String, Task<Result<Mesh, &'static str>>>,
+    decoded_meshes: HashMap<String, Mesh>,
+    decode_task_limit: usize,
+    decode_upload_budget: usize,
+    synced_world_id: Option<u64>,
+    synced_transform_revision: Option<u64>,
+    synced_parent_revision: Option<u64>,
+    synced_mesh_asset_revision: Option<u64>,
+    synced_stream_residency_revision: Option<u64>,
+    synced_terrain_revision: Option<u64>,
+    synced_terrain_origin: Option<glam::DVec3>,
     instance_vertices: HashMap<Entity, CachedInstance>,
     instance_bytes: usize,
     instance_budget: Option<usize>,
     instance_clock: u64,
     rejected: HashSet<String>,
-    previous: Option<Vec<(Entity, Transform, String, bool)>>,
+    previous: Option<Vec<SceneInstance>>,
     terrain_key: Option<u64>,
     geometry_key: Option<u64>,
     terrain_strides: HashMap<gv_terrain::RegionId, u32>,
@@ -350,15 +420,20 @@ fn upload_texture(renderer: &ForwardRenderer, source: &MaterialTexture) -> Resul
 }
 
 impl CachedMesh {
-    fn load(renderer: &ForwardRenderer, name: &str, bytes: &[u8]) -> Result<Self, GpuError> {
+    fn decode(name: &str, bytes: &[u8], mut is_cancelled: impl FnMut() -> bool) -> Result<Mesh, &'static str> {
         let mesh = if name.ends_with(".obj") {
-            let source = std::str::from_utf8(bytes).map_err(|_| GpuError::Frame("invalid OBJ encoding"))?;
-            gv_assets::mesh::import_obj(source).map_err(|_| GpuError::Frame("invalid OBJ mesh"))?
+            let source = std::str::from_utf8(bytes).map_err(|_| "invalid OBJ encoding")?;
+            gv_assets::mesh::import_obj_with_cancellation(source, &mut is_cancelled).map_err(|_| "invalid OBJ mesh")?
         } else if name.ends_with(".glb") || name.ends_with(".gltf") {
-            gv_assets::gltf_mesh::import_gltf(bytes).map_err(|_| GpuError::Frame("invalid embedded glTF mesh"))?
+            gv_assets::gltf_mesh::import_gltf_with_cancellation(bytes, &mut is_cancelled)
+                .map_err(|_| "invalid embedded glTF mesh")?
         } else {
-            return Err(GpuError::Frame("unsupported streamed mesh format"));
+            return Err("unsupported streamed mesh format");
         };
+        Ok(mesh)
+    }
+
+    fn upload(renderer: &ForwardRenderer, mesh: Mesh) -> Result<Self, GpuError> {
         let mut textures = HashMap::new();
         for section in &mesh.sections {
             for source in [
@@ -378,6 +453,10 @@ impl CachedMesh {
             }
         }
         Ok(Self { mesh, textures })
+    }
+
+    fn load(renderer: &ForwardRenderer, name: &str, bytes: &[u8]) -> Result<Self, GpuError> {
+        Self::upload(renderer, Self::decode(name, bytes, || false).map_err(GpuError::Frame)?)
     }
 
     fn texture(&self, source: &Option<Arc<MaterialTexture>>) -> Option<MeshTexture> {
@@ -498,6 +577,51 @@ pub fn build_partition_terrain_mesh(
 }
 
 impl PartitionScene {
+    fn insert_cached_mesh(&mut self, name: String, mesh: CachedMesh) {
+        let bytes = mesh.cpu_bytes();
+        if let Some(previous) = self.cache.insert(name, mesh) {
+            self.mesh_cache_cpu_bytes = self.mesh_cache_cpu_bytes.saturating_sub(previous.cpu_bytes());
+        }
+        self.mesh_cache_cpu_bytes = self.mesh_cache_cpu_bytes.saturating_add(bytes);
+    }
+
+    fn remove_cached_mesh(&mut self, name: &str) {
+        if let Some(mesh) = self.cache.remove(name) {
+            self.mesh_cache_cpu_bytes = self.mesh_cache_cpu_bytes.saturating_sub(mesh.cpu_bytes());
+        }
+    }
+
+    /// Enable bounded background CPU decoding for streamed OBJ and glTF meshes.
+    /// GPU texture creation and batch submission remain on the renderer thread.
+    /// Calling this again replaces the decoder and requests cooperative
+    /// cancellation. Individual bounded glTF decode steps may finish first.
+    pub fn enable_background_mesh_decoding(&mut self, workers: usize, queued_jobs: usize) {
+        self.decode_tasks.clear();
+        self.decoded_meshes.clear();
+        let workers = workers.max(1);
+        let queued_jobs = queued_jobs.max(1);
+        self.decode_task_limit = workers.saturating_add(queued_jobs);
+        self.decode_upload_budget = 2;
+        self.decode_pool = Some(JobPool::with_capacity(workers, queued_jobs));
+        self.previous = None;
+    }
+
+    /// Limit completed background decodes uploaded during each scene sync.
+    /// At least one mesh is uploaded per call to ensure forward progress.
+    pub fn set_background_mesh_upload_budget(&mut self, max_uploads: usize) {
+        self.decode_upload_budget = max_uploads.max(1);
+    }
+
+    /// Disable background decoding and return to synchronous mesh loading.
+    pub fn disable_background_mesh_decoding(&mut self) {
+        self.decode_tasks.clear();
+        self.decoded_meshes.clear();
+        self.decode_pool = None;
+        self.decode_task_limit = 0;
+        self.decode_upload_budget = 0;
+        self.previous = None;
+    }
+
     /// Set terrain culling from an origin-relative view-projection matrix.
     /// The origin must be the same world-space origin used for rendering.
     pub fn set_terrain_view_projection(&mut self, matrix: glam::Mat4, origin: glam::DVec3) -> Result<(), GpuError> {
@@ -515,6 +639,9 @@ impl PartitionScene {
             .is_some_and(|planes| planes.iter().any(|p| !p.is_finite() || p.truncate().length_squared() == 0.))
         {
             return Err(GpuError::Frame("invalid terrain frustum"));
+        }
+        if self.terrain_frustum != planes {
+            self.previous = None;
         }
         self.terrain_frustum = planes;
         if planes.is_none() {
@@ -543,7 +670,44 @@ impl PartitionScene {
         world: &World,
         excluded: &HashSet<Entity>,
     ) -> Result<SceneUpdate, GpuError> {
-        self.sync_internal(renderer, stream, world, excluded, None, None, None)
+        self.sync_internal(renderer, stream, world, excluded, None, None, None, None)
+    }
+
+    /// Cull streamed mesh entity origins outside a horizontal camera range.
+    /// Previously included entities remain through `radius * (1 + hysteresis)`.
+    /// The camera and entity transforms use the supplied floating origin.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_with_camera_range(
+        &mut self,
+        renderer: &mut ForwardRenderer,
+        stream: &PartitionStream,
+        world: &World,
+        excluded: &HashSet<Entity>,
+        origin: glam::DVec3,
+        camera: glam::DVec3,
+        radius: f64,
+        hysteresis: f64,
+    ) -> Result<SceneUpdate, GpuError> {
+        if !origin.is_finite()
+            || !camera.is_finite()
+            || !(camera - origin).is_finite()
+            || !radius.is_finite()
+            || radius <= 0.
+            || !hysteresis.is_finite()
+            || !(0. ..1.).contains(&hysteresis)
+        {
+            return Err(GpuError::Frame("invalid streamed mesh range settings"));
+        }
+        self.sync_internal(
+            renderer,
+            stream,
+            world,
+            excluded,
+            None,
+            None,
+            None,
+            Some(MeshRange { origin, camera, radius, hysteresis }),
+        )
     }
 
     /// Draw partition terrain and ECS meshes in the same forward batch.
@@ -560,7 +724,7 @@ impl PartitionScene {
         if !origin.is_finite() {
             return Err(GpuError::Frame("invalid terrain origin"));
         }
-        self.sync_internal(renderer, stream, world, excluded, Some((terrain, origin, None)), None, None)
+        self.sync_internal(renderer, stream, world, excluded, Some((terrain, origin, None)), None, None, None)
     }
 
     /// Select a sample stride per region using the camera's world position.
@@ -585,6 +749,7 @@ impl PartitionScene {
             world,
             excluded,
             Some((terrain, origin, Some((camera, lod, 0.)))),
+            None,
             None,
             None,
         )
@@ -619,6 +784,7 @@ impl PartitionScene {
             world,
             excluded,
             Some((terrain, origin, Some((camera, lod, hysteresis)))),
+            None,
             None,
             None,
         )
@@ -659,6 +825,49 @@ impl PartitionScene {
             Some((terrain, origin, Some((camera, lod, hysteresis)))),
             Some(radius),
             None,
+            None,
+        )
+    }
+
+    /// Synchronize terrain and streamed ECS meshes with separate render ranges.
+    /// Terrain uses its region bounds; mesh entities use their world origins.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_with_terrain_and_mesh_range(
+        &mut self,
+        renderer: &mut ForwardRenderer,
+        stream: &PartitionStream,
+        world: &World,
+        excluded: &HashSet<Entity>,
+        terrain: &PartitionTerrain,
+        origin: glam::DVec3,
+        camera: glam::DVec3,
+        lod: PartitionTerrainLod,
+        terrain_radius: f64,
+        mesh_radius: f64,
+        hysteresis: f64,
+    ) -> Result<SceneUpdate, GpuError> {
+        if !origin.is_finite()
+            || !camera.is_finite()
+            || !(camera - origin).is_finite()
+            || !lod.valid()
+            || !terrain_radius.is_finite()
+            || terrain_radius <= 0.
+            || !mesh_radius.is_finite()
+            || mesh_radius <= 0.
+            || !hysteresis.is_finite()
+            || !(0. ..1.).contains(&hysteresis)
+        {
+            return Err(GpuError::Frame("invalid terrain and mesh range settings"));
+        }
+        self.sync_internal(
+            renderer,
+            stream,
+            world,
+            excluded,
+            Some((terrain, origin, Some((camera, lod, hysteresis)))),
+            Some(terrain_radius),
+            None,
+            Some(MeshRange { origin, camera, radius: mesh_radius, hysteresis }),
         )
     }
 
@@ -693,6 +902,7 @@ impl PartitionScene {
             Some((terrain, origin, Some((detail.camera, detail.lod, detail.hysteresis)))),
             detail.radius,
             Some(&geometry),
+            None,
         )
     }
 
@@ -724,6 +934,7 @@ impl PartitionScene {
             terrain.map(|(t, o)| (t, o, None)),
             None,
             Some(std::slice::from_ref(&geometry)),
+            None,
         )
     }
 
@@ -750,7 +961,7 @@ impl PartitionScene {
             cached_index_fingerprint: None,
         };
         let terrain = terrain.map(|(terrain, origin)| (terrain, origin, None));
-        self.sync_internal(renderer, stream, world, excluded, terrain, None, Some(std::slice::from_ref(&voxels)))
+        self.sync_internal(renderer, stream, world, excluded, terrain, None, Some(std::slice::from_ref(&voxels)), None)
     }
 
     /// Combine voxel draws with distance-selected terrain and optional range culling.
@@ -790,6 +1001,7 @@ impl PartitionScene {
             Some((terrain, origin, Some((detail.camera, detail.lod, detail.hysteresis)))),
             detail.radius,
             Some(std::slice::from_ref(&voxels)),
+            None,
         )
     }
 
@@ -841,6 +1053,7 @@ impl PartitionScene {
             Some((terrain, origin, Some((detail.camera, detail.lod, detail.hysteresis)))),
             detail.radius,
             Some(&geometry),
+            None,
         )
     }
 
@@ -920,10 +1133,15 @@ impl PartitionScene {
             vertex_update,
             index_update,
             partial_upload_bytes,
+            mesh_cache_cpu_bytes: self.mesh_cache_cpu_bytes,
             instances,
             rejected: Vec::new(),
             ..Default::default()
         }))
+    }
+
+    fn prune_asset_names(&mut self) {
+        self.asset_names.retain(|_, name| Arc::strong_count(name) > 1);
     }
 
     fn bind_stream(&mut self, id: u64) {
@@ -931,7 +1149,11 @@ impl PartitionScene {
             return;
         }
         self.stream_id = Some(id);
+        self.asset_names.clear();
         self.cache.clear();
+        self.mesh_cache_cpu_bytes = 0;
+        self.decode_tasks.clear();
+        self.decoded_meshes.clear();
         self.rejected.clear();
         self.instance_vertices.clear();
         self.instance_bytes = 0;
@@ -950,8 +1172,33 @@ impl PartitionScene {
         terrain: Option<TerrainSource<'_>>,
         radius: Option<f64>,
         voxels: Option<&[SceneGeometry<'_>]>,
+        mesh_range: Option<MeshRange>,
     ) -> Result<SceneUpdate, GpuError> {
         self.bind_stream(stream.id());
+        let simple_terrain_sync = terrain.is_none_or(|(_, _, lod)| lod.is_none());
+        if simple_terrain_sync
+            && self.terrain_frustum.is_none()
+            && radius.is_none()
+            && voxels.is_none()
+            && mesh_range.is_none()
+            && excluded.is_empty()
+            && self.previous.is_some()
+            && self.decode_tasks.is_empty()
+            && self.decoded_meshes.is_empty()
+            && self.synced_world_id == Some(world.id())
+            && self.synced_transform_revision == Some(world.component_revision::<Transform>())
+            && self.synced_parent_revision == Some(world.component_revision::<gv_ecs::hierarchy::Parent>())
+            && self.synced_mesh_asset_revision == Some(world.component_revision::<MeshAsset>())
+            && self.synced_stream_residency_revision == Some(stream.residency_revision())
+            && self.synced_terrain_revision == terrain.map(|(source, _, _)| source.content_revision())
+            && self.synced_terrain_origin == terrain.map(|(_, origin, _)| origin)
+        {
+            return Ok(SceneUpdate {
+                instances: self.previous.as_ref().map_or(0, Vec::len),
+                mesh_cache_cpu_bytes: self.mesh_cache_cpu_bytes,
+                ..Default::default()
+            });
+        }
         let geometry_key = voxels.map(|batches| {
             let mut hash = std::collections::hash_map::DefaultHasher::new();
             for batch in batches {
@@ -1043,10 +1290,20 @@ impl PartitionScene {
             }
             hash.finish()
         });
-        self.cache.retain(|name, _| stream.asset(name).is_some());
+        let stale_meshes: Vec<String> =
+            self.cache.keys().filter(|name| stream.asset(name).is_none()).cloned().collect();
+        for name in stale_meshes {
+            self.remove_cached_mesh(&name);
+        }
         self.rejected.retain(|name| stream.asset(name).is_some());
         let matrices = self.hierarchy.update(world).ok_or(GpuError::Frame("invalid ECS hierarchy"))?;
+        let previous_visible = mesh_range.and(self.previous.as_ref());
+        let mesh_range = mesh_range.map(|range| {
+            let keep_radius = range.radius * (1. + range.hysteresis);
+            (range.camera - range.origin, range.radius * range.radius, keep_radius * keep_radius)
+        });
         let mut instances = Vec::new();
+        let mut culled_instances = 0;
         for (entity, _, asset) in world.pairs::<Transform, MeshAsset>() {
             if excluded.contains(&entity) {
                 continue;
@@ -1056,19 +1313,116 @@ impl PartitionScene {
                 .copied()
                 .and_then(gv_ecs::hierarchy::positive_trs)
                 .ok_or(GpuError::Frame("unsupported streamed mesh world transform"))?;
-            instances.push((entity, transform, asset.0.clone(), stream.asset(&asset.0).is_some()));
+            if let Some((camera, radius_squared, keep_radius_squared)) = mesh_range {
+                let previously_visible = previous_visible.is_some_and(|visible| {
+                    visible.binary_search_by_key(&entity.0, |(candidate, _, _, _)| candidate.0).is_ok()
+                });
+                let limit_squared = if previously_visible { keep_radius_squared } else { radius_squared };
+                let position = transform.translation.as_dvec3();
+                let dx = position.x - camera.x;
+                let dz = position.z - camera.z;
+                if dx.mul_add(dx, dz * dz) > limit_squared {
+                    culled_instances += 1;
+                    continue;
+                }
+            }
+            let name = if let Some(name) = self.asset_names.get(asset.0.as_str()) {
+                Arc::clone(name)
+            } else {
+                let name: Arc<str> = Arc::from(asset.0.as_str());
+                self.asset_names.insert(asset.0.clone(), Arc::clone(&name));
+                name
+            };
+            instances.push((entity, transform, name, stream.asset(&asset.0).is_some()));
         }
         instances.sort_unstable_by_key(|(entity, _, _, _)| entity.0);
+        let active_assets: HashSet<String> =
+            instances.iter().filter(|(_, _, _, resident)| *resident).map(|(_, _, name, _)| name.to_string()).collect();
+        self.decode_tasks.retain(|name, _| active_assets.contains(name));
+        self.decoded_meshes.retain(|name, _| active_assets.contains(name));
+        let task_names: Vec<String> = self.decode_tasks.keys().cloned().collect();
+        let mut decode_rejected = Vec::new();
+        for name in task_names {
+            let result = self.decode_tasks.get_mut(&name).and_then(|task| match task.try_take() {
+                Ok(Some(result)) => Some(Ok(result)),
+                Err(error) => Some(Err(error)),
+                Ok(None) => None,
+            });
+            let Some(result) = result else { continue };
+            self.decode_tasks.remove(&name);
+            match result {
+                Ok(Ok(mesh)) if stream.asset(&name).is_some() && active_assets.contains(&name) => {
+                    self.decoded_meshes.insert(name, mesh);
+                }
+                Ok(Err(_)) | Err(TaskError::Panicked | TaskError::Disconnected) => {
+                    self.rejected.insert(name.clone());
+                    decode_rejected.push(name);
+                }
+                Err(TaskError::Cancelled) | Ok(Ok(_)) => {}
+            }
+        }
+        let mut mesh_uploads = 0;
+        let mut ready_names: Vec<String> = self.decoded_meshes.keys().cloned().collect();
+        ready_names.sort_unstable();
+        for name in ready_names.into_iter().take(self.decode_upload_budget) {
+            if let Some(mesh) = self.decoded_meshes.remove(&name) {
+                self.insert_cached_mesh(name, CachedMesh::upload(renderer, mesh)?);
+                mesh_uploads += 1;
+            }
+        }
+        if mesh_uploads > 0 {
+            self.previous = None;
+        }
+        let mut pending_mesh_decodes = active_assets
+            .iter()
+            .filter(|name| {
+                !self.cache.contains_key(name.as_str())
+                    && !self.rejected.contains(name.as_str())
+                    && (self.decode_pool.is_some() || self.decode_tasks.contains_key(name.as_str()))
+            })
+            .count();
+        let mut deferred_mesh_decodes = active_assets
+            .iter()
+            .filter(|name| {
+                !self.cache.contains_key(name.as_str())
+                    && !self.rejected.contains(name.as_str())
+                    && !self.decode_tasks.contains_key(name.as_str())
+                    && !self.decoded_meshes.contains_key(name.as_str())
+            })
+            .count();
+        if self.decode_pool.is_none() {
+            deferred_mesh_decodes = 0;
+        }
         if self.previous.as_ref() == Some(&instances)
             && self.terrain_key == terrain_key
             && self.geometry_key == geometry_key
         {
-            return Ok(SceneUpdate { instances: instances.len(), ..Default::default() });
+            let count = instances.len();
+            self.prune_asset_names();
+            return Ok(SceneUpdate {
+                instances: count,
+                culled_instances,
+                pending_mesh_decodes,
+                deferred_mesh_decodes,
+                mesh_uploads,
+                mesh_cache_cpu_bytes: self.mesh_cache_cpu_bytes,
+                rejected: decode_rejected,
+                ..Default::default()
+            });
         }
         if self.previous.as_ref() == Some(&instances) && self.terrain_key == terrain_key {
             if let Some(geometry) = voxels {
                 if let Some(update) = self.update_geometry_only(renderer, geometry, geometry_key, instances.len())? {
-                    return Ok(update);
+                    self.prune_asset_names();
+                    return Ok(SceneUpdate {
+                        culled_instances,
+                        pending_mesh_decodes,
+                        deferred_mesh_decodes,
+                        mesh_uploads,
+                        mesh_cache_cpu_bytes: self.mesh_cache_cpu_bytes,
+                        rejected: decode_rejected,
+                        ..update
+                    });
                 }
             }
         }
@@ -1081,25 +1435,83 @@ impl PartitionScene {
         for entity in removed {
             self.remove_instance(entity);
         }
-        let mut vertices = Vec::new();
-        let mut indices = Vec::new();
-        let mut draws: Vec<MeshDraw> = Vec::new();
-        let mut rejected = Vec::new();
-        for (entity, transform, name, _) in &instances {
-            let Some(bytes) = stream.asset(name) else { continue };
-            if self.rejected.contains(name) {
+        let mut rejected = decode_rejected;
+        // Resolve resident asset state first so the batch buffers can reserve
+        // their exact payload sizes instead of repeatedly growing per instance.
+        for (_, _, name, _) in &instances {
+            let key = name.as_ref();
+            let Some(bytes) = stream.asset(key) else { continue };
+            if self.rejected.contains(key) {
                 continue;
             }
-            if !self.cache.contains_key(name) {
-                match CachedMesh::load(renderer, name, bytes) {
+            if !self.cache.contains_key(key) {
+                if let Some(pool) = &self.decode_pool {
+                    if !self.decode_tasks.contains_key(key)
+                        && !self.decoded_meshes.contains_key(key)
+                        && self.decode_tasks.len() + self.decoded_meshes.len() < self.decode_task_limit
+                    {
+                        if let Some(bytes) = stream.shared_asset(key) {
+                            let asset_name = key.to_owned();
+                            if let Ok(task) = pool.try_task(move |cancel| {
+                                CachedMesh::decode(&asset_name, &bytes, || cancel.is_cancelled())
+                            }) {
+                                self.decode_tasks.insert(key.to_owned(), task);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                match CachedMesh::load(renderer, key, bytes) {
                     Ok(mesh) => {
-                        self.cache.insert(name.clone(), mesh);
+                        self.insert_cached_mesh(key.to_owned(), mesh);
+                        mesh_uploads += 1;
                     }
                     Err(_) => {
-                        self.rejected.insert(name.clone());
-                        rejected.push(name.clone());
+                        self.rejected.insert(key.to_owned());
+                        rejected.push(key.to_owned());
                         continue;
                     }
+                }
+            }
+        }
+        let (mut vertex_capacity, mut index_capacity, mut draw_capacity) = (0usize, 0usize, 0usize);
+        for (_, transform, name, _) in &instances {
+            let Some(cached) = self.cache.get(name.as_ref()) else { continue };
+            if !transform.translation.is_finite()
+                || !transform.rotation.is_finite()
+                || (transform.rotation.length_squared() - 1.).abs() > 0.001
+                || !transform.scale.is_finite()
+                || transform.scale.min_element() <= 0.
+            {
+                return Err(GpuError::Frame("invalid streamed mesh transform"));
+            }
+            vertex_capacity = vertex_capacity
+                .checked_add(cached.mesh.vertices.len())
+                .filter(|&count| count <= 2_000_000)
+                .ok_or(GpuError::Frame("streamed mesh batch exceeds renderer limits"))?;
+            index_capacity = index_capacity
+                .checked_add(cached.mesh.indices.len())
+                .filter(|&count| count <= 6_000_000)
+                .ok_or(GpuError::Frame("streamed mesh batch exceeds renderer limits"))?;
+            draw_capacity = draw_capacity
+                .checked_add(cached.mesh.sections.len().max(1))
+                .filter(|&count| count <= 2_000_000)
+                .ok_or(GpuError::Frame("streamed mesh draw batch exceeds renderer limits"))?;
+        }
+        let mut vertices = Vec::with_capacity(vertex_capacity);
+        let mut indices = Vec::with_capacity(index_capacity);
+        let mut draws: Vec<MeshDraw> = Vec::with_capacity(draw_capacity);
+        for (entity, transform, name, _) in &instances {
+            let key = name.as_ref();
+            if stream.asset(key).is_none() {
+                continue;
+            }
+            if self.rejected.contains(key) {
+                continue;
+            }
+            if !self.cache.contains_key(key) {
+                if self.decode_pool.is_some() {
+                    continue;
                 }
             }
             if !transform.translation.is_finite()
@@ -1110,7 +1522,7 @@ impl PartitionScene {
             {
                 return Err(GpuError::Frame("invalid streamed mesh transform"));
             }
-            let mesh = &self.cache[name].mesh;
+            let mesh = &self.cache[key].mesh;
             if vertices.len() + mesh.vertices.len() > 2_000_000 || indices.len() + mesh.indices.len() > 6_000_000 {
                 return Err(GpuError::Frame("streamed mesh batch exceeds renderer limits"));
             }
@@ -1120,7 +1532,7 @@ impl PartitionScene {
             let hit = self
                 .instance_vertices
                 .get(entity)
-                .is_some_and(|entry| entry.name == *name && entry.transform == *transform);
+                .is_some_and(|entry| entry.name.as_ref() == key && entry.transform == *transform);
             if hit {
                 let entry = self.instance_vertices.get_mut(entity).unwrap();
                 entry.last_used = self.instance_clock;
@@ -1159,7 +1571,7 @@ impl PartitionScene {
                     self.instance_vertices.insert(
                         *entity,
                         CachedInstance {
-                            name: name.clone(),
+                            name: Arc::clone(name),
                             transform: *transform,
                             vertices: transformed,
                             last_used: self.instance_clock,
@@ -1167,7 +1579,7 @@ impl PartitionScene {
                     );
                 }
             }
-            let cached = &self.cache[name];
+            let cached = &self.cache[key];
             let mesh = &cached.mesh;
             indices.extend(mesh.indices.iter().map(|i| i + offset));
             if mesh.sections.is_empty() {
@@ -1193,6 +1605,21 @@ impl PartitionScene {
                     });
                 }
             }
+        }
+        if self.decode_pool.is_some() {
+            pending_mesh_decodes = active_assets
+                .iter()
+                .filter(|name| !self.cache.contains_key(name.as_str()) && !self.rejected.contains(name.as_str()))
+                .count();
+            deferred_mesh_decodes = active_assets
+                .iter()
+                .filter(|name| {
+                    !self.cache.contains_key(name.as_str())
+                        && !self.rejected.contains(name.as_str())
+                        && !self.decode_tasks.contains_key(name.as_str())
+                        && !self.decoded_meshes.contains_key(name.as_str())
+                })
+                .count();
         }
         if let Some((terrain, origin, lod)) = terrain {
             for region in terrain.regions().filter(|r| strides.contains_key(&r.id)) {
@@ -1354,6 +1781,14 @@ impl PartitionScene {
         }
         let count = instances.len();
         self.previous = Some(instances);
+        self.synced_world_id = Some(world.id());
+        self.synced_transform_revision = Some(world.component_revision::<Transform>());
+        self.synced_parent_revision = Some(world.component_revision::<gv_ecs::hierarchy::Parent>());
+        self.synced_mesh_asset_revision = Some(world.component_revision::<MeshAsset>());
+        self.synced_stream_residency_revision = Some(stream.residency_revision());
+        self.synced_terrain_revision = terrain.map(|(source, _, _)| source.content_revision());
+        self.synced_terrain_origin = terrain.map(|(_, origin, _)| origin);
+        self.prune_asset_names();
         self.terrain_key = terrain_key;
         self.geometry_key = geometry_key;
         self.geometry_spans = if self.batch_snapshot.is_some() { geometry_spans } else { Vec::new() };
@@ -1365,6 +1800,11 @@ impl PartitionScene {
             partial_upload_bytes,
             vertex_update,
             index_update,
+            culled_instances,
+            pending_mesh_decodes,
+            deferred_mesh_decodes,
+            mesh_uploads,
+            mesh_cache_cpu_bytes: self.mesh_cache_cpu_bytes,
             instances: count,
             rejected,
         })
@@ -1385,6 +1825,12 @@ impl PartitionScene {
             .as_ref()
             .and_then(|s| snapshot_bytes(s.vertices.capacity(), s.indices.capacity(), s.draws.capacity()))
             .unwrap_or(0)
+    }
+
+    /// Retained CPU payload capacity for cached mesh vertices, indices, section
+    /// records and unique decoded material pixels. GPU allocations are excluded.
+    pub fn mesh_cache_cpu_bytes(&self) -> usize {
+        self.mesh_cache_cpu_bytes
     }
 
     fn remove_terrain_mesh(&mut self, id: gv_terrain::RegionId) {

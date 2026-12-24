@@ -226,6 +226,7 @@ pub struct PartitionStream {
     latency_p95: Option<Duration>,
     pending_names: BTreeMap<String, Ticket>,
     resident: BTreeMap<String, Arc<Vec<u8>>>,
+    residency_revision: u64,
     retired: Vec<(Weak<Vec<u8>>, usize)>,
     retry: BTreeMap<String, Retry>,
     blocked: BTreeSet<String>,
@@ -267,6 +268,7 @@ impl PartitionStream {
             latency_p95: None,
             pending_names: BTreeMap::new(),
             resident: BTreeMap::new(),
+            residency_revision: 0,
             retired: Vec::new(),
             retry: BTreeMap::new(),
             blocked: BTreeSet::new(),
@@ -282,6 +284,15 @@ impl PartitionStream {
     /// Identity of this immutable-pack stream, for caches shared across streams.
     pub fn id(&self) -> u64 {
         self.id
+    }
+
+    /// Monotonic revision advanced whenever resident asset membership changes.
+    pub fn residency_revision(&self) -> u64 {
+        self.residency_revision
+    }
+
+    fn advance_residency_revision(&mut self) {
+        self.residency_revision = self.residency_revision.checked_add(1).expect("stream residency revision exhausted");
     }
 
     pub fn asset(&self, name: &str) -> Option<&[u8]> {
@@ -327,6 +338,7 @@ impl PartitionStream {
 
     fn release_resident(&mut self, name: &str) -> bool {
         let Some(payload) = self.resident.remove(name) else { return false };
+        self.advance_residency_revision();
         self.resident_bytes -= payload.len();
         self.retired.retain(|(payload, _)| payload.strong_count() > 0);
         self.retired.push((Arc::downgrade(&payload), payload.len()));
@@ -1025,6 +1037,7 @@ impl PartitionStream {
                         self.retry.remove(&name);
                         changes.loaded.push(name.clone());
                         self.resident.insert(name, Arc::new(bytes));
+                        self.advance_residency_revision();
                     } else {
                         self.blocked.insert(name.clone());
                         changes.budget_blocked.push(name);

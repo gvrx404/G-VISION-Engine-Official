@@ -1360,6 +1360,7 @@ dependencies = [
  "gv-ecs",
  "gv-effekseer",
  "gv-gameplay",
+ "gv-jobs",
  "gv-jolt",
  "gv-net",
  "gv-physics",

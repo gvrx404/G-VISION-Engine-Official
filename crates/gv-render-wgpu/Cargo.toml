@@ -15,6 +15,7 @@ gv-assets = { path = "../gv-assets" }
 gv-animation = { path = "../gv-animation", optional = true }
 gv-gameplay = { path = "../gv-gameplay", optional = true }
 gv-voxel = { path = "../gv-voxel", optional = true }
+gv-jobs = { path = "../gv-jobs", optional = true }
 glam.workspace = true
 bytemuck = { version = "1.25", features = ["derive"] }
 half = "2.7"
@@ -42,7 +43,7 @@ gameplay-lod = ["asset-skinning", "dep:gv-gameplay", "dep:gv-ecs"]
 visual-jolt = ["dep:gv-jolt", "dep:gv-ecs", "gv-jolt/native", "gv-gameplay/jolt"]
 effects = ["gv-effekseer/native"]
 world-vegetation = ["dep:gv-world"]
-world-partition = ["dep:gv-world", "dep:gv-ecs"]
+world-partition = ["dep:gv-world", "dep:gv-ecs", "dep:gv-jobs"]
 world-physics = ["world-partition", "gv-world/physics"]
 voxel-surfaces = ["dep:gv-voxel"]
 

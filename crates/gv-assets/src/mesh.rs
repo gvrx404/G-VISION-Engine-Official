@@ -99,6 +99,13 @@ fn index(value: &str, count: usize) -> Option<usize> {
 
 /// Imports triangles and planar convex polygons. Rejects unsupported face geometry.
 pub fn import_obj(source: &str) -> Result<Mesh, ImportError> {
+    import_obj_with_cancellation(source, || false)
+}
+
+/// Imports OBJ geometry while periodically checking whether the caller still
+/// needs the result. Cancellation returns the same structured error shape as
+/// other bounded import failures.
+pub fn import_obj_with_cancellation(source: &str, mut is_cancelled: impl FnMut() -> bool) -> Result<Mesh, ImportError> {
     let error = |line, message| ImportError { line, message };
     if source.len() > 32 * 1024 * 1024 {
         return Err(error(0, "source exceeds 32 MiB"));
@@ -107,6 +114,9 @@ pub fn import_obj(source: &str) -> Result<Mesh, ImportError> {
     let (mut vertices, mut indices) = (Vec::new(), Vec::new());
     for (line, text) in source.lines().enumerate() {
         let line = line + 1;
+        if line.is_multiple_of(256) && is_cancelled() {
+            return Err(error(line, "import cancelled"));
+        }
         let mut fields = text.split('#').next().unwrap_or("").split_whitespace();
         let Some(kind) = fields.next() else { continue };
         let parse = |s: &str| s.parse::<f32>().ok().filter(|v| v.is_finite() && v.abs() <= 1_000_000.);
@@ -207,6 +217,9 @@ pub fn import_obj(source: &str) -> Result<Mesh, ImportError> {
     }
     if vertices.is_empty() {
         return Err(error(0, "no faces"));
+    }
+    if is_cancelled() {
+        return Err(error(0, "import cancelled"));
     }
     let bounds_min = vertices.iter().fold(Vec3::splat(f32::INFINITY), |a, v| a.min(v.position));
     let bounds_max = vertices.iter().fold(Vec3::splat(f32::NEG_INFINITY), |a, v| a.max(v.position));

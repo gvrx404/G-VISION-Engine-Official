@@ -51,10 +51,51 @@ Enable `gv-render-wgpu/world-partition` to use `PartitionScene`. After
 streaming and ECS synchronization, call `PartitionScene::sync` with the renderer,
 stream and ECS world. It decodes resident OBJ or embedded glTF/GLB meshes,
 uploads material textures, and builds the forward mesh batch from transforms.
-Unchanged scenes skip rebuilding. Call `clear` to release the batch and cache.
+Unchanged scenes skip rebuilding. Call `clear` to release the batch and cache. `PartitionScene::mesh_cache_cpu_bytes` and
+`SceneUpdate::mesh_cache_cpu_bytes` report retained CPU payload capacity for
+decoded vertices, indices, section records and unique material pixels. GPU
+texture allocations and allocator overhead are excluded.
 
-This adapter owns the renderer's single mesh batch. Transform or residency
-changes rebuild the batch and reset mesh motion history. It currently duplicates
+`PartitionScene::sync_with_camera_range` optionally culls streamed mesh entity
+origins by horizontal distance before building the forward batch. Pass the same
+floating origin used for ECS transforms and the camera in world coordinates.
+The hysteresis margin retains previously included entities through
+`radius * (1 + hysteresis)`. This filters render submission only; streaming and
+collision residency remain independent. Large meshes are classified by their
+entity origins. `SceneUpdate::culled_instances` reports how many mesh entities
+were omitted by the range.
+
+Use `sync_with_terrain_and_mesh_range` to render terrain and streamed meshes in
+the same scene with independent terrain and mesh radii. Terrain uses region
+bounds while mesh range tests use entity origins.
+
+Background mesh decoding is opt in through
+`PartitionScene::enable_background_mesh_decoding(workers, queued_jobs)`. The
+bounded G-VISION worker pool decodes resident OBJ and embedded glTF/GLB payloads
+off the renderer thread; texture creation and GPU uploads stay on the renderer
+thread. Assets outside the current visible entity set cancel their task. Queue
+pressure leaves assets pending so later sync calls can retry submission.
+`SceneUpdate::pending_mesh_decodes` reports resident visible assets not ready
+for upload; `deferred_mesh_decodes` is the subset waiting for a free task slot.
+With background decoding enabled, at most two completed meshes upload per sync
+by default; configure this with
+`set_background_mesh_upload_budget`. `SceneUpdate::mesh_uploads` reports actual
+GPU uploads during that call. Decoded meshes waiting for upload remain bounded by
+the worker and queue task limit. Tasks for assets that leave residency or the
+visible range receive a cooperative cancellation request. OBJ and glTF geometry
+loops check it periodically. Bounded JSON, base64 and image decode steps can
+finish before releasing their buffers.
+Cancelled results are discarded. Call `disable_background_mesh_decoding` to
+return to synchronous loading. Worker and queue capacities also bound decoded
+meshes waiting for their per-sync GPU upload budget.
+
+This adapter owns the renderer's single mesh batch. Before a rebuild, it
+resolves resident mesh cache entries and reserves vertex, index and draw
+arrays from exact scene counts to avoid repeated vector growth. The plain mesh
+path skips entity traversal when ECS component revisions and stream residency are
+unchanged. Terrain, voxel, exclusion and camera-range
+syncs continue to evaluate their inputs. Transform or residency changes
+rebuild the batch and reset mesh motion history. It currently duplicates
 geometry per instance and is suited to small scenes. Optional foliage batches
 can share geometry as described below. Streamed terrain rendering is described
 below. Keep the pack immutable for the lifetime of the stream.
@@ -289,5 +330,9 @@ cargo run --locked -p gv-render-wgpu --features world-partition --example partit
 ```
 
 Use WASD to move, arrow keys to turn and Escape to exit. Press G to toggle ground follow. In free flight, Space and left Ctrl change altitude. The sample streams terrain around the camera and rebuilds the GPU batch when resident terrain changes. Movement is bounded to the sample area. Add `--smoke` after the pack path to test a camera move and target-region activation.
+
+`PartitionTerrain::content_revision` advances when resident region membership or
+committed region content changes. The renderer uses it to skip unchanged
+plain terrain scene traversal when the world, stream and origin also match.
 
 `PartitionTerrain::height_at` samples resident mesh triangles in world coordinates. Missing tiles and holes return `None`. Ground follow keeps the last altitude while a sample is unavailable. It provides camera positioning and does not implement physical collision.

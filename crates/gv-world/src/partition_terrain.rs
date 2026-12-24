@@ -242,6 +242,7 @@ impl HeightTransaction {
 /// Owns decoded terrain for resident partition assets. Region IDs must be unique.
 pub struct PartitionTerrain {
     stream_id: Option<u64>,
+    content_revision: u64,
     side: u32,
     active: BTreeMap<String, TerrainRegion>,
     ids: HashMap<RegionId, String>,
@@ -256,6 +257,7 @@ impl PartitionTerrain {
         }
         Some(Self {
             stream_id: None,
+            content_revision: 0,
             side,
             active: BTreeMap::new(),
             ids: HashMap::new(),
@@ -266,6 +268,15 @@ impl PartitionTerrain {
 
     pub fn region(&self, id: RegionId) -> Option<&TerrainRegion> {
         self.active.get(self.ids.get(&id)?)
+    }
+
+    /// Monotonic revision advanced when resident terrain content changes.
+    pub fn content_revision(&self) -> u64 {
+        self.content_revision
+    }
+
+    fn advance_content_revision(&mut self) {
+        self.content_revision = self.content_revision.checked_add(1).expect("terrain content revision exhausted");
     }
 
     /// Publish staged regions only after all identities and payloads validate.
@@ -287,6 +298,9 @@ impl PartitionTerrain {
             self.active.insert(name, region);
             changed.push(id);
         }
+        if !changed.is_empty() {
+            self.advance_content_revision();
+        }
         Ok(changed)
     }
 
@@ -303,8 +317,13 @@ impl PartitionTerrain {
         let bytes = region_codec::encode(&region).ok_or("invalid terrain region")?;
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         bytes.hash(&mut hash);
-        self.fingerprints.insert(name.clone(), hash.finish());
+        let fingerprint = hash.finish();
+        let changed = self.fingerprints.get(&name).copied() != Some(fingerprint);
+        self.fingerprints.insert(name.clone(), fingerprint);
         self.active.insert(name, region);
+        if changed {
+            self.advance_content_revision();
+        }
         Ok(())
     }
 
@@ -963,6 +982,7 @@ impl PartitionTerrain {
             if let Some(region) = self.active.remove(&name) {
                 self.ids.remove(&region.id);
                 self.fingerprints.remove(&name);
+                self.advance_content_revision();
                 changes.released.push(region.id);
             }
         }
@@ -989,6 +1009,7 @@ impl PartitionTerrain {
                 changes.activated.push(region.id);
                 self.ids.insert(region.id, name.to_owned());
                 self.active.insert(name.to_owned(), region);
+                self.advance_content_revision();
             } else {
                 self.rejected.insert(name.to_owned());
                 changes.rejected.push(name.to_owned());
@@ -1002,6 +1023,9 @@ impl PartitionTerrain {
     }
 
     pub fn clear(&mut self) {
+        if !self.active.is_empty() {
+            self.advance_content_revision();
+        }
         self.stream_id = None;
         self.active.clear();
         self.ids.clear();

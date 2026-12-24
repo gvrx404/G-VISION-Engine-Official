@@ -113,7 +113,20 @@ fn embed_resources(
 }
 
 pub fn import_gltf(source: &[u8]) -> Result<Mesh, String> {
+    import_gltf_with_cancellation(source, || false)
+}
+
+/// Imports embedded glTF geometry and periodically checks caller cancellation.
+/// Data decoding APIs with no incremental interface are checked before and
+/// after their bounded decode operation.
+pub fn import_gltf_with_cancellation(source: &[u8], mut is_cancelled: impl FnMut() -> bool) -> Result<Mesh, String> {
+    if is_cancelled() {
+        return Err("glTF import cancelled".into());
+    }
     let (document, buffers) = crate::gltf_file::load_document(source)?;
+    if is_cancelled() {
+        return Err("glTF import cancelled".into());
+    }
 
     let scene = document.default_scene().or_else(|| document.scenes().next()).ok_or("glTF has no scene")?;
     let mut pending: Vec<_> = scene.nodes().map(|node| (node, Mat4::IDENTITY)).collect();
@@ -127,6 +140,9 @@ pub fn import_gltf(source: &[u8]) -> Result<Mesh, String> {
     };
     let mut textures = TextureCache { buffers: &buffers, decoded: HashMap::new(), remaining: 128 * 1024 * 1024 };
     while let Some((node, parent)) = pending.pop() {
+        if is_cancelled() {
+            return Err("glTF import cancelled".into());
+        }
         if !seen.insert(node.index()) {
             return Err("glTF scene has a cycle or a node with multiple parents".into());
         }
@@ -140,7 +156,7 @@ pub fn import_gltf(source: &[u8]) -> Result<Mesh, String> {
                 return Err("Skinned glTF meshes require animation import".into());
             }
             for primitive in source_mesh.primitives() {
-                append_material_primitive(&mut mesh, primitive, &buffers, transform, &mut textures)?;
+                append_material_primitive(&mut mesh, primitive, &buffers, transform, &mut textures, &mut is_cancelled)?;
             }
         }
     }
@@ -160,7 +176,8 @@ pub(crate) fn import_local_primitive(primitive: gltf::Primitive<'_>, buffers: &[
         sections: Vec::new(),
     };
     let mut textures = TextureCache { buffers, decoded: HashMap::new(), remaining: 128 * 1024 * 1024 };
-    append_material_primitive(&mut mesh, primitive, buffers, Mat4::IDENTITY, &mut textures)?;
+    let mut never_cancelled = || false;
+    append_material_primitive(&mut mesh, primitive, buffers, Mat4::IDENTITY, &mut textures, &mut never_cancelled)?;
     Ok(mesh)
 }
 
@@ -170,7 +187,11 @@ fn append_material_primitive(
     buffers: &[Vec<u8>],
     transform: Mat4,
     textures: &mut TextureCache<'_>,
+    is_cancelled: &mut impl FnMut() -> bool,
 ) -> Result<(), String> {
+    if is_cancelled() {
+        return Err("glTF import cancelled".into());
+    }
     let first = mesh.indices.len() as u32;
     let material = primitive.material();
     let alpha_mode = match material.alpha_mode() {
@@ -243,6 +264,7 @@ fn append_material_primitive(
         alpha_mode,
         [tex_coord, mr_tex_coord, emissive_tex_coord, normal_tex_coord, occlusion_tex_coord],
         map_factors,
+        is_cancelled,
     )?;
     let end = mesh.indices.len() as u32;
     if let Some(last) = mesh.sections.last_mut().filter(|last| {
@@ -410,6 +432,7 @@ pub(crate) fn validate_accessor(accessor: gltf::Accessor<'_>, width: usize, buff
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn append_primitive(
     mesh: &mut Mesh,
     primitive: gltf::Primitive<'_>,
@@ -418,7 +441,11 @@ fn append_primitive(
     alpha_mode: AlphaMode,
     uv_sets: [u32; 5],
     map_factors: [f32; 2],
+    is_cancelled: &mut impl FnMut() -> bool,
 ) -> Result<(), String> {
+    if is_cancelled() {
+        return Err("glTF import cancelled".into());
+    }
     let [tex_coord, mr_tex_coord, emissive_tex_coord, normal_tex_coord, occlusion_tex_coord] = uv_sets;
     use gltf::accessor::{DataType, Dimensions};
     use gltf::Semantic;
@@ -487,7 +514,7 @@ fn append_primitive(
     let reader = primitive.reader(|buffer| buffers.get(buffer.index()).map(Vec::as_slice));
     let positions = reader.read_positions().ok_or("Unreadable glTF positions")?;
     let normals = match primitive.get(&Semantic::Normals) {
-        Some(_) => Some(reader.read_normals().ok_or("Unreadable glTF normals")?.collect::<Vec<_>>()),
+        Some(_) => Some(collect_checked(reader.read_normals().ok_or("Unreadable glTF normals")?, is_cancelled)?),
         None => None,
     };
     // Decode each distinct UV set once, even when several material maps share it.
@@ -496,15 +523,20 @@ fn append_primitive(
         if uv_sets.contains_key(&set) || primitive.get(&Semantic::TexCoords(set)).is_none() {
             continue;
         }
-        let values =
-            reader.read_tex_coords(set).ok_or("Unreadable glTF UVs")?.into_f32().map(Vec2::from).collect::<Vec<_>>();
+        let values = collect_checked(
+            reader.read_tex_coords(set).ok_or("Unreadable glTF UVs")?.into_f32().map(Vec2::from),
+            is_cancelled,
+        )?;
         if values.len() != count {
             return Err("glTF UV count differs from position count".into());
         }
         uv_sets.insert(set, values);
     }
     let colors = if primitive.get(&Semantic::Colors(0)).is_some() {
-        Some(reader.read_colors(0).ok_or("Unreadable glTF vertex colors")?.into_rgba_f32().collect::<Vec<_>>())
+        Some(collect_checked(
+            reader.read_colors(0).ok_or("Unreadable glTF vertex colors")?.into_rgba_f32(),
+            is_cancelled,
+        )?)
     } else {
         None
     };
@@ -526,7 +558,7 @@ fn append_primitive(
         return Err("Invalid glTF base color".into());
     }
     let mut local_indices: Vec<u32> = if primitive.indices().is_some() {
-        reader.read_indices().ok_or("Unreadable glTF indices")?.into_u32().collect()
+        collect_checked(reader.read_indices().ok_or("Unreadable glTF indices")?.into_u32(), is_cancelled)?
     } else {
         (0..count as u32).collect()
     };
@@ -534,12 +566,19 @@ fn append_primitive(
         || normals.as_ref().is_some_and(|values| values.len() != count)
         || colors.as_ref().is_some_and(|values| values.len() != count)
         || local_indices.len() != index_count
-        || local_indices.iter().any(|&index| index as usize >= count)
     {
         return Err("glTF vertex or index data is out of bounds".into());
     }
+    for (i, &index) in local_indices.iter().enumerate() {
+        if i.is_multiple_of(1024) && is_cancelled() {
+            return Err("glTF import cancelled".into());
+        }
+        if index as usize >= count {
+            return Err("glTF vertex or index data is out of bounds".into());
+        }
+    }
 
-    local_indices = triangulate(local_indices, mode, triangle_indices);
+    local_indices = triangulate_with_cancellation(local_indices, mode, triangle_indices, is_cancelled)?;
     let normal_matrix = linear.inverse().transpose();
     if !normal_matrix.is_finite() {
         return Err("glTF mesh normal transform is not representable".into());
@@ -548,6 +587,9 @@ fn append_primitive(
         .map(|set| uv_sets.get(&set));
     let mut vertices = Vec::with_capacity(count);
     for (i, position) in positions.enumerate() {
+        if i.is_multiple_of(1024) && is_cancelled() {
+            return Err("glTF import cancelled".into());
+        }
         let position = transform.transform_point3(Vec3::from(position));
         let normal =
             normals.as_ref().map_or(Vec3::ZERO, |values| (normal_matrix * Vec3::from(values[i])).normalize_or_zero());
@@ -591,7 +633,10 @@ fn append_primitive(
             pbr: factors,
         });
     }
-    for triangle in local_indices.as_chunks_mut::<3>().0 {
+    for (i, triangle) in local_indices.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        if i.is_multiple_of(1024) && is_cancelled() {
+            return Err("glTF import cancelled".into());
+        }
         if determinant.is_sign_negative() {
             triangle.swap(1, 2);
         }
@@ -604,7 +649,10 @@ fn append_primitive(
         }
     }
     if normals.is_none() {
-        for vertex in &mut vertices {
+        for (i, vertex) in vertices.iter_mut().enumerate() {
+            if i.is_multiple_of(1024) && is_cancelled() {
+                return Err("glTF import cancelled".into());
+            }
             vertex.normal = vertex.normal.try_normalize().unwrap_or(Vec3::Y);
         }
     }
@@ -619,12 +667,25 @@ pub(crate) fn is_triangle_mode(mode: Mode) -> bool {
     matches!(mode, Mode::Triangles | Mode::TriangleStrip | Mode::TriangleFan)
 }
 
+#[cfg(test)]
 fn triangulate(indices: Vec<u32>, mode: Mode, capacity: usize) -> Vec<u32> {
+    triangulate_with_cancellation(indices, mode, capacity, &mut || false).expect("non-cancelled triangulation")
+}
+
+fn triangulate_with_cancellation(
+    indices: Vec<u32>,
+    mode: Mode,
+    capacity: usize,
+    is_cancelled: &mut impl FnMut() -> bool,
+) -> Result<Vec<u32>, String> {
     if mode == Mode::Triangles {
-        return indices;
+        return if is_cancelled() { Err("glTF import cancelled".into()) } else { Ok(indices) };
     }
     let mut triangles = Vec::with_capacity(capacity);
     for i in 2..indices.len() {
+        if i.is_multiple_of(1024) && is_cancelled() {
+            return Err("glTF import cancelled".into());
+        }
         let triangle = match mode {
             Mode::TriangleStrip if i % 2 == 1 => [indices[i - 1], indices[i - 2], indices[i]],
             Mode::TriangleStrip => [indices[i - 2], indices[i - 1], indices[i]],
@@ -633,7 +694,22 @@ fn triangulate(indices: Vec<u32>, mode: Mode, capacity: usize) -> Vec<u32> {
         };
         triangles.extend(triangle);
     }
-    triangles
+    Ok(triangles)
+}
+
+fn collect_checked<T>(
+    values: impl IntoIterator<Item = T>,
+    is_cancelled: &mut impl FnMut() -> bool,
+) -> Result<Vec<T>, String> {
+    let values = values.into_iter();
+    let mut collected = Vec::with_capacity(values.size_hint().0);
+    for (index, value) in values.enumerate() {
+        if index.is_multiple_of(1024) && is_cancelled() {
+            return Err("glTF import cancelled".into());
+        }
+        collected.push(value);
+    }
+    Ok(collected)
 }
 
 fn valid_color(color: Vec3) -> bool {
