@@ -442,6 +442,7 @@ struct Studio {
     snap_remainder: f32,
     grid_step: f32,
     marquee_start: Option<Pos2>,
+    marquee_additive: bool,
     render_resolution: RenderResolution,
     render_quality: StudioQuality,
     gpu: Option<studio_gpu::GpuViewport>,
@@ -1570,6 +1571,34 @@ fn projected_bounds_overlap(bounds: Transform, selection: Rect, project: impl Fn
     Rect::from_min_max(min, max).intersects(selection)
 }
 
+fn apply_marquee_selection(
+    objects: &[Object],
+    selected: &mut usize,
+    extra_selection: &mut std::collections::HashSet<uuid::Uuid>,
+    hits: &[usize],
+    additive: bool,
+) {
+    if additive {
+        extra_selection.extend(
+            hits.iter()
+                .copied()
+                .filter(|&index| index != *selected)
+                .filter_map(|index| objects.get(index).map(|object| object.id)),
+        );
+    } else if let Some(&primary) = hits.iter().find(|&&index| index < objects.len()) {
+        *selected = primary;
+        extra_selection.clear();
+        extra_selection.extend(
+            hits.iter()
+                .copied()
+                .filter(|&index| index != primary)
+                .filter_map(|index| objects.get(index).map(|object| object.id)),
+        );
+    } else {
+        extra_selection.clear();
+    }
+}
+
 fn can_parent(objects: &[Object], child: usize, parent: Option<uuid::Uuid>) -> bool {
     let mut cursor = parent;
     for _ in 0..=objects.len() {
@@ -2634,6 +2663,7 @@ impl eframe::App for Studio {
             });
             if r.drag_started_by(PointerButton::Primary) && ui.input(|i| i.modifiers.shift) && !self.playing {
                 self.marquee_start = ui.input(|i| i.pointer.press_origin());
+                self.marquee_additive = true;
             }
             if r.drag_started_by(PointerButton::Primary)
                 && self.marquee_start.is_none()
@@ -2857,14 +2887,18 @@ impl eframe::App for Studio {
                             .enumerate()
                             .filter_map(|(i, &bound)| projected_bounds_overlap(bound, rect, project).then_some(i))
                             .collect();
-                        if let Some(&primary) = selected.first() {
-                            self.select_object(primary, false);
-                            self.extra_selection.extend(selected.iter().skip(1).map(|&i| self.objects[i].id));
-                        }
+                        apply_marquee_selection(
+                            &self.objects,
+                            &mut self.selected,
+                            &mut self.extra_selection,
+                            &selected,
+                            self.marquee_additive,
+                        );
                     }
                 }
                 if r.drag_stopped() {
                     self.marquee_start = None;
+                    self.marquee_additive = false;
                 }
             }
             // The viewport projection is orthographic. Query in world space so
@@ -3053,6 +3087,7 @@ fn main() -> eframe::Result {
         snap_remainder: 0.,
         grid_step: 0.5,
         marquee_start: None,
+        marquee_additive: false,
         render_resolution: RenderResolution::load(),
         render_quality: StudioQuality::load(),
         gpu: None,
@@ -3167,6 +3202,22 @@ mod tests {
         let project = |point: Vec3| pos2(point.x, point.y);
         assert!(projected_bounds_overlap(bounds, Rect::from_min_max(pos2(4., 4.), pos2(6., 6.)), project));
         assert!(!projected_bounds_overlap(bounds, Rect::from_min_max(pos2(8., 8.), pos2(9., 9.)), project));
+    }
+
+    #[test]
+    fn shift_marquee_adds_selection_and_normal_marquee_replaces_it() {
+        let objects = vec![object(Vec3::ZERO, None), object(Vec3::X, None), object(Vec3::Y, None)];
+        let mut primary = 0;
+        let mut extra = std::collections::HashSet::new();
+        extra.insert(objects[2].id);
+        apply_marquee_selection(&objects, &mut primary, &mut extra, &[1], true);
+        assert_eq!(primary, 0);
+        assert!(extra.contains(&objects[1].id) && extra.contains(&objects[2].id));
+        apply_marquee_selection(&objects, &mut primary, &mut extra, &[1, 2], false);
+        assert_eq!(primary, 1);
+        assert_eq!(extra, [objects[2].id].into_iter().collect());
+        apply_marquee_selection(&objects, &mut primary, &mut extra, &[], false);
+        assert!(extra.is_empty());
     }
 
     fn object(position: Vec3, parent: Option<uuid::Uuid>) -> Object {
