@@ -23,7 +23,7 @@
 
 ## Current limits
 
-The GPU viewport shares the UI device and displays the render texture directly. It falls back to the projected viewport on GPU errors. Viewport navigation uses WASD, Q/E, Shift, mouse drag and wheel while the viewport is hovered. Scale edits act on each selected object's local axes. Parent transforms use composed position, quaternion and component-wise scale. Imported meshes are static during Play. The default physics path approximates their collision with an object-sized box. Project switching changes Studio's working directory so the current asset library and scene paths resolve inside the project. Play input and a runtime camera are still being integrated.
+The GPU viewport shares the UI device and displays the render texture directly. It falls back to the projected viewport on GPU errors. Viewport navigation uses WASD, Q/E, Shift, mouse drag and wheel while the viewport is hovered. Scale edits act on each selected object's local axes. Parent transforms use composed position, quaternion and component-wise scale. Imported meshes are static during Play. The default physics path uses a box sized from imported mesh bounds; irregular mesh collision remains approximate. Project switching changes Studio's working directory so the current asset library and scene paths resolve inside the project. Play input and a runtime camera are still being integrated.
 
 ## Next phases
 
