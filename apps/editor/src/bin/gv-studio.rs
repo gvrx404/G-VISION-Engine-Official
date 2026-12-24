@@ -452,6 +452,7 @@ struct Studio {
     asset_index: studio_mesh::AssetIndex,
     asset_name: String,
     asset_filter: String,
+    asset_import_path: String,
     meshes: studio_mesh::MeshLibrary,
     terrain_brush: Option<studio_terrain::TerrainBrush>,
     #[cfg(feature = "native")]
@@ -2474,7 +2475,27 @@ impl eframe::App for Studio {
                                     Some(studio_terrain::TerrainBrush::new(None, gv_editor::Cell::default()));
                             }
                         });
-                        ui.small("Drop an OBJ, GLB, glTF or World Editor GVC file onto Studio.");
+                        ui.small("Drop a supported file onto Studio or enter its path here.");
+                        let mut import_path = None;
+                        ui.horizontal(|ui| {
+                            let path =
+                                ui.add(TextEdit::singleline(&mut self.asset_import_path).hint_text("Source file path"));
+                            let enter = path.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+                            if ui.button("Import file").clicked() || enter {
+                                import_path = Some(std::path::PathBuf::from(self.asset_import_path.trim()));
+                            }
+                        });
+                        if let Some(path) = import_path {
+                            match studio_mesh::import_file(&path) {
+                                Ok(name) => {
+                                    self.status = format!("Imported {name}");
+                                    self.asset_import_path.clear();
+                                    self.asset_index.refresh();
+                                    self.meshes.refresh();
+                                }
+                                Err(error) => self.status = error,
+                            }
+                        }
                         let mut add = None;
                         ui.horizontal_wrapped(|ui| {
                             let mesh_entries = self.asset_index.meshes();
@@ -3097,6 +3118,7 @@ fn main() -> eframe::Result {
         asset_index: studio_mesh::AssetIndex::default(),
         asset_name: String::new(),
         asset_filter: String::new(),
+        asset_import_path: String::new(),
         meshes: studio_mesh::MeshLibrary::default(),
         terrain_brush: None,
         #[cfg(feature = "native")]
