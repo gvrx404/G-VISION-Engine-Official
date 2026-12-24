@@ -1752,6 +1752,12 @@ impl eframe::App for Studio {
             let delete = !undo && !redo && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete));
             let select_all =
                 !undo && !redo && !delete && ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::A));
+            let clear_multi = !undo
+                && !redo
+                && !delete
+                && !select_all
+                && !self.extra_selection.is_empty()
+                && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
             if undo {
                 if let Some(scene) = self.undo.pop() {
                     self.redo.push(std::mem::replace(&mut self.objects, scene));
@@ -1774,6 +1780,8 @@ impl eframe::App for Studio {
                     .enumerate()
                     .filter_map(|(index, object)| (index != self.selected).then_some(object.id))
                     .collect();
+            } else if clear_multi {
+                self.extra_selection.clear();
             }
             self.selected = self.selected.min(self.objects.len() - 1);
             if restored {
