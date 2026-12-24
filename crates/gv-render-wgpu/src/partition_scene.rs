@@ -187,39 +187,40 @@ struct CachedInstance {
 struct CachedMesh {
     mesh: Mesh,
     textures: HashMap<usize, MeshTexture>,
+    last_used: u64,
 }
 
 impl CachedMesh {
     fn cpu_bytes(&self) -> usize {
-        let mut bytes = self
-            .mesh
-            .vertices
-            .capacity()
-            .saturating_mul(std::mem::size_of::<gv_assets::mesh::Vertex>())
-            .saturating_add(self.mesh.indices.capacity().saturating_mul(std::mem::size_of::<u32>()))
-            .saturating_add(
-                self.mesh.sections.capacity().saturating_mul(std::mem::size_of::<gv_assets::mesh::MeshSection>()),
-            );
-        let mut seen = HashSet::new();
-        for section in &self.mesh.sections {
-            for source in [
-                &section.base_color,
-                &section.metallic_roughness,
-                &section.emissive,
-                &section.normal_map,
-                &section.ambient_occlusion,
-            ]
-            .into_iter()
-            .flatten()
-            {
-                let key = Arc::as_ptr(source) as usize;
-                if seen.insert(key) {
-                    bytes = bytes.saturating_add(source.rgba.capacity());
-                }
+        mesh_cpu_bytes(&self.mesh)
+    }
+}
+
+fn mesh_cpu_bytes(mesh: &Mesh) -> usize {
+    let mut bytes = mesh
+        .vertices
+        .capacity()
+        .saturating_mul(std::mem::size_of::<gv_assets::mesh::Vertex>())
+        .saturating_add(mesh.indices.capacity().saturating_mul(std::mem::size_of::<u32>()))
+        .saturating_add(mesh.sections.capacity().saturating_mul(std::mem::size_of::<gv_assets::mesh::MeshSection>()));
+    let mut seen = HashSet::new();
+    for section in &mesh.sections {
+        for source in [
+            &section.base_color,
+            &section.metallic_roughness,
+            &section.emissive,
+            &section.normal_map,
+            &section.ambient_occlusion,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if seen.insert(Arc::as_ptr(source) as usize) {
+                bytes = bytes.saturating_add(source.rgba.capacity());
             }
         }
-        bytes
     }
+    bytes
 }
 
 fn region_in_range(region: &gv_terrain::TerrainRegion, camera: glam::DVec3, radius: f64) -> bool {
@@ -349,6 +350,21 @@ pub struct SceneUpdate {
     pub rejected: Vec<String>,
 }
 
+/// CPU payload capacities retained or waiting in the forward partition scene.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct PartitionSceneMemory {
+    pub mesh_cache_budget_bytes: Option<usize>,
+    pub instance_cache_budget_bytes: usize,
+    pub terrain_cache_budget_bytes: usize,
+    pub scene_snapshot_budget_bytes: usize,
+    pub decoded_mesh_assets: usize,
+    pub decoded_meshes_waiting_upload: usize,
+    pub transformed_instances: usize,
+    pub terrain_meshes: usize,
+    pub scene_snapshot: usize,
+    pub total_tracked_cpu_payload: usize,
+}
+
 /// Owns the forward renderer's mesh batch. Use one instance per renderer.
 #[derive(Default)]
 pub struct PartitionScene {
@@ -357,6 +373,9 @@ pub struct PartitionScene {
     asset_names: HashMap<String, Arc<str>>,
     cache: HashMap<String, CachedMesh>,
     mesh_cache_cpu_bytes: usize,
+    mesh_cache_budget: Option<usize>,
+    mesh_cache_evictions: u64,
+    mesh_cache_clock: u64,
     decode_pool: Option<JobPool>,
     decode_tasks: HashMap<String, Task<Result<Mesh, &'static str>>>,
     decoded_meshes: HashMap<String, Mesh>,
@@ -452,7 +471,7 @@ impl CachedMesh {
                 }
             }
         }
-        Ok(Self { mesh, textures })
+        Ok(Self { mesh, textures, last_used: 0 })
     }
 
     fn load(renderer: &ForwardRenderer, name: &str, bytes: &[u8]) -> Result<Self, GpuError> {
@@ -577,7 +596,9 @@ pub fn build_partition_terrain_mesh(
 }
 
 impl PartitionScene {
-    fn insert_cached_mesh(&mut self, name: String, mesh: CachedMesh) {
+    fn insert_cached_mesh(&mut self, name: String, mut mesh: CachedMesh) {
+        self.mesh_cache_clock = self.mesh_cache_clock.saturating_add(1);
+        mesh.last_used = self.mesh_cache_clock;
         let bytes = mesh.cpu_bytes();
         if let Some(previous) = self.cache.insert(name, mesh) {
             self.mesh_cache_cpu_bytes = self.mesh_cache_cpu_bytes.saturating_sub(previous.cpu_bytes());
@@ -585,9 +606,36 @@ impl PartitionScene {
         self.mesh_cache_cpu_bytes = self.mesh_cache_cpu_bytes.saturating_add(bytes);
     }
 
-    fn remove_cached_mesh(&mut self, name: &str) {
+    fn remove_cached_mesh(&mut self, name: &str) -> bool {
         if let Some(mesh) = self.cache.remove(name) {
             self.mesh_cache_cpu_bytes = self.mesh_cache_cpu_bytes.saturating_sub(mesh.cpu_bytes());
+            true
+        } else {
+            false
+        }
+    }
+
+    fn touch_cached_mesh(&mut self, name: &str) {
+        self.mesh_cache_clock = self.mesh_cache_clock.saturating_add(1);
+        if let Some(mesh) = self.cache.get_mut(name) {
+            mesh.last_used = self.mesh_cache_clock;
+        }
+    }
+
+    fn trim_mesh_cache(&mut self, target: usize) {
+        if self.mesh_cache_cpu_bytes <= target {
+            return;
+        }
+        let mut victims: Vec<_> = self.cache.iter().map(|(name, mesh)| (mesh.last_used, name.clone())).collect();
+        victims
+            .sort_unstable_by(|(a_used, a_name), (b_used, b_name)| a_used.cmp(b_used).then_with(|| a_name.cmp(b_name)));
+        for (_, name) in victims {
+            if self.mesh_cache_cpu_bytes <= target {
+                break;
+            }
+            if self.remove_cached_mesh(&name) {
+                self.mesh_cache_evictions = self.mesh_cache_evictions.saturating_add(1);
+            }
         }
     }
 
@@ -1152,6 +1200,7 @@ impl PartitionScene {
         self.asset_names.clear();
         self.cache.clear();
         self.mesh_cache_cpu_bytes = 0;
+        self.mesh_cache_clock = 0;
         self.decode_tasks.clear();
         self.decoded_meshes.clear();
         self.rejected.clear();
@@ -1444,33 +1493,34 @@ impl PartitionScene {
             if self.rejected.contains(key) {
                 continue;
             }
-            if !self.cache.contains_key(key) {
-                if let Some(pool) = &self.decode_pool {
-                    if !self.decode_tasks.contains_key(key)
-                        && !self.decoded_meshes.contains_key(key)
-                        && self.decode_tasks.len() + self.decoded_meshes.len() < self.decode_task_limit
-                    {
-                        if let Some(bytes) = stream.shared_asset(key) {
-                            let asset_name = key.to_owned();
-                            if let Ok(task) = pool.try_task(move |cancel| {
-                                CachedMesh::decode(&asset_name, &bytes, || cancel.is_cancelled())
-                            }) {
-                                self.decode_tasks.insert(key.to_owned(), task);
-                            }
+            if self.cache.contains_key(key) {
+                self.touch_cached_mesh(key);
+                continue;
+            }
+            if let Some(pool) = &self.decode_pool {
+                if !self.decode_tasks.contains_key(key)
+                    && !self.decoded_meshes.contains_key(key)
+                    && self.decode_tasks.len() + self.decoded_meshes.len() < self.decode_task_limit
+                {
+                    if let Some(bytes) = stream.shared_asset(key) {
+                        let asset_name = key.to_owned();
+                        if let Ok(task) = pool
+                            .try_task(move |cancel| CachedMesh::decode(&asset_name, &bytes, || cancel.is_cancelled()))
+                        {
+                            self.decode_tasks.insert(key.to_owned(), task);
                         }
                     }
-                    continue;
                 }
-                match CachedMesh::load(renderer, key, bytes) {
-                    Ok(mesh) => {
-                        self.insert_cached_mesh(key.to_owned(), mesh);
-                        mesh_uploads += 1;
-                    }
-                    Err(_) => {
-                        self.rejected.insert(key.to_owned());
-                        rejected.push(key.to_owned());
-                        continue;
-                    }
+                continue;
+            }
+            match CachedMesh::load(renderer, key, bytes) {
+                Ok(mesh) => {
+                    self.insert_cached_mesh(key.to_owned(), mesh);
+                    mesh_uploads += 1;
+                }
+                Err(_) => {
+                    self.rejected.insert(key.to_owned());
+                    rejected.push(key.to_owned());
                 }
             }
         }
@@ -1509,10 +1559,8 @@ impl PartitionScene {
             if self.rejected.contains(key) {
                 continue;
             }
-            if !self.cache.contains_key(key) {
-                if self.decode_pool.is_some() {
-                    continue;
-                }
+            if !self.cache.contains_key(key) && self.decode_pool.is_some() {
+                continue;
             }
             if !transform.translation.is_finite()
                 || !transform.rotation.is_finite()
@@ -1793,6 +1841,9 @@ impl PartitionScene {
         self.geometry_key = geometry_key;
         self.geometry_spans = if self.batch_snapshot.is_some() { geometry_spans } else { Vec::new() };
         self.terrain_strides = strides;
+        if let Some(budget) = self.mesh_cache_budget {
+            self.trim_mesh_cache(budget);
+        }
         Ok(SceneUpdate {
             rebuilt: true,
             full_upload,
@@ -1831,6 +1882,59 @@ impl PartitionScene {
     /// records and unique decoded material pixels. GPU allocations are excluded.
     pub fn mesh_cache_cpu_bytes(&self) -> usize {
         self.mesh_cache_cpu_bytes
+    }
+
+    /// Number of decoded mesh entries removed by CPU cache budget trimming.
+    pub fn mesh_cache_evictions(&self) -> u64 {
+        self.mesh_cache_evictions
+    }
+
+    /// Configured limit for retained decoded mesh and material CPU payload.
+    pub fn mesh_cache_budget_bytes(&self) -> Option<usize> {
+        self.mesh_cache_budget
+    }
+
+    /// Snapshot CPU payload capacities in all retained partition scene caches.
+    /// In-flight worker allocations, GPU resources and allocator overhead are
+    /// excluded. Query on demand; pending decoded payloads are summed here.
+    pub fn memory_usage(&self) -> PartitionSceneMemory {
+        let decoded_meshes_waiting_upload =
+            self.decoded_meshes.values().map(mesh_cpu_bytes).fold(0usize, usize::saturating_add);
+        let decoded_mesh_assets = self.mesh_cache_cpu_bytes;
+        let transformed_instances = self.instance_cache_bytes();
+        let terrain_meshes = self.terrain_cache_bytes();
+        let scene_snapshot = self.scene_snapshot_bytes();
+        let total_tracked_cpu_payload = decoded_mesh_assets
+            .saturating_add(decoded_meshes_waiting_upload)
+            .saturating_add(transformed_instances)
+            .saturating_add(terrain_meshes)
+            .saturating_add(scene_snapshot);
+        PartitionSceneMemory {
+            mesh_cache_budget_bytes: self.mesh_cache_budget,
+            instance_cache_budget_bytes: self.instance_budget.unwrap_or(64 * 1024 * 1024),
+            terrain_cache_budget_bytes: self.terrain_budget.unwrap_or(128 * 1024 * 1024),
+            scene_snapshot_budget_bytes: self.snapshot_budget.unwrap_or(128 * 1024 * 1024),
+            decoded_mesh_assets,
+            decoded_meshes_waiting_upload,
+            transformed_instances,
+            terrain_meshes,
+            scene_snapshot,
+            total_tracked_cpu_payload,
+        }
+    }
+
+    /// Bound retained decoded mesh and material CPU payload capacity. The
+    /// current GPU batch remains valid after eviction and is rebuilt as needed.
+    /// Zero immediately evicts all decoded CPU mesh data.
+    pub fn set_mesh_cache_budget(&mut self, bytes: usize) {
+        self.mesh_cache_budget = Some(bytes);
+        self.trim_mesh_cache(bytes);
+    }
+
+    /// Remove the CPU cache limit. Existing evicted meshes are not reloaded
+    /// until a later scene sync needs them.
+    pub fn clear_mesh_cache_budget(&mut self) {
+        self.mesh_cache_budget = None;
     }
 
     fn remove_terrain_mesh(&mut self, id: gv_terrain::RegionId) {

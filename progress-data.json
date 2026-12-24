@@ -2096,15 +2096,15 @@
     }
   ],
   "roadmap": {
-    "total": 1378,
-    "done": 276,
+    "total": 1381,
+    "done": 279,
     "partial": 82,
-    "productionTotal": 1212,
+    "productionTotal": 1215,
     "areas": [
       {
         "name": "Rendering",
-        "total": 209,
-        "done": 42,
+        "total": 212,
+        "done": 45,
         "partial": 13,
         "groups": 7
       },
@@ -2220,42 +2220,42 @@
   },
   "commits": [
     {
-      "hash": "40432f1",
+      "hash": "40432f14",
       "subject": "Improve bounded world scene synchronization",
       "date": "2026-12-24T15:02:08+05:30"
     },
     {
-      "hash": "e5e0248",
+      "hash": "e5e02488",
       "subject": "Optimize open-world streaming and foliage updates",
       "date": "2026-12-24T13:57:02+05:30"
     },
     {
-      "hash": "a1af6ce",
+      "hash": "a1af6cee",
       "subject": "Skip unchanged streamed foliage uploads",
       "date": "2026-12-24T12:56:22+05:30"
     },
     {
-      "hash": "e10cfe9",
+      "hash": "e10cfe99",
       "subject": "Require asset alpha modes in renderer package",
       "date": "2026-12-24T12:49:26+05:30"
     },
     {
-      "hash": "efdbdef",
+      "hash": "efdbdefd",
       "subject": "Build only mesh material bindings used by draw mode",
       "date": "2026-12-24T12:20:24+05:30"
     },
     {
-      "hash": "dee5e57",
+      "hash": "dee5e570",
       "subject": "Allocate blend material bindings only when needed",
       "date": "2026-12-24T12:16:10+05:30"
     },
     {
-      "hash": "3fd398f",
+      "hash": "3fd398fb",
       "subject": "Test imported blend material opacity",
       "date": "2026-12-24T12:01:52+05:30"
     },
     {
-      "hash": "be3b82a",
+      "hash": "be3b82a1",
       "subject": "Make mesh alpha mode explicit per draw",
       "date": "2026-12-24T11:44:48+05:30"
     }
@@ -2547,6 +2547,18 @@
         },
         {
           "name": "Streamed mesh CPU cache memory telemetry",
+          "status": "done"
+        },
+        {
+          "name": "Budgeted decoded mesh CPU cache residency",
+          "status": "done"
+        },
+        {
+          "name": "Streamed mesh cache eviction telemetry",
+          "status": "done"
+        },
+        {
+          "name": "Aggregate partition scene CPU memory snapshot",
           "status": "done"
         },
         {
@@ -7394,5 +7406,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "40432f1"
+  "head": "40432f14"
 }

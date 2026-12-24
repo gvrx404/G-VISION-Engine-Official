@@ -860,6 +860,9 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [x] Revision-gated unchanged partition scene sync
 - [x] Revision-gated unchanged terrain scene sync
 - [x] Streamed mesh CPU cache memory telemetry
+- [x] Budgeted decoded mesh CPU cache residency
+- [x] Streamed mesh cache eviction telemetry
+- [x] Aggregate partition scene CPU memory snapshot
 - [x] Opaque mesh section frustum culling
 - [x] Sun shadow mesh section frustum culling
 - [x] Rotated box instance camera culling

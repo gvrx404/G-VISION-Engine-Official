@@ -1,6 +1,6 @@
 //! Integrated partition streaming, native collision and forward rendering smoke benchmark.
 use glam::{DVec2, DVec3, Mat4, UVec2, Vec3};
-use gv_ecs::World;
+use gv_ecs::{Transform, World};
 use gv_render::{Camera, RenderBackend, RenderGraph};
 use gv_render_wgpu::{
     partition_scene::{PartitionScene, PartitionTerrainLod},
@@ -9,6 +9,7 @@ use gv_render_wgpu::{
 use gv_terrain::{region_codec, IVec2Compat, RegionId, TerrainRegion};
 use gv_world::{
     partition::{Cell, CellManifest, WorldPartition},
+    partition_entities::MeshAsset,
     partition_stream::PartitionStream,
     partition_terrain::PartitionTerrain,
     physics::{Physics, WorldPhysics},
@@ -24,17 +25,38 @@ mod process_memory;
 use process_memory::resident_bytes;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    let mut mesh_cache_budget = None;
+    let mut background_decode = false;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--mesh-cache-budget" => {
+                let bytes = args.next().ok_or("--mesh-cache-budget requires BYTES")?;
+                mesh_cache_budget = Some(bytes.parse::<usize>()?);
+            }
+            "--background-decode" => background_decode = true,
+            _ => {
+                return Err("usage: integrated_world_benchmark [--mesh-cache-budget BYTES] [--background-decode]".into())
+            }
+        }
+    }
     let path = std::env::temp_dir().join(format!(
         "gv-integrated-{}-{}.gvs",
         std::process::id(),
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
     ));
-    let result = run(&path);
+    let result = run(&path, mesh_cache_budget, background_decode);
     let _ = std::fs::remove_file(path);
     result
 }
 
-fn run(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+fn run(
+    path: &std::path::Path,
+    mesh_cache_budget: Option<usize>,
+    background_decode: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    const MESH_ASSET: &str = "benchmark_mesh.obj";
+    let mesh_bytes = include_bytes!("../../../assets/meshes/Pyramid.obj").to_vec();
     let mut entries = BTreeMap::new();
     let mut cells = Vec::new();
     for z in 0..4 {
@@ -48,9 +70,10 @@ fn run(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
             }
             let name = format!("terrain_{x}_{z}");
             entries.insert(name.clone(), region_codec::encode(&region).ok_or("encode")?);
-            cells.push((Cell { x, z }, CellManifest { assets: vec![name], ..Default::default() }));
+            cells.push((Cell { x, z }, CellManifest { assets: vec![name, MESH_ASSET.into()], ..Default::default() }));
         }
     }
+    entries.insert(MESH_ASSET.into(), mesh_bytes);
     std::fs::write(path, gv_assets::stream_pack::encode(&entries)?)?;
     drop(entries);
     let partition = WorldPartition::new(DVec2::ZERO, 16., cells).ok_or("partition")?;
@@ -74,7 +97,28 @@ fn run(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     let view = output.create_view(&Default::default());
     let mut renderer = ForwardRenderer::new(gpu, TextureFormat::Rgba8UnormSrgb, 256, 256)?;
     let mut scene = PartitionScene::default();
-    let world = World::new();
+    if let Some(budget) = mesh_cache_budget {
+        scene.set_mesh_cache_budget(budget);
+    }
+    if background_decode {
+        scene.enable_background_mesh_decoding(1, 2);
+    }
+    let mut world = World::new();
+    let mut mesh_instances = 0;
+    for z in 0..4 {
+        for x in 0..4 {
+            let entity = world.spawn();
+            let _ = world.insert(
+                entity,
+                Transform {
+                    translation: Vec3::new(x as f32 * 16. + 8., 0., z as f32 * 16. + 8.),
+                    ..Default::default()
+                },
+            );
+            let _ = world.insert(entity, MeshAsset(MESH_ASSET.into()));
+            mesh_instances += 1;
+        }
+    }
     let excluded = HashSet::new();
     let lod = PartitionTerrainLod { first_distance: 20., max_stride: 4, skirt_depth: 1. };
     let mut samples = Vec::new();
@@ -92,9 +136,20 @@ fn run(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     let mut scene_vertex_updates = 0;
     let mut scene_index_updates = 0;
     let mut scene_unchanged = 0;
+    let mut mesh_uploads = 0;
+    let mut peak_pending_mesh_decodes = 0;
+    let mut peak_deferred_mesh_decodes = 0;
     let mut peak_stream_bytes = 0;
     let mut peak_terrain_cache_bytes = 0;
     let mut peak_snapshot_bytes = 0;
+    let mut peak_scene_cpu_bytes = 0;
+    let mut peak_mesh_cache_bytes = 0;
+    let mut peak_instance_cache_bytes = 0;
+    let mut peak_decoded_mesh_staging_bytes = 0;
+    let mut instance_cache_budget_bytes = 0;
+    let mut terrain_cache_budget_bytes = 0;
+    let mut scene_snapshot_budget_bytes = 0;
+    let mut mesh_cache_evictions = 0;
     for frame_index in 0..80 {
         let start = Instant::now();
         let x = (frame_index / 20) as f64 * 16. + 8.;
@@ -133,9 +188,22 @@ fn run(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
         scene_vertex_updates += usize::from(scene_update.vertex_update);
         scene_index_updates += usize::from(scene_update.index_update);
         scene_unchanged += usize::from(!scene_update.rebuilt);
+        mesh_uploads += scene_update.mesh_uploads;
+        peak_pending_mesh_decodes = peak_pending_mesh_decodes.max(scene_update.pending_mesh_decodes);
+        peak_deferred_mesh_decodes = peak_deferred_mesh_decodes.max(scene_update.deferred_mesh_decodes);
         peak_stream_bytes = peak_stream_bytes.max(stream.resident_bytes());
         peak_terrain_cache_bytes = peak_terrain_cache_bytes.max(scene.terrain_cache_bytes());
         peak_snapshot_bytes = peak_snapshot_bytes.max(scene.scene_snapshot_bytes());
+        let scene_memory = scene.memory_usage();
+        peak_scene_cpu_bytes = peak_scene_cpu_bytes.max(scene_memory.total_tracked_cpu_payload);
+        peak_mesh_cache_bytes = peak_mesh_cache_bytes.max(scene_memory.decoded_mesh_assets);
+        peak_instance_cache_bytes = peak_instance_cache_bytes.max(scene_memory.transformed_instances);
+        peak_decoded_mesh_staging_bytes =
+            peak_decoded_mesh_staging_bytes.max(scene_memory.decoded_meshes_waiting_upload);
+        instance_cache_budget_bytes = scene_memory.instance_cache_budget_bytes;
+        terrain_cache_budget_bytes = scene_memory.terrain_cache_budget_bytes;
+        scene_snapshot_budget_bytes = scene_memory.scene_snapshot_budget_bytes;
+        mesh_cache_evictions = scene.mesh_cache_evictions();
         let scene_end = Instant::now();
         let eye = camera_world.as_vec3();
         let mut frame = renderer.frame(&view);
@@ -162,8 +230,8 @@ fn run(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     }
     scene.clear(&mut renderer)?;
     bridge.clear(&mut physics);
-    if hits == 0 || installs == 0 || scene_rebuilds == 0 || peak_terrain_cache_bytes == 0 {
-        return Err("missing collision or terrain rendering coverage".into());
+    if hits == 0 || installs == 0 || scene_rebuilds == 0 || peak_terrain_cache_bytes == 0 || mesh_uploads == 0 {
+        return Err("missing collision, terrain or streamed mesh coverage".into());
     }
     let p95 = |values: &mut Vec<f64>| {
         values.sort_by(f64::total_cmp);
@@ -174,7 +242,7 @@ fn run(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     let physics_p95 = p95(&mut physics_samples);
     let scene_p95 = p95(&mut scene_samples);
     let render_p95 = p95(&mut render_samples);
-    println!("{{\"frames\":80,\"measured_frames\":{},\"collision_hits\":{hits},\"collider_installs\":{installs},\"scene_rebuilds\":{scene_rebuilds},\"scene_full_uploads\":{scene_full_uploads},\"scene_full_upload_bytes\":{scene_full_upload_bytes},\"scene_partial_upload_bytes\":{scene_partial_upload_bytes},\"scene_vertex_updates\":{scene_vertex_updates},\"scene_index_updates\":{scene_index_updates},\"scene_unchanged_frames\":{scene_unchanged},\"peak_stream_bytes\":{peak_stream_bytes},\"peak_terrain_cache_bytes\":{peak_terrain_cache_bytes},\"peak_snapshot_bytes\":{peak_snapshot_bytes},\"peak_process_rss_bytes\":{},\"wall_p95_ms\":{wall_p95:.3},\"stream_p95_ms\":{stream_p95:.3},\"physics_p95_ms\":{physics_p95:.3},\"scene_p95_ms\":{scene_p95:.3},\"render_p95_ms\":{render_p95:.3},\"wall_max_ms\":{:.3}}}",
-        samples.len(), peak_rss.map_or("null".to_owned(), |n| n.to_string()), samples.last().unwrap());
+    println!("{{\"frames\":80,\"measured_frames\":{},\"mesh_instances\":{mesh_instances},\"mesh_uploads\":{mesh_uploads},\"mesh_cache_evictions\":{mesh_cache_evictions},\"mesh_cache_budget_bytes\":{},\"instance_cache_budget_bytes\":{instance_cache_budget_bytes},\"terrain_cache_budget_bytes\":{terrain_cache_budget_bytes},\"scene_snapshot_budget_bytes\":{scene_snapshot_budget_bytes},\"background_decode\":{background_decode},\"peak_pending_mesh_decodes\":{peak_pending_mesh_decodes},\"peak_deferred_mesh_decodes\":{peak_deferred_mesh_decodes},\"peak_decoded_mesh_staging_bytes\":{peak_decoded_mesh_staging_bytes},\"collision_hits\":{hits},\"collider_installs\":{installs},\"scene_rebuilds\":{scene_rebuilds},\"scene_full_uploads\":{scene_full_uploads},\"scene_full_upload_bytes\":{scene_full_upload_bytes},\"scene_partial_upload_bytes\":{scene_partial_upload_bytes},\"scene_vertex_updates\":{scene_vertex_updates},\"scene_index_updates\":{scene_index_updates},\"scene_unchanged_frames\":{scene_unchanged},\"peak_stream_bytes\":{peak_stream_bytes},\"peak_terrain_cache_bytes\":{peak_terrain_cache_bytes},\"peak_snapshot_bytes\":{peak_snapshot_bytes},\"peak_scene_cpu_bytes\":{peak_scene_cpu_bytes},\"peak_mesh_cache_bytes\":{peak_mesh_cache_bytes},\"peak_instance_cache_bytes\":{peak_instance_cache_bytes},\"peak_process_rss_bytes\":{},\"wall_p95_ms\":{wall_p95:.3},\"stream_p95_ms\":{stream_p95:.3},\"physics_p95_ms\":{physics_p95:.3},\"scene_p95_ms\":{scene_p95:.3},\"render_p95_ms\":{render_p95:.3},\"wall_max_ms\":{:.3}}}",
+        samples.len(), mesh_cache_budget.map_or("null".to_owned(), |n| n.to_string()), peak_rss.map_or("null".to_owned(), |n| n.to_string()), samples.last().unwrap());
     Ok(())
 }

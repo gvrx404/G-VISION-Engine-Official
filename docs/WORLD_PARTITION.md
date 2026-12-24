@@ -55,6 +55,20 @@ Unchanged scenes skip rebuilding. Call `clear` to release the batch and cache. `
 `SceneUpdate::mesh_cache_cpu_bytes` report retained CPU payload capacity for
 decoded vertices, indices, section records and unique material pixels. GPU
 texture allocations and allocator overhead are excluded.
+Use `PartitionScene::set_mesh_cache_budget` to bound retained CPU mesh and
+material payload capacity. Least recently used decoded meshes are evicted
+when the limit is exceeded; the uploaded GPU batch remains valid. A zero
+budget drops all decoded mesh cache entries.
+`PartitionScene::mesh_cache_evictions` reports the cumulative number of entries
+removed by budget trimming.
+The budget covers retained decoded CPU payload capacity, not pending decode
+results or temporary scene-build allocations; a rebuild can temporarily
+exceed it before least recently used entries are released.
+`PartitionScene::memory_usage` summarizes decoded assets, meshes waiting for
+GPU upload, transformed instances, terrain meshes and scene snapshots. It
+excludes in-flight worker allocations, GPU resources and allocator overhead.
+The snapshot reports the configured mesh budget and effective instance, terrain
+and scene snapshot budgets, including defaults.
 
 `PartitionScene::sync_with_camera_range` optionally culls streamed mesh entity
 origins by horizontal distance before building the forward batch. Pass the same
