@@ -646,7 +646,7 @@ impl Studio {
     }
 
     fn command_palette(&mut self, ctx: &Context) {
-        if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::P)) {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::P)) {
             self.palette_open = !self.palette_open;
             self.palette_query.clear();
         }
@@ -1626,9 +1626,10 @@ impl eframe::App for Studio {
         let mut restored = false;
         if !self.playing && !ctx.egui_wants_keyboard_input() {
             let redo = ctx.input_mut(|i| {
-                i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::CTRL, Key::Y)
+                i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+                    || i.consume_key(Modifiers::COMMAND, Key::Y)
             });
-            let undo = !redo && ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Z));
+            let undo = !redo && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z));
             if undo {
                 if let Some(scene) = self.undo.pop() {
                     self.redo.push(std::mem::replace(&mut self.objects, scene));
@@ -1659,7 +1660,7 @@ impl eframe::App for Studio {
                 if ui.add_enabled(!self.playing, Button::new("Open project")).clicked() {
                     self.project_dialog = Some(ProjectDialog { path: String::new(), create: false });
                 }
-                if ui.button("Commands (Ctrl+P)").clicked() {
+                if ui.button("Commands (Ctrl/⌘+P)").clicked() {
                     self.palette_open = !self.palette_open;
                     self.palette_query.clear();
                 }
@@ -1792,7 +1793,7 @@ impl eframe::App for Studio {
                 let save_shortcut = !self.playing
                     && !ctx.egui_wants_keyboard_input()
                     && ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::S));
-                if ui.add_enabled(!self.playing, Button::new("Save · Ctrl+S")).clicked()
+                if ui.add_enabled(!self.playing, Button::new("Save · Ctrl/⌘+S")).clicked()
                     || self.take_palette_command(StudioCommand::Save)
                     || save_shortcut
                 {
@@ -1810,7 +1811,7 @@ impl eframe::App for Studio {
                 let load_shortcut = !self.playing
                     && !ctx.egui_wants_keyboard_input()
                     && ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::L));
-                if ui.add_enabled(!self.playing, Button::new("Load · Ctrl+L")).clicked()
+                if ui.add_enabled(!self.playing, Button::new("Load · Ctrl/⌘+L")).clicked()
                     || self.take_palette_command(StudioCommand::Load)
                     || load_shortcut
                 {
@@ -1941,7 +1942,7 @@ impl eframe::App for Studio {
         self.animation_preview.show(&ctx, self.gpu_state.as_ref());
         Panel::left("outliner").default_size(180.).show(ui, |ui| {
             ui.heading("Scene");
-            ui.small("Ctrl+click to multi-select");
+            ui.small("Ctrl/⌘+click to multi-select");
             if let Some(gpu) = &self.gpu {
                 let viewport = gpu.viewport_stats();
                 ui.collapsing("Viewport resources", |ui| {
