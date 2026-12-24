@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "41f88d4",
+      "subject": "Track unsaved Studio scenes and restore lighting after Play",
+      "date": "2026-12-24T06:03:06+05:30"
+    },
+    {
       "hash": "6246d07",
       "subject": "Open Studio projects at startup and accept Windows descriptor line endings",
       "date": "2026-12-24T05:59:55+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "97b2983",
       "subject": "Reprioritize queued pack reads as the camera and terrain forecast move",
       "date": "2026-12-24T05:29:04+05:30"
-    },
-    {
-      "hash": "ced3884",
-      "subject": "Reserve indexed asset sizes for world streaming and bound dependency reads",
-      "date": "2026-12-24T05:25:48+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "6246d07"
+  "head": "41f88d4"
 }
