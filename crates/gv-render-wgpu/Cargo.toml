@@ -11,7 +11,7 @@ gv-terrain = { path = "../gv-terrain" }
 gv-render = { path = "../gv-render" }
 gv-world = { path = "../gv-world", optional = true }
 gv-ecs = { path = "../gv-ecs", optional = true }
-gv-assets = { path = "../gv-assets", optional = true }
+gv-assets = { path = "../gv-assets" }
 gv-animation = { path = "../gv-animation", optional = true }
 gv-gameplay = { path = "../gv-gameplay", optional = true }
 gv-voxel = { path = "../gv-voxel", optional = true }
@@ -30,7 +30,6 @@ gv-world = { path = "../gv-world" }
 gv-net = { path = "../gv-net" }
 egui = "0.38.1"
 png = "0.18"
-gv-assets = {path="../gv-assets"}
 gv-physics = {path="../gv-physics"}
 gv-effekseer = {path="../gv-effekseer"}
 gv-core = { path = "../gv-core" }
@@ -38,12 +37,12 @@ gv-gameplay = { path = "../gv-gameplay" }
 winit = "0.30.13"
 
 [features]
-asset-skinning = ["dep:gv-assets", "dep:gv-animation"]
+asset-skinning = ["dep:gv-animation"]
 gameplay-lod = ["asset-skinning", "dep:gv-gameplay", "dep:gv-ecs"]
 visual-jolt = ["dep:gv-jolt", "dep:gv-ecs", "gv-jolt/native", "gv-gameplay/jolt"]
 effects = ["gv-effekseer/native"]
 world-vegetation = ["dep:gv-world"]
-world-partition = ["dep:gv-world", "dep:gv-ecs", "dep:gv-assets"]
+world-partition = ["dep:gv-world", "dep:gv-ecs"]
 world-physics = ["world-partition", "gv-world/physics"]
 voxel-surfaces = ["dep:gv-voxel"]
 
