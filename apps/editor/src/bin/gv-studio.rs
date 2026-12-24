@@ -39,6 +39,7 @@ enum StudioCommand {
     Duplicate,
     Delete,
     Frame,
+    FrameAll,
     NewScene,
     Save,
     Load,
@@ -49,7 +50,7 @@ enum StudioCommand {
 }
 
 impl StudioCommand {
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 19] = [
         Self::Select,
         Self::Move,
         Self::Scale,
@@ -61,6 +62,7 @@ impl StudioCommand {
         Self::Duplicate,
         Self::Delete,
         Self::Frame,
+        Self::FrameAll,
         Self::NewScene,
         Self::Save,
         Self::Load,
@@ -83,6 +85,7 @@ impl StudioCommand {
             Self::Duplicate => "Duplicate primary",
             Self::Delete => "Delete selected",
             Self::Frame => "Frame selection",
+            Self::FrameAll => "Frame all objects",
             Self::NewScene => "New scene",
             Self::Save => "Save scene",
             Self::Load => "Load scene",
@@ -463,6 +466,7 @@ struct Studio {
     spot: SpotSettings,
     focus: Vec3,
     frame_selection: bool,
+    frame_all: bool,
     smoke: bool,
     playing: bool,
     snapshot: Option<PlaySnapshot>,
@@ -524,6 +528,7 @@ impl Studio {
                 self.meshes.refresh();
                 self.uploaded_mesh_revision = None;
                 self.frame_selection = true;
+                self.frame_all = true;
                 self.cached_scene_dirty = self.scene_is_dirty();
                 #[cfg(feature = "native")]
                 {
@@ -573,6 +578,7 @@ impl Studio {
             self.route_endpoints = [glam::UVec2::splat(2), glam::UVec2::splat(29)];
         }
         self.frame_selection = true;
+        self.frame_all = true;
         self.cached_scene_dirty = true;
         self.status = "New scene created · Save to keep it".into();
     }
@@ -663,6 +669,7 @@ impl Studio {
         self.gpu_failed = false;
         self.uploaded_mesh_revision = None;
         self.frame_selection = true;
+        self.frame_all = true;
         self.status = "Project opened".into();
         Ok(())
     }
@@ -752,6 +759,7 @@ impl Studio {
             Save | Load | Select | Move | Scale | Rotate => !self.playing,
             NewScene => !self.playing,
             Frame => !self.playing,
+            FrameAll => !self.playing,
             Play | QualityLow | QualityBalanced | QualityHigh => true,
         }
     }
@@ -1797,6 +1805,12 @@ impl eframe::App for Studio {
         {
             self.frame_selection = true;
         }
+        if !self.playing
+            && self.shortcuts_available(&ctx)
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Home))
+        {
+            self.frame_all = true;
+        }
         Panel::top("tools").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("G-VISION   /   Studio");
@@ -2084,6 +2098,9 @@ impl eframe::App for Studio {
                     }
                     if ui.button("Frame selection").clicked() || self.take_palette_command(StudioCommand::Frame) {
                         self.frame_selection = true;
+                    }
+                    if ui.button("Frame all").clicked() || self.take_palette_command(StudioCommand::FrameAll) {
+                        self.frame_all = true;
                     }
                     if (ui
                         .add_enabled(
@@ -2493,7 +2510,8 @@ impl eframe::App for Studio {
         CentralPanel::default().show(ui, |ui| {
             let (r, p) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
             let aspect = r.rect.width() / r.rect.height().max(1.);
-            if std::mem::take(&mut self.frame_selection) {
+            let frame_all = std::mem::take(&mut self.frame_all);
+            if frame_all || std::mem::take(&mut self.frame_selection) {
                 let transforms = world_transforms(&self.objects).expect("validated scene");
                 self.meshes.update(&self.objects, &transforms);
                 let selected_bounds = self
@@ -2501,7 +2519,9 @@ impl eframe::App for Studio {
                     .iter()
                     .zip(transforms)
                     .enumerate()
-                    .filter(|(i, (object, _))| *i == self.selected || self.extra_selection.contains(&object.id))
+                    .filter(|(i, (object, _))| {
+                        frame_all || *i == self.selected || self.extra_selection.contains(&object.id)
+                    })
                     .map(|(_, (object, transform))| self.meshes.bounds(object, transform).unwrap_or(transform));
                 if let Some((focus, distance)) = selection_frame(selected_bounds, aspect) {
                     self.focus = focus;
@@ -3013,6 +3033,7 @@ fn main() -> eframe::Result {
         spot: SpotSettings::default(),
         focus: Vec3::Y,
         frame_selection: false,
+        frame_all: false,
         smoke: std::env::args().any(|s| s == "--smoke"),
         playing: false,
         snapshot: None,
@@ -3055,6 +3076,7 @@ fn main() -> eframe::Result {
                     app.saved_scene = Some(app.scene_document());
                     app.selected = 0;
                     app.frame_selection = true;
+                    app.frame_all = true;
                 }
                 Err(error) => {
                     eprintln!("Could not load startup scene: {error}");
