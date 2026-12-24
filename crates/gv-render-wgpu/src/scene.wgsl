@@ -370,7 +370,15 @@ fn lod_coverage(s: Surface) -> bool {
         encode_surface(normalize(material.normal), 0.45, 0.), surface_motion(material, material.world));
 }
 
-@fragment fn mesh_fs(s: Surface, @builtin(front_facing) front:bool) -> GeometryOutput {
+struct MeshEvaluation {
+    color: vec3f,
+    normal: vec3f,
+    roughness: f32,
+    metallic: f32,
+    alpha: f32,
+}
+
+fn evaluate_mesh(s: Surface, front: bool) -> MeshEvaluation {
     let dp1 = dpdx(s.world);
     let dp2 = dpdy(s.world);
     let duv1 = dpdx(s.uv_normal);
@@ -404,6 +412,19 @@ fn lod_coverage(s: Surface) -> bool {
     }
     let tbn = mat3x3f(t, b, n);
     face.normal = normalize(tbn * normal_map);
-    return GeometryOutput(shade_mesh(face, face.color.rgb * texel.rgb, ao),
-        encode_surface(face.normal, mix(clamp(face.pbr.y, 0.045, 1.), 0.045, frame.eye.w), clamp(face.pbr.x, 0.045, 1.)), surface_motion(s, s.local));
+    let color = shade_mesh(face, face.color.rgb * texel.rgb, ao);
+    return MeshEvaluation(
+        color.rgb,
+        face.normal,
+        mix(clamp(face.pbr.y, 0.045, 1.), 0.045, frame.eye.w),
+        clamp(face.pbr.x, 0.045, 1.),
+        s.alpha.x * texel.a,
+    );
+}
+
+@fragment fn mesh_fs(s: Surface, @builtin(front_facing) front:bool) -> GeometryOutput {
+    let mesh = evaluate_mesh(s, front);
+    let alpha = select(1., mesh.alpha, s.alpha.y < 0.);
+    return GeometryOutput(vec4f(mesh.color, alpha),
+        encode_surface(mesh.normal, mesh.roughness, mesh.metallic), surface_motion(s, s.local));
 }

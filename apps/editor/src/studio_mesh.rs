@@ -3,7 +3,7 @@ use glam::Vec3;
 use gv_assets::{
     gltf_file::{read_gltf_file, read_mesh_source},
     gltf_mesh::import_gltf,
-    mesh::{import_obj, Mesh, MeshSection},
+    mesh::{import_obj, AlphaMode, Mesh, MeshSection},
 };
 use gv_render_wgpu::MeshVertex;
 use std::collections::HashMap;
@@ -305,6 +305,7 @@ impl MeshLibrary {
                 } else {
                     self.sections.push(MeshSection {
                         indices: first_index..end,
+                        alpha_mode: AlphaMode::Opaque,
                         base_color: None,
                         metallic_roughness: None,
                         emissive: None,
@@ -315,6 +316,7 @@ impl MeshLibrary {
             } else {
                 self.sections.extend(mesh.sections.iter().map(|section| MeshSection {
                     indices: first_index + section.indices.start..first_index + section.indices.end,
+                    alpha_mode: section.alpha_mode,
                     base_color: section.base_color.clone(),
                     metallic_roughness: section.metallic_roughness.clone(),
                     emissive: section.emissive.clone(),

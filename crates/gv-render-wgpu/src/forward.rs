@@ -129,7 +129,7 @@ pub struct MeshVertex {
     pub normal: [f32; 3],
     pub material: [f32; 4],
     pub uv: [f32; 2],
-    /// Opacity and alpha cutoff for glTF MASK materials.
+    /// Opacity and alpha cutoff; a negative cutoff marks a glTF BLEND material.
     pub alpha: [f32; 2],
     pub double_sided: u32,
     pub emissive: [f32; 3],
@@ -302,6 +302,7 @@ struct MeshBatchDraw {
     material_id: u32,
     indices: std::ops::Range<u32>,
     bounds: (glam::Vec3, glam::Vec3),
+    transparent: bool,
     vertex_range: std::ops::Range<usize>,
     color: BindGroup,
     shadow: BindGroup,
@@ -317,6 +318,21 @@ fn common_index_prefix(indices: &[u32], previous: &[u32]) -> usize {
         prefix += BLOCK;
     }
     prefix + indices[prefix..].iter().zip(&previous[prefix..]).take_while(|(a, b)| a == b).count()
+}
+
+fn sort_indices_far_to_near(indices: &mut [usize], camera: glam::Vec3, center: impl Fn(usize) -> glam::Vec3) {
+    indices.sort_by(|&a, &b| {
+        center(b).distance_squared(camera).total_cmp(&center(a).distance_squared(camera)).then(a.cmp(&b))
+    });
+}
+
+fn mesh_draw_is_transparent(vertices: &[MeshVertex], indices: &[u32]) -> Result<bool, GpuError> {
+    let Some(&first) = indices.first() else { return Err(GpuError::Frame("empty mesh draw")) };
+    let transparent = vertices[first as usize].alpha[1] < 0.;
+    if indices.iter().any(|&index| (vertices[index as usize].alpha[1] < 0.) != transparent) {
+        return Err(GpuError::Frame("mesh draw mixes opaque and transparent alpha modes"));
+    }
+    Ok(transparent)
 }
 
 // Previously validated indices remain valid when the vertex count does not shrink.
@@ -345,6 +361,7 @@ struct MeshBatch {
     shadow_key: Option<glam::Mat4>,
     camera_visible: Vec<bool>,
     shadow_visible: Vec<bool>,
+    transparent_order: Vec<usize>,
     skin_target: Option<crate::skinning::SkinMeshTarget>,
     skin_pending: bool,
 }
@@ -452,6 +469,9 @@ fn pipeline(gpu: &GpuContext, source: &str, format: TextureFormat, stage: Stage)
     })];
     let mut target = ColorTargetState::from(format);
     if sprites {
+        target.blend = Some(BlendState::ALPHA_BLENDING)
+    }
+    if stage == Stage::Mesh {
         target.blend = Some(BlendState::ALPHA_BLENDING)
     }
     let color_targets = [Some(target), Some(ColorTargetState::from(HDR)), Some(ColorTargetState::from(HDR))];
@@ -3301,6 +3321,7 @@ impl ForwardRenderer {
                 let mut bounds = (glam::Vec3::splat(f32::INFINITY), glam::Vec3::splat(f32::NEG_INFINITY));
                 let mut vertex_range = std::ops::Range { start: usize::MAX, end: 0 };
                 let index_range = draw.indices.start as usize..draw.indices.end as usize;
+                let transparent = mesh_draw_is_transparent(vertices, &indices[index_range.clone()])?;
                 let cached = self.mesh_buffers.as_ref().and_then(|batch| {
                     let old_draw = batch.draws.get(draw_index)?;
                     if batch.skin_target.is_some()
@@ -3343,6 +3364,7 @@ impl ForwardRenderer {
                 };
                 batch.bounds = bounds;
                 batch.vertex_range = vertex_range;
+                batch.transparent = transparent;
                 Ok(batch)
             })
             .collect::<Result<Vec<_>, GpuError>>()?;
@@ -3479,6 +3501,7 @@ impl ForwardRenderer {
             shadow_key: None,
             camera_visible: Vec::new(),
             shadow_visible: Vec::new(),
+            transparent_order: Vec::new(),
             skin_target: None,
             skin_pending: false,
         });
@@ -3755,6 +3778,7 @@ impl ForwardRenderer {
             material_id: 0,
             indices: draw.indices,
             bounds: (glam::Vec3::ZERO, glam::Vec3::ZERO),
+            transparent: false,
             vertex_range: 0..0,
             color,
             shadow,
@@ -4043,6 +4067,18 @@ impl RenderBackend for Frame<'_> {
         )?;
         if let Some(batch) = &mut r.mesh_buffers {
             batch.update_visibility(self.view_projection, light);
+            batch.transparent_order.clear();
+            batch.transparent_order.extend(
+                batch
+                    .draws
+                    .iter()
+                    .zip(&batch.camera_visible)
+                    .enumerate()
+                    .filter_map(|(index, (draw, visible))| (draw.transparent && *visible).then_some(index)),
+            );
+            sort_indices_far_to_near(&mut batch.transparent_order, camera.position, |index| {
+                (batch.draws[index].bounds.0 + batch.draws[index].bounds.1) * 0.5
+            });
         }
         if r.shadow_cull_key != Some(light) {
             r.shadow_boxes.clear();
@@ -4193,7 +4229,7 @@ impl RenderBackend for Frame<'_> {
                             pass.set_vertex_buffer(0, batch.vertices.slice(..));
                             pass.set_index_buffer(batch.indices.slice(..), IndexFormat::Uint32);
                             for (draw, visible) in batch.draws.iter().zip(&r.spot_shadow.visible) {
-                                if *visible {
+                                if *visible && !draw.transparent {
                                     pass.set_bind_group(2, &draw.shadow, &[]);
                                     pass.draw_indexed(draw.indices.clone(), 0, draw.material_id..draw.material_id + 1);
                                 }
@@ -4243,7 +4279,7 @@ impl RenderBackend for Frame<'_> {
                                     pass.set_vertex_buffer(0, batch.vertices.slice(..));
                                     pass.set_index_buffer(batch.indices.slice(..), IndexFormat::Uint32);
                                     for (draw, visible) in batch.draws.iter().zip(&r.cascades.mesh_visible[layer]) {
-                                        if !visible {
+                                        if !visible || draw.transparent {
                                             continue;
                                         }
                                         pass.set_bind_group(2, &draw.shadow, &[]);
@@ -4292,7 +4328,7 @@ impl RenderBackend for Frame<'_> {
                                 pass.set_vertex_buffer(0, batch.vertices.slice(..));
                                 pass.set_index_buffer(batch.indices.slice(..), IndexFormat::Uint32);
                                 for (draw, visible) in batch.draws.iter().zip(&batch.shadow_visible) {
-                                    if !visible {
+                                    if !visible || draw.transparent {
                                         continue;
                                     }
                                     pass.set_bind_group(2, &draw.shadow, &[]);
@@ -4385,7 +4421,7 @@ impl RenderBackend for Frame<'_> {
                         pass.set_vertex_buffer(1, batch.previous_positions.slice(..));
                         pass.set_index_buffer(batch.indices.slice(..), IndexFormat::Uint32);
                         for (draw, visible) in batch.draws.iter().zip(&batch.camera_visible) {
-                            if !visible {
+                            if !visible || draw.transparent {
                                 continue;
                             }
                             pass.set_bind_group(2, &draw.color, &[]);
@@ -4415,6 +4451,43 @@ impl RenderBackend for Frame<'_> {
                     }
                 }
                 ForwardPass::Water => {
+                    if let Some(batch) = &r.mesh_buffers {
+                        if !batch.transparent_order.is_empty() {
+                            let mut hdr = color(&r.targets.hdr);
+                            hdr.ops.load = LoadOp::Load;
+                            let mut surface = color(&r.targets.surface);
+                            surface.ops.load = LoadOp::Load;
+                            let mut motion = color(&r.targets.motion);
+                            motion.ops.load = LoadOp::Load;
+                            let mut pass = e.begin_render_pass(&RenderPassDescriptor {
+                                label: Some("transparent mesh"),
+                                color_attachments: &[Some(hdr), Some(surface), Some(motion)],
+                                depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                                    view: &r.targets.depth,
+                                    depth_ops: Some(Operations { load: LoadOp::Load, store: StoreOp::Store }),
+                                    stencil_ops: None,
+                                }),
+                                ..Default::default()
+                            });
+                            pass.set_pipeline(&r.mesh);
+                            pass.set_bind_group(0, &r.mesh_scene, &[]);
+                            pass.set_bind_group(1, &r.mesh_sun, &[]);
+                            if let Some((_, color, _)) = &r.indexed_materials {
+                                pass.set_bind_group(3, color, &[]);
+                            }
+                            if let Some((_, color, _)) = &r.virtual_material {
+                                pass.set_bind_group(3, color, &[]);
+                            }
+                            pass.set_vertex_buffer(0, batch.vertices.slice(..));
+                            pass.set_vertex_buffer(1, batch.previous_positions.slice(..));
+                            pass.set_index_buffer(batch.indices.slice(..), IndexFormat::Uint32);
+                            for &index in &batch.transparent_order {
+                                let draw = &batch.draws[index];
+                                pass.set_bind_group(2, &draw.color, &[]);
+                                pass.draw_indexed(draw.indices.clone(), 0, draw.material_id..draw.material_id + 1);
+                            }
+                        }
+                    }
                     r.fog.draw(e, &r.targets.hdr);
                     if let Some(scene) = &r.water_scene {
                         e.copy_texture_to_texture(
@@ -4585,6 +4658,24 @@ mod frustum_tests {
         changed.push(5);
         assert!(!valid_mesh_indices(&changed, 5, Some((&old, 4))));
         assert!(valid_mesh_indices(&old[..300], 4, Some((&old, 4))));
+    }
+
+    #[test]
+    fn transparent_mesh_draws_require_a_consistent_alpha_mode() {
+        let opaque = MeshVertex { alpha: [1., 0.], ..bytemuck::Zeroable::zeroed() };
+        let blended = MeshVertex { alpha: [0.5, -1.], ..bytemuck::Zeroable::zeroed() };
+        assert!(!mesh_draw_is_transparent(&[opaque], &[0]).unwrap());
+        assert!(mesh_draw_is_transparent(&[blended], &[0]).unwrap());
+        assert!(mesh_draw_is_transparent(&[opaque, blended], &[0, 1]).is_err());
+        assert!(mesh_draw_is_transparent(&[opaque], &[]).is_err());
+    }
+
+    #[test]
+    fn transparent_mesh_sort_is_far_to_near_with_stable_ties() {
+        let centers = [Vec3::new(1., 0., 0.), Vec3::new(4., 0., 0.), Vec3::new(-4., 0., 0.)];
+        let mut order = vec![0, 1, 2];
+        sort_indices_far_to_near(&mut order, Vec3::ZERO, |index| centers[index]);
+        assert_eq!(order, [1, 2, 0]);
     }
 
     #[test]
@@ -6034,7 +6125,7 @@ mod frustum_tests {
         table.upload_layer(&gpu.queue, 1, &[255; 4]).unwrap();
         let mut renderer = ForwardRenderer::new(gpu, TextureFormat::Rgba8Unorm, 64, 64).unwrap();
         renderer.set_indexed_materials(Some(table)).unwrap();
-        let vertices: Vec<_> = [-0.5, 0.5]
+        let mut vertices: Vec<_> = [-0.5, 0.5]
             .into_iter()
             .flat_map(|x| {
                 [(x - 0.4, -0.6), (x + 0.4, -0.6), (x, 0.6)].map(|(px, py)| MeshVertex {
@@ -6049,6 +6140,14 @@ mod frustum_tests {
                 })
             })
             .collect();
+        vertices.extend([(-0.3, -0.5), (0.3, -0.5), (0., 0.5)].map(|(px, py)| MeshVertex {
+            position: [px, py, 0.4],
+            normal: [0., 0., -1.],
+            material: [1., 1., 1., 0.],
+            alpha: [0.5, -1.],
+            emissive: [0.1; 3],
+            ..MeshVertex::zeroed()
+        }));
         let draw = |indices| MeshDraw {
             indices,
             base_color: None,
@@ -6058,14 +6157,14 @@ mod frustum_tests {
             ambient_occlusion: None,
         };
         assert!(renderer.upload_indexed_mesh_draws(&vertices, &[0, 1, 2], vec![(draw(0..3), 2)]).is_err());
+        let indices = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+        let draws = vec![(draw(0..3), 0), (draw(3..6), 1), (draw(6..9), 0)];
         renderer
-            .upload_indexed_mesh_draws(&vertices, &[0, 1, 2, 3, 4, 5], vec![(draw(0..3), 0), (draw(3..6), 1)])
+            .upload_indexed_mesh_draws(&vertices, &indices, vec![(draw(0..3), 0), (draw(3..6), 1), (draw(6..9), 0)])
             .unwrap();
         let old_vertex = renderer.mesh_buffers.as_ref().unwrap().vertices.clone();
         let old_index = renderer.mesh_buffers.as_ref().unwrap().indices.clone();
-        renderer
-            .upload_indexed_mesh_draws(&vertices, &[0, 1, 2, 3, 4, 5], vec![(draw(0..3), 0), (draw(3..6), 1)])
-            .unwrap();
+        renderer.upload_indexed_mesh_draws(&vertices, &indices, draws).unwrap();
         assert_eq!(renderer.mesh_buffers.as_ref().unwrap().vertices, old_vertex);
         assert_eq!(renderer.mesh_buffers.as_ref().unwrap().indices, old_index);
         let capture_with_camera = |renderer: &mut ForwardRenderer, camera: Camera| {
@@ -6111,11 +6210,19 @@ mod frustum_tests {
             )
         };
         let pixels = capture(&mut renderer);
+        assert_eq!(renderer.mesh_buffers.as_ref().unwrap().transparent_order, [2]);
+        assert!(renderer.shadow_map_key.is_some());
+        let transparent_off: Vec<_> =
+            vertices[6..9].iter().map(|vertex| MeshVertex { alpha: [0., -1.], ..*vertex }).collect();
+        renderer.update_mesh_vertex_ranges(&[(6, &transparent_off)]).unwrap();
+        let without_blend = capture(&mut renderer);
+        let center = 32 * 256 + 32 * 4;
+        assert_ne!(&pixels[center..center + 3], &without_blend[center..center + 3]);
+        renderer.update_mesh_vertex_ranges(&[(6, &vertices[6..9])]).unwrap();
         let left = 32 * 256 + 16 * 4;
         let right = 32 * 256 + 48 * 4;
         assert!(pixels[left] > pixels[left + 1], "left material is red");
         assert!(pixels[right + 1] > pixels[right], "right material is green");
-        assert!(renderer.shadow_map_key.is_some());
         renderer.upload_indexed_records(&[records[1], records[0]]).unwrap();
         assert!(renderer.shadow_map_key.is_none());
         let updated = capture(&mut renderer);
@@ -6281,7 +6388,7 @@ mod frustum_tests {
             .unwrap();
         let culled = capture(&mut renderer);
         let counts = renderer.cascade_visibility_counts();
-        assert!(counts.iter().all(|&(boxes, meshes)| boxes < 2 && meshes < 3));
+        assert!(counts.iter().all(|&(boxes, meshes)| boxes < 2 && meshes < 4));
         renderer.set_cascade_culling(false);
         let unculled = capture(&mut renderer);
         assert_eq!(culled, unculled, "caster culling changed the rendered image");

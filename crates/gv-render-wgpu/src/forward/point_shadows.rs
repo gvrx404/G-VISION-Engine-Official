@@ -293,7 +293,7 @@ impl PointShadows {
                 pass.set_vertex_buffer(0, batch.vertices.slice(..));
                 pass.set_index_buffer(batch.indices.slice(..), IndexFormat::Uint32);
                 for (draw, visible) in batch.draws.iter().zip(&face.visible) {
-                    if *visible {
+                    if *visible && !draw.transparent {
                         pass.set_bind_group(2, &draw.shadow, &[]);
                         pass.draw_indexed(draw.indices.clone(), 0, draw.material_id..draw.material_id + 1);
                     }

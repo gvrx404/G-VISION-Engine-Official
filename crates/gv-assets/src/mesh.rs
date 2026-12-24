@@ -15,7 +15,7 @@ pub struct Vertex {
     pub map_factors: [f32; 2],
     /// Linear RGB modulation applied to the object's base color.
     pub color: Vec3,
-    /// Base alpha multiplied by vertex alpha, and the MASK cutoff. Zero cutoff keeps the vertex opaque.
+    /// Base alpha multiplied by vertex alpha, and the MASK cutoff. A negative cutoff marks BLEND mode.
     pub alpha: [f32; 2],
     pub double_sided: bool,
     /// Linear RGB light emitted by the imported material.
@@ -32,6 +32,14 @@ pub struct Mesh {
     pub bounds_max: Vec3,
     /// An empty list uses the object's material for all triangles.
     pub sections: Vec<MeshSection>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AlphaMode {
+    #[default]
+    Opaque,
+    Mask,
+    Blend,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +64,7 @@ pub struct MaterialTexture {
 #[derive(Clone, Debug)]
 pub struct MeshSection {
     pub indices: Range<u32>,
+    pub alpha_mode: AlphaMode,
     pub base_color: Option<Arc<MaterialTexture>>,
     pub metallic_roughness: Option<Arc<MaterialTexture>>,
     pub emissive: Option<Arc<MaterialTexture>>,

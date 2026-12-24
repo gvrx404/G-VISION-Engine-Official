@@ -16,10 +16,13 @@ up to four joint influences per vertex and up to 128 clips per skin.
 The current file and embedded resource limit is 32 MiB. Morph animation and
 animated non-joint ancestors remain unsupported.
 
-Static materials using glTF `OPAQUE` and `MASK` alpha modes are supported.
-`BLEND` materials are rejected during import because the forward renderer does
-not yet have a sorted transparent mesh pass. No partially imported asset is
-written when this validation fails.
+Static materials using glTF `OPAQUE`, `MASK` and `BLEND` alpha modes are
+supported. Blend sections render before fog in back-to-front order using each
+section's world-space bounds center and alpha blending. Intersecting transparent
+sections can still sort imperfectly because sorting is per section rather than
+per triangle. The current shared mesh pipeline still writes depth for blend
+draws, which can hide later overlapping transparent surfaces. Transparent
+sections do not cast shadow maps.
 
 ## GPU skinning
 

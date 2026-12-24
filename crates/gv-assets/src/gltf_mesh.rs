@@ -1,5 +1,5 @@
 //! Static geometry from GLB and glTF with embedded buffers.
-use crate::mesh::{MaterialTexture, Mesh, MeshSection, Vertex, Wrap};
+use crate::mesh::{AlphaMode, MaterialTexture, Mesh, MeshSection, Vertex, Wrap};
 use base64::Engine;
 use glam::{Mat3, Mat4, Vec2, Vec3};
 use gltf::mesh::Mode;
@@ -173,9 +173,11 @@ fn append_material_primitive(
 ) -> Result<(), String> {
     let first = mesh.indices.len() as u32;
     let material = primitive.material();
-    if material.alpha_mode() == gltf::material::AlphaMode::Blend {
-        return Err("glTF BLEND materials require a transparent rendering path".into());
-    }
+    let alpha_mode = match material.alpha_mode() {
+        gltf::material::AlphaMode::Opaque => AlphaMode::Opaque,
+        gltf::material::AlphaMode::Mask => AlphaMode::Mask,
+        gltf::material::AlphaMode::Blend => AlphaMode::Blend,
+    };
     let pbr = material.pbr_metallic_roughness();
     let color_info = pbr.base_color_texture();
     let mr_info = pbr.metallic_roughness_texture();
@@ -238,6 +240,7 @@ fn append_material_primitive(
         primitive,
         buffers,
         transform,
+        alpha_mode,
         [tex_coord, mr_tex_coord, emissive_tex_coord, normal_tex_coord, occlusion_tex_coord],
         map_factors,
     )?;
@@ -248,11 +251,13 @@ fn append_material_primitive(
             && same_texture(&last.emissive, &emissive)
             && same_texture(&last.normal_map, &normal_map)
             && same_texture(&last.ambient_occlusion, &ambient_occlusion)
+            && last.alpha_mode == alpha_mode
     }) {
         last.indices.end = end;
     } else {
         mesh.sections.push(MeshSection {
             indices: first..end,
+            alpha_mode,
             base_color,
             metallic_roughness,
             emissive,
@@ -410,6 +415,7 @@ fn append_primitive(
     primitive: gltf::Primitive<'_>,
     buffers: &[Vec<u8>],
     transform: Mat4,
+    alpha_mode: AlphaMode,
     uv_sets: [u32; 5],
     map_factors: [f32; 2],
 ) -> Result<(), String> {
@@ -508,11 +514,7 @@ fn append_primitive(
     let emissive = Vec3::from(material.emissive_factor());
     let pbr = material.pbr_metallic_roughness();
     let factors = [pbr.metallic_factor(), pbr.roughness_factor()];
-    let cutoff = if material.alpha_mode() == gltf::material::AlphaMode::Mask {
-        material.alpha_cutoff().unwrap_or(0.5)
-    } else {
-        0.
-    };
+    let cutoff = if alpha_mode == AlphaMode::Mask { material.alpha_cutoff().unwrap_or(0.5) } else { 0. };
     if !valid_color(base_color)
         || !valid_color(emissive)
         || factors.iter().any(|value| !value.is_finite() || !(0. ..=1.).contains(value))
@@ -583,7 +585,7 @@ fn append_primitive(
             uv_occlusion,
             map_factors,
             color: color * base_color,
-            alpha: [rgba[3] * factor_alpha, cutoff],
+            alpha: [rgba[3] * factor_alpha, if alpha_mode == AlphaMode::Blend { -1. } else { cutoff }],
             double_sided: material.double_sided(),
             emissive,
             pbr: factors,
@@ -782,11 +784,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_blended_material_in_static_opaque_import() {
+    fn imports_blended_material_mode_for_renderer() {
         let source = SAMPLE
             .replace("\"indices\": 1", "\"indices\": 1, \"material\": 0")
             .replace("\"buffers\":", "\"materials\": [{\"alphaMode\":\"BLEND\"}], \"buffers\":");
-        assert!(import_gltf(source.as_bytes()).unwrap_err().contains("transparent rendering path"));
+        let mesh = import_gltf(source.as_bytes()).unwrap();
+        assert_eq!(mesh.sections[0].alpha_mode, AlphaMode::Blend);
+        assert!(mesh.vertices.iter().all(|vertex| vertex.alpha == [1., -1.]));
     }
 
     #[test]
