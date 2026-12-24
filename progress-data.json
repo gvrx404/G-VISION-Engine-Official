@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "b32e497",
+      "subject": "Buffer pack index reads and share index names during verification",
+      "date": "2026-12-24T05:32:10+05:30"
+    },
+    {
       "hash": "97b2983",
       "subject": "Reprioritize queued pack reads as the camera and terrain forecast move",
       "date": "2026-12-24T05:29:04+05:30"
@@ -7342,5 +7347,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "97b2983"
+  "head": "b32e497"
 }
