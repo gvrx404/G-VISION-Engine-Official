@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "a1af6ce",
+      "subject": "Skip unchanged streamed foliage uploads",
+      "date": "2026-12-24T12:56:22+05:30"
+    },
+    {
       "hash": "e10cfe9",
       "subject": "Require asset alpha modes in renderer package",
       "date": "2026-12-24T12:49:26+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "b6aef1f",
       "subject": "Sort blended meshes by camera depth",
       "date": "2026-12-24T11:30:19+05:30"
-    },
-    {
-      "hash": "768310f",
-      "subject": "Disable depth writes for blended meshes",
-      "date": "2026-12-24T11:29:24+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "e10cfe9"
+  "head": "a1af6ce"
 }
