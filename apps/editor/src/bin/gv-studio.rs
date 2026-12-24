@@ -38,6 +38,7 @@ enum StudioCommand {
     AddGround,
     Duplicate,
     Frame,
+    NewScene,
     Save,
     Load,
     Play,
@@ -47,7 +48,7 @@ enum StudioCommand {
 }
 
 impl StudioCommand {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 17] = [
         Self::Select,
         Self::Move,
         Self::Scale,
@@ -58,6 +59,7 @@ impl StudioCommand {
         Self::AddGround,
         Self::Duplicate,
         Self::Frame,
+        Self::NewScene,
         Self::Save,
         Self::Load,
         Self::Play,
@@ -78,6 +80,7 @@ impl StudioCommand {
             Self::AddGround => "Add ground",
             Self::Duplicate => "Duplicate primary",
             Self::Frame => "Frame selection",
+            Self::NewScene => "New scene",
             Self::Save => "Save scene",
             Self::Load => "Load scene",
             Self::Play => "Play / Stop",
@@ -731,6 +734,7 @@ impl Studio {
             Redo => !self.playing && !self.redo.is_empty(),
             AddCube | AddGround | Duplicate => !self.playing && self.objects.len() < 4096,
             Save | Load | Select | Move | Scale | Rotate => !self.playing,
+            NewScene => !self.playing,
             Frame => !self.playing,
             Play | QualityLow | QualityBalanced | QualityHigh => true,
         }
@@ -1773,7 +1777,13 @@ impl eframe::App for Studio {
                     self.palette_open = !self.palette_open;
                     self.palette_query.clear();
                 }
-                if ui.add_enabled(!self.playing, Button::new("New scene")).clicked() {
+                let new_scene_shortcut = !self.playing
+                    && !ctx.egui_wants_keyboard_input()
+                    && ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::N));
+                if ui.add_enabled(!self.playing, Button::new("New scene · Ctrl/⌘+N")).clicked()
+                    || self.take_palette_command(StudioCommand::NewScene)
+                    || new_scene_shortcut
+                {
                     self.request_new_scene();
                 }
                 ui.menu_button("Settings", |ui| {
