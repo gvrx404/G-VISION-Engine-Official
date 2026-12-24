@@ -2220,6 +2220,16 @@
   },
   "commits": [
     {
+      "hash": "f785665",
+      "subject": "Use platform command modifier for scene shortcuts",
+      "date": "2026-12-24T09:54:02+05:30"
+    },
+    {
+      "hash": "a5f2272",
+      "subject": "Add scene save and load keyboard shortcuts",
+      "date": "2026-12-24T09:53:36+05:30"
+    },
+    {
       "hash": "04f8d80",
       "subject": "Keep viewport navigation overlay visible and add frame shortcut",
       "date": "2026-12-24T09:52:26+05:30"
@@ -2248,16 +2258,6 @@
       "hash": "07135c5",
       "subject": "Create Studio projects atomically",
       "date": "2026-12-24T06:06:43+05:30"
-    },
-    {
-      "hash": "9c81829",
-      "subject": "Clear project-specific Studio state on switch",
-      "date": "2026-12-24T06:05:26+05:30"
-    },
-    {
-      "hash": "41f88d4",
-      "subject": "Track unsaved Studio scenes and restore lighting after Play",
-      "date": "2026-12-24T06:03:06+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "04f8d80"
+  "head": "f785665"
 }
