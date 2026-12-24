@@ -2220,6 +2220,26 @@
   },
   "commits": [
     {
+      "hash": "dc0c632",
+      "subject": "Use a project path hint for each host platform",
+      "date": "2026-12-24T10:05:18+05:30"
+    },
+    {
+      "hash": "3f5b3ec",
+      "subject": "Normalize pasted project folder paths",
+      "date": "2026-12-24T10:04:20+05:30"
+    },
+    {
+      "hash": "55e2503",
+      "subject": "Focus and hint the Studio project folder field",
+      "date": "2026-12-24T10:03:24+05:30"
+    },
+    {
+      "hash": "9956f1f",
+      "subject": "Document current Studio project and editor controls",
+      "date": "2026-12-24T10:02:34+05:30"
+    },
+    {
       "hash": "3fabc3f",
       "subject": "Show the active Studio project in the toolbar",
       "date": "2026-12-24T10:01:47+05:30"
@@ -2238,26 +2258,6 @@
       "hash": "aa3be60",
       "subject": "Start new Studio projects with a static ground and cube",
       "date": "2026-12-24T09:59:12+05:30"
-    },
-    {
-      "hash": "1bc9e51",
-      "subject": "Submit Studio project dialogs from keyboard",
-      "date": "2026-12-24T09:57:43+05:30"
-    },
-    {
-      "hash": "1ee42f9",
-      "subject": "Add contrast backing to viewport navigation hints",
-      "date": "2026-12-24T09:56:23+05:30"
-    },
-    {
-      "hash": "26eb39f",
-      "subject": "Use platform command modifier across Studio shortcuts",
-      "date": "2026-12-24T09:55:14+05:30"
-    },
-    {
-      "hash": "f785665",
-      "subject": "Use platform command modifier for scene shortcuts",
-      "date": "2026-12-24T09:54:02+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "3fabc3f"
+  "head": "dc0c632"
 }
