@@ -460,6 +460,21 @@ impl Studio {
         self.meshes = studio_mesh::MeshLibrary::default();
         self.asset_index = studio_mesh::AssetIndex::default();
         self.asset_index.refresh();
+        self.asset_name.clear();
+        self.asset_filter.clear();
+        self.assets_open = false;
+        self.terrain_brush = None;
+        self.animation_preview = studio_animation::AnimationPreview::default();
+        #[cfg(all(windows, feature = "audio"))]
+        {
+            self.audio_preview = studio_audio::AudioPreview::default();
+        }
+        #[cfg(feature = "native")]
+        {
+            self.terrain_route = None;
+        }
+        self.gpu = None;
+        self.gpu_failed = false;
         self.uploaded_mesh_revision = None;
         self.frame_selection = true;
         self.status = "Project opened".into();
@@ -482,6 +497,11 @@ impl Studio {
                 });
             });
         if submit {
+            if self.terrain_brush.is_some() {
+                self.status = "Close the terrain brush before switching projects".into();
+                self.project_dialog = Some(dialog);
+                return;
+            }
             if self.scene_is_dirty() {
                 self.status = "Save the current scene before switching projects".into();
                 self.project_dialog = Some(dialog);

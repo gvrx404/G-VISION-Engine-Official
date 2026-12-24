@@ -8,7 +8,7 @@
 - Authored static or dynamic primitive rigid bodies persist in GVSC18 scenes. The default Play path uses box collision and the native path uses Jolt.
 - Play, Pause, Resume, Step and Stop operate on the simulation clock. Stop restores authored objects, selection and the editor camera from the start of the session.
 - New Project creates a versioned project descriptor, starter scene and asset directories. Open Project loads the saved scene and switches the active asset library. Enter a folder path in the project dialog.
-- Studio shows unsaved scene changes and requires a save before switching projects. Play restores authored lighting along with objects and the editor view.
+- Studio shows unsaved scene changes and requires a save before switching projects. Switching projects clears the previous project's asset, terrain, animation, and GPU state. Play restores authored lighting along with objects and the editor view.
 - Parent-child transforms, reparenting and cycle validation.
 - Multi-selection, marquee selection, undo/redo, move/scale/rotation gizmos and snapping.
 - GPU viewport for oriented cubes, imported meshes and a grid.
