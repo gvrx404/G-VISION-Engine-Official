@@ -564,12 +564,16 @@ impl Studio {
             .resizable(false)
             .show(ctx, |ui| {
                 ui.label("Project folder");
-                ui.text_edit_singleline(&mut dialog.path);
+                let path = ui.add(TextEdit::singleline(&mut dialog.path).desired_width(360.));
+                if path.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter)) {
+                    submit = true;
+                }
                 ui.horizontal(|ui| {
-                    submit = ui.button(if dialog.create { "Create" } else { "Open" }).clicked();
+                    submit |= ui.button(if dialog.create { "Create" } else { "Open" }).clicked();
                     close = ui.button("Cancel").clicked();
                 });
             });
+        close |= ctx.input(|input| input.key_pressed(Key::Escape));
         if submit {
             if self.terrain_brush.is_some() {
                 self.status = "Close the terrain brush before switching projects".into();
