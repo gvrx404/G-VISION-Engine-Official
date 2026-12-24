@@ -787,10 +787,13 @@ mod tests {
     fn imports_blended_material_mode_for_renderer() {
         let source = SAMPLE
             .replace("\"indices\": 1", "\"indices\": 1, \"material\": 0")
-            .replace("\"buffers\":", "\"materials\": [{\"alphaMode\":\"BLEND\"}], \"buffers\":");
+            .replace(
+                "\"buffers\":",
+                "\"materials\": [{\"alphaMode\":\"BLEND\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,1,1,0.4]}}], \"buffers\":",
+            );
         let mesh = import_gltf(source.as_bytes()).unwrap();
         assert_eq!(mesh.sections[0].alpha_mode, AlphaMode::Blend);
-        assert!(mesh.vertices.iter().all(|vertex| vertex.alpha == [1., 0.]));
+        assert!(mesh.vertices.iter().all(|vertex| vertex.alpha == [0.4, 0.]));
     }
 
     #[test]
