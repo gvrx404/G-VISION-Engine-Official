@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "b6aef1f",
+      "subject": "Sort blended meshes by camera depth",
+      "date": "2026-12-24T11:30:19+05:30"
+    },
+    {
       "hash": "768310f",
       "subject": "Disable depth writes for blended meshes",
       "date": "2026-12-24T11:29:24+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "a486a34",
       "subject": "Add file path import to asset browser",
       "date": "2026-12-24T10:42:28+05:30"
-    },
-    {
-      "hash": "7392da9",
-      "subject": "Make shift marquee selection additive",
-      "date": "2026-12-24T10:40:43+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "768310f"
+  "head": "b6aef1f"
 }
