@@ -362,10 +362,15 @@ mod tests {
                 .send_to(&Command { sequence, x: 0, z: 0, jump: false }.encode(), socket.local_addr().unwrap())
                 .unwrap();
         }
-        server.step(&socket).unwrap();
-        assert_eq!(server.stats().received, 1);
-        server.step(&socket).unwrap();
-        assert_eq!(server.stats().received, 2);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        for expected in 1..=2 {
+            while server.stats().received < expected {
+                assert!(std::time::Instant::now() < deadline, "datagram {expected} timed out");
+                server.step(&socket).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            assert_eq!(server.stats().received, expected);
+        }
     }
 
     #[test]
@@ -444,10 +449,10 @@ mod tests {
                     let n = client.recv(&mut buf).unwrap();
                     let state = State::decode(&buf[..n]).unwrap();
                     assert!(state.ack >= ack && state.ack <= ack + 1);
-                    if state.ack > ack {
-                        assert!(prediction.reconcile(state));
-                        ack = state.ack;
-                    }
+                    // A newer server tick can acknowledge the same input when
+                    // the next datagram has yet to arrive.
+                    assert!(prediction.reconcile(state));
+                    ack = state.ack;
                     assert!(!prediction.reconcile(state));
                 }
                 std::thread::sleep(std::time::Duration::from_millis(1));
