@@ -2098,7 +2098,7 @@
   "roadmap": {
     "total": 1370,
     "done": 261,
-    "partial": 82,
+    "partial": 83,
     "productionTotal": 1204,
     "areas": [
       {
@@ -2154,7 +2154,7 @@
         "name": "Studio",
         "total": 55,
         "done": 15,
-        "partial": 3,
+        "partial": 4,
         "groups": 2
       },
       {
@@ -2219,6 +2219,11 @@
     ]
   },
   "commits": [
+    {
+      "hash": "50d3b70",
+      "subject": "Author static ground and rigid body roles in Studio scenes",
+      "date": "2026-12-24T05:52:03+05:30"
+    },
     {
       "hash": "f5011ed",
       "subject": "Audit the playable editor path and stabilize UDP loopback checks",
@@ -4679,7 +4684,7 @@
         },
         {
           "name": "Physics property panel",
-          "status": "planned"
+          "status": "partial"
         },
         {
           "name": "Audio audition panel",
@@ -7352,5 +7357,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "f5011ed"
+  "head": "50d3b70"
 }

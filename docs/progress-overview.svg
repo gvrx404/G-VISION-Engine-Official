@@ -3493,8 +3493,8 @@
 <g><title>Editable Studio route endpoints · done</title>
 <rect x="726.22" y="428.39" width="13.84" height="13.84" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
-<g><title>Physics property panel · planned</title>
-<rect x="592.70" y="443.23" width="13.84" height="13.84" fill="#101010" stroke="#404040" stroke-width="0.7"/>
+<g><title>Physics property panel · partial</title>
+<rect x="592.70" y="443.23" width="13.84" height="13.84" fill="#e9bd42" stroke="none" stroke-width="0.7"/>
 </g>
 <g><title>Audio audition panel · planned</title>
 <rect x="607.53" y="443.23" width="13.84" height="13.84" fill="#101010" stroke="#404040" stroke-width="0.7"/>
@@ -4150,4 +4150,4 @@
 <g><title>Localization documentation · planned</title>
 <rect x="907.81" y="574.74" width="11.26" height="11.26" fill="#101010" stroke="#404040" stroke-width="0.7"/>
 </g>
-<text x="24.00" y="615.00" font-size="11" fill="#aaaaaa">Each square is a tracked deliverable · Source f5011ed</text></g></svg>
+<text x="24.00" y="615.00" font-size="11" fill="#aaaaaa">Each square is a tracked deliverable · Source 50d3b70</text></g></svg>

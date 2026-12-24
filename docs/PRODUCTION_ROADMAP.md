@@ -1134,7 +1134,7 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Navigation bake panel (in progress)
 - [x] Terrain navigation preview in Studio
 - [x] Editable Studio route endpoints
-- [ ] Physics property panel
+- [ ] Physics property panel (in progress)
 - [ ] Audio audition panel
 - [ ] Particle effect preview
 - [ ] Shader error panel
