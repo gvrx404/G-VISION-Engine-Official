@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "e55dbfe",
+      "subject": "Add keyboard movement to the Studio viewport camera",
+      "date": "2026-12-24T09:48:55+05:30"
+    },
+    {
       "hash": "d733444",
       "subject": "Confirm scene replacement and reset edit history",
       "date": "2026-12-24T06:09:18+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "a4cab4c",
       "subject": "Add pause and step controls with editor state restoration",
       "date": "2026-12-24T05:53:48+05:30"
-    },
-    {
-      "hash": "50d3b70",
-      "subject": "Author static ground and rigid body roles in Studio scenes",
-      "date": "2026-12-24T05:52:03+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "d733444"
+  "head": "e55dbfe"
 }
