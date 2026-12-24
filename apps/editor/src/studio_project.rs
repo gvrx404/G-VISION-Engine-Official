@@ -8,10 +8,22 @@ pub fn create(path: &Path, scene: &str) -> Result<PathBuf, String> {
     if root.exists() {
         return Err("Choose a new, empty project folder".into());
     }
-    std::fs::create_dir_all(root.join("assets/meshes")).map_err(|error| error.to_string())?;
-    std::fs::create_dir_all(root.join("assets/scenes")).map_err(|error| error.to_string())?;
-    std::fs::write(root.join("studio-scene.gvscene"), scene).map_err(|error| error.to_string())?;
-    std::fs::write(root.join(DESCRIPTOR), VERSION).map_err(|error| error.to_string())?;
+    let parent = root.parent().ok_or("Project folder needs a parent directory")?;
+    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let name = root.file_name().ok_or("Project folder needs a name")?.to_string_lossy();
+    let staging = parent.join(format!(".{name}-{}.tmp", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&staging).map_err(|error| error.to_string())?;
+    let result = (|| -> std::io::Result<()> {
+        std::fs::create_dir_all(staging.join("assets/meshes"))?;
+        std::fs::create_dir_all(staging.join("assets/scenes"))?;
+        std::fs::write(staging.join("studio-scene.gvscene"), scene)?;
+        std::fs::write(staging.join(DESCRIPTOR), VERSION)?;
+        std::fs::rename(&staging, &root)
+    })();
+    if let Err(error) = result {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(error.to_string());
+    }
     Ok(root)
 }
 
