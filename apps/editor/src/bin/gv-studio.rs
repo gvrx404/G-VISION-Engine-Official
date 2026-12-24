@@ -599,8 +599,8 @@ impl Studio {
             .resizable(false)
             .show(ctx, |ui| {
                 ui.label("Project folder");
-                let path = ui
-                    .add(TextEdit::singleline(&mut dialog.path).desired_width(360.).hint_text("C:\\Games\\MyProject"));
+                let path_hint = if cfg!(windows) { "C:\\Games\\MyProject" } else { "path/to/MyProject" };
+                let path = ui.add(TextEdit::singleline(&mut dialog.path).desired_width(360.).hint_text(path_hint));
                 if dialog.path.is_empty() {
                     path.request_focus();
                 }
