@@ -1532,7 +1532,7 @@ fn scene_box_world(objects: &[Object], meshes: &studio_mesh::MeshLibrary) -> Opt
                 position: transform.position,
                 velocity: Vec3::ZERO,
                 half: x + y + z,
-                inverse_mass: f32::from(object.dynamic_body),
+                inverse_mass: f32::from(object.dynamic_body && object.mesh.is_none()),
             }
         })
         .collect();
@@ -3131,6 +3131,16 @@ mod tests {
         set_world_poses(&mut objects, &positions, &rotations);
         assert_eq!(objects[0].position.y, -0.25);
         assert!((objects[1].position.y - 0.5).abs() < 0.05);
+    }
+
+    #[cfg(not(feature = "native"))]
+    #[test]
+    fn imported_meshes_stay_static_in_default_play_physics() {
+        let mut mesh = object(Vec3::ZERO, None);
+        mesh.mesh = Some("imported.glb".into());
+        mesh.dynamic_body = true;
+        let physics = scene_box_world(&[mesh], &studio_mesh::MeshLibrary::default()).unwrap();
+        assert_eq!(physics.bodies()[0].inverse_mass, 0.);
     }
 
     #[cfg(not(feature = "native"))]
