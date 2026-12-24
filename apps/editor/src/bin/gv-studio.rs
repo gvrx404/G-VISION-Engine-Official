@@ -1775,6 +1775,12 @@ impl eframe::App for Studio {
         self.command_palette(&ctx);
         self.project_dialog(&ctx);
         self.scene_load_dialog(&ctx);
+        if !self.playing
+            && !ctx.egui_wants_keyboard_input()
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F))
+        {
+            self.frame_selection = true;
+        }
         Panel::top("tools").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("G-VISION   /   Studio");
@@ -2491,7 +2497,7 @@ impl eframe::App for Studio {
                     (self.distance * (-ctx.input(|i| i.smooth_scroll_delta.y) * 0.003).exp()).clamp(2., 5000.);
             }
             if r.hovered() && !self.playing && !ctx.egui_wants_keyboard_input() {
-                let (forward, backward, left, right, down, up, fast, frame) = ctx.input(|input| {
+                let (forward, backward, left, right, down, up, fast) = ctx.input(|input| {
                     (
                         input.key_down(Key::W),
                         input.key_down(Key::S),
@@ -2500,10 +2506,8 @@ impl eframe::App for Studio {
                         input.key_down(Key::Q),
                         input.key_down(Key::E),
                         input.modifiers.shift,
-                        input.key_pressed(Key::F),
                     )
                 });
-                self.frame_selection |= frame;
                 let horizontal = (forward as i8 - backward as i8) as f32;
                 let lateral = (right as i8 - left as i8) as f32;
                 let vertical = (up as i8 - down as i8) as f32;
