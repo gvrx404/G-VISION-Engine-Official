@@ -2321,6 +2321,29 @@ impl eframe::App for Studio {
                 self.distance =
                     (self.distance * (-ctx.input(|i| i.smooth_scroll_delta.y) * 0.003).exp()).clamp(2., 5000.);
             }
+            if r.hovered() && !self.playing && !ctx.egui_wants_keyboard_input() {
+                let (forward, backward, left, right, down, up, fast) = ctx.input(|input| {
+                    (
+                        input.key_down(Key::W),
+                        input.key_down(Key::S),
+                        input.key_down(Key::A),
+                        input.key_down(Key::D),
+                        input.key_down(Key::Q),
+                        input.key_down(Key::E),
+                        input.modifiers.shift,
+                    )
+                });
+                let horizontal = (forward as i8 - backward as i8) as f32;
+                let lateral = (right as i8 - left as i8) as f32;
+                let vertical = (up as i8 - down as i8) as f32;
+                let movement = Vec3::new(self.yaw.cos() * lateral, vertical, -self.yaw.sin() * lateral)
+                    + Vec3::new(-self.yaw.sin(), 0., -self.yaw.cos()) * horizontal;
+                if movement != Vec3::ZERO {
+                    let speed = self.distance * if fast { 2.4 } else { 0.8 };
+                    self.focus += movement.normalize() * speed * dt;
+                    ctx.request_repaint();
+                }
+            }
             let eye = self.focus
                 + self.distance
                     * Vec3::new(self.yaw.sin() * self.pitch.cos(), self.pitch.sin(), self.yaw.cos() * self.pitch.cos());
@@ -2338,6 +2361,13 @@ impl eframe::App for Studio {
                 let q = view.transform_point3(v);
                 r.rect.center() + vec2(q.x, -q.y) * (r.rect.height() / distance * 0.85)
             };
+            p.text(
+                r.rect.left_top() + vec2(12., 12.),
+                Align2::LEFT_TOP,
+                "WASD move · Q/E lower/raise · Shift fast · mouse drag orbit · wheel zoom",
+                FontId::proportional(12.),
+                Color32::from_gray(190),
+            );
             let transforms = world_transforms(&self.objects).unwrap();
             let positions: Vec<_> = transforms.iter().map(|t| t.position).collect();
             let origin = project(positions[self.selected]);

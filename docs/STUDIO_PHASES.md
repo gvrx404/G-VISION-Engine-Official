@@ -12,6 +12,7 @@
 - Parent-child transforms, reparenting and cycle validation.
 - Multi-selection, marquee selection, undo/redo, move/scale/rotation gizmos and snapping.
 - GPU viewport for oriented cubes, imported meshes and a grid.
+- Viewport camera navigation with mouse orbit, wheel zoom, WASD movement and Q/E vertical movement. Hold Shift to move faster.
 - Direct GPU texture sharing between the renderer and Studio UI, with texture reuse on resize.
 - Searchable library for scenes and static OBJ, GLB and glTF meshes.
 - Create and edit terrain cells in Studio with stroke undo, grass and stone paint, and static collision.
@@ -22,7 +23,7 @@
 
 ## Current limits
 
-The GPU viewport shares the UI device and displays the render texture directly. It falls back to the projected viewport on GPU errors. Scale edits act on each selected object's local axes. Parent transforms use composed position, quaternion and component-wise scale. Imported meshes are static during Play. The default physics path approximates their collision with an object-sized box. Project switching changes Studio's working directory so the current asset library and scene paths resolve inside the project. Play input and a runtime camera are still being integrated.
+The GPU viewport shares the UI device and displays the render texture directly. It falls back to the projected viewport on GPU errors. Viewport navigation uses WASD, Q/E, Shift, mouse drag and wheel while the viewport is hovered. Scale edits act on each selected object's local axes. Parent transforms use composed position, quaternion and component-wise scale. Imported meshes are static during Play. The default physics path approximates their collision with an object-sized box. Project switching changes Studio's working directory so the current asset library and scene paths resolve inside the project. Play input and a runtime camera are still being integrated.
 
 ## Next phases
 
