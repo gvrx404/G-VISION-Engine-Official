@@ -4,6 +4,20 @@ This is a planning inventory, not a promise of commercial engine parity. Each ch
 Prototype milestones are tracked separately in [the milestone manifest](../tools/progress/milestones.json).
 Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). A checked box requires implementation and verification.
 
+## Engine direction: cinematic open-world runtime
+
+G-VISION's final quality target is a production runtime for large, continuously traversable, visually rich worlds. Work is prioritized by how much it advances that integrated runtime: reliable travel across streamed cells, stable world state, detailed terrain and imported content, convincing atmosphere, and predictable frame-time and memory use across hardware tiers.
+
+### Priority order
+
+1. **Large-world foundation:** precise coordinates, origin management, stable entity identity, and cell lifecycle across load, unload, save, and reload.
+2. **End-to-end streaming:** asynchronous asset reads, decode and GPU upload budgets, cancellation and retry behavior, memory residency limits, and traversal readiness.
+3. **World-scale rendering:** terrain levels of detail, GPU visibility, imported mesh and vegetation instancing, distant representation, material and texture residency, lighting, water, and atmosphere.
+4. **Integrated simulation:** collision, navigation, and gameplay state follow the same cell lifecycle and remain ready along predicted travel paths.
+5. **Production verification:** repeatable multi-cell traversal workloads report frame time, memory, streaming latency, stalls, and visual stability on target hardware tiers.
+
+General-purpose subsystems outside this path stay secondary until the open-world runtime is integrated and measured. Studio tools are prioritized when they author, inspect, or profile these runtime systems. Imported project content exercises the engine; content creation itself is not counted as engine capability.
+
 ## Animation / Characters
 
 - [ ] Character rig profiles
