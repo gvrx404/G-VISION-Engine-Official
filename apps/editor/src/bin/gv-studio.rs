@@ -367,6 +367,7 @@ struct ProjectDialog {
 struct Studio {
     project: Option<std::path::PathBuf>,
     project_dialog: Option<ProjectDialog>,
+    pending_scene_load: Option<std::path::PathBuf>,
     saved_scene: Option<SceneDocument>,
     palette_open: bool,
     palette_query: String,
@@ -445,6 +446,68 @@ impl Studio {
         self.project.as_deref().map(studio_project::scene_path).unwrap_or_else(|| "studio-scene.gvscene".into())
     }
 
+    fn load_scene_from(&mut self, path: &std::path::Path) {
+        match load_scene_at(path) {
+            Ok(scene) => {
+                self.objects = scene.objects;
+                self.sun = scene.sun;
+                self.point = scene.point;
+                self.spot = scene.spot;
+                if path == self.project_scene_path() {
+                    self.saved_scene = Some(self.scene_document());
+                }
+                self.selected = 0;
+                self.extra_selection.clear();
+                self.undo.clear();
+                self.redo.clear();
+                self.active_axis = None;
+                self.marquee_start = None;
+                self.snap_remainder = 0.;
+                self.meshes.refresh();
+                self.uploaded_mesh_revision = None;
+                self.frame_selection = true;
+                #[cfg(feature = "native")]
+                {
+                    self.terrain_route = None;
+                }
+                self.status = format!("Loaded {}", path.display());
+            }
+            Err(error) => self.status = format!("Could not load scene: {error}"),
+        }
+    }
+
+    fn request_scene_load(&mut self, path: std::path::PathBuf) {
+        if self.terrain_brush.is_some() {
+            self.status = "Close the terrain brush before loading a scene".into();
+        } else if self.scene_is_dirty() {
+            self.pending_scene_load = Some(path);
+        } else {
+            self.load_scene_from(&path);
+        }
+    }
+
+    fn scene_load_dialog(&mut self, ctx: &Context) {
+        let Some(path) = self.pending_scene_load.take() else { return };
+        if self.playing {
+            return;
+        }
+        let mut discard = false;
+        let mut cancel = false;
+        Window::new("Discard scene changes?").collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.label("The current scene has unsaved changes.");
+            ui.label(format!("Load {}?", path.display()));
+            ui.horizontal(|ui| {
+                discard = ui.button("Discard changes and load").clicked();
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if discard {
+            self.load_scene_from(&path);
+        } else if !cancel {
+            self.pending_scene_load = Some(path);
+        }
+    }
+
     fn activate_project(&mut self, root: std::path::PathBuf, scene: SceneDocument) -> Result<(), String> {
         std::env::set_current_dir(&root).map_err(|error| error.to_string())?;
         self.project = Some(root);
@@ -460,6 +523,7 @@ impl Studio {
         self.meshes = studio_mesh::MeshLibrary::default();
         self.asset_index = studio_mesh::AssetIndex::default();
         self.asset_index.refresh();
+        self.pending_scene_load = None;
         self.asset_name.clear();
         self.asset_filter.clear();
         self.assets_open = false;
@@ -1575,6 +1639,7 @@ impl eframe::App for Studio {
         }
         self.command_palette(&ctx);
         self.project_dialog(&ctx);
+        self.scene_load_dialog(&ctx);
         Panel::top("tools").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("G-VISION   /   Studio");
@@ -1722,6 +1787,7 @@ impl eframe::App for Studio {
                         {
                             Ok(()) => {
                                 self.saved_scene = Some(self.scene_document());
+                                self.pending_scene_load = None;
                                 "Saved studio-scene.gvscene".into()
                             }
                             Err(e) => e.to_string(),
@@ -1730,23 +1796,7 @@ impl eframe::App for Studio {
                 if ui.add_enabled(!self.playing, Button::new("Load")).clicked()
                     || self.take_palette_command(StudioCommand::Load)
                 {
-                    match load_scene_at(&self.project_scene_path()) {
-                        Ok(scene) => {
-                            self.objects = scene.objects;
-                            self.sun = scene.sun;
-                            self.point = scene.point;
-                            self.spot = scene.spot;
-                            self.saved_scene = Some(self.scene_document());
-                            self.selected = 0;
-                            self.extra_selection.clear();
-                            #[cfg(feature = "native")]
-                            {
-                                self.terrain_route = None;
-                            }
-                            self.status = "Scene loaded".into()
-                        }
-                        Err(e) => self.status = e.to_string(),
-                    }
+                    self.request_scene_load(self.project_scene_path());
                 }
                 ui.separator();
                 ui.selectable_value(&mut self.tool, Tool::Select, "Select");
@@ -2239,22 +2289,7 @@ impl eframe::App for Studio {
                             }
                         }
                         if let Some(path) = open {
-                            match load_scene_at(&path) {
-                                Ok(scene) => {
-                                    self.objects = scene.objects;
-                                    self.sun = scene.sun;
-                                    self.point = scene.point;
-                                    self.spot = scene.spot;
-                                    self.selected = 0;
-                                    self.extra_selection.clear();
-                                    #[cfg(feature = "native")]
-                                    {
-                                        self.terrain_route = None;
-                                    }
-                                    self.status = "Scene asset loaded".into();
-                                }
-                                Err(error) => self.status = error.to_string(),
-                            }
+                            self.request_scene_load(path);
                         }
                     });
                 });
@@ -2693,6 +2728,7 @@ fn main() -> eframe::Result {
     let app = Studio {
         project: None,
         project_dialog: None,
+        pending_scene_load: None,
         saved_scene: None,
         palette_open: false,
         palette_query: String::new(),
