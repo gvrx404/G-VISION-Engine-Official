@@ -2220,6 +2220,16 @@
   },
   "commits": [
     {
+      "hash": "b4c19ab",
+      "subject": "Reset terrain navigation when scenes change",
+      "date": "2026-12-24T10:21:24+05:30"
+    },
+    {
+      "hash": "649f40c",
+      "subject": "Cover new scene command palette search",
+      "date": "2026-12-24T10:20:26+05:30"
+    },
+    {
       "hash": "4120c43",
       "subject": "Test imported mesh collision bounds under scale",
       "date": "2026-12-24T10:19:30+05:30"
@@ -2248,16 +2258,6 @@
       "hash": "29b9e95",
       "subject": "Clarify imported mesh collision limits",
       "date": "2026-12-24T10:12:42+05:30"
-    },
-    {
-      "hash": "17301b3",
-      "subject": "Keep imported meshes static in default Play physics",
-      "date": "2026-12-24T10:12:02+05:30"
-    },
-    {
-      "hash": "65b7bef",
-      "subject": "Use imported mesh bounds for primitive Play colliders",
-      "date": "2026-12-24T10:11:03+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "4120c43"
+  "head": "b4c19ab"
 }
