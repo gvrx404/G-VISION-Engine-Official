@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "6b59cec",
+      "subject": "Duplicate selected objects with the platform shortcut",
+      "date": "2026-12-24T10:15:15+05:30"
+    },
+    {
       "hash": "d9745b0",
       "subject": "Delete selected objects with the keyboard",
       "date": "2026-12-24T10:14:08+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "67b0499",
       "subject": "Throttle unsaved scene status comparisons",
       "date": "2026-12-24T10:07:09+05:30"
-    },
-    {
-      "hash": "dc0c632",
-      "subject": "Use a project path hint for each host platform",
-      "date": "2026-12-24T10:05:18+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "d9745b0"
+  "head": "6b59cec"
 }
