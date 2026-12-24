@@ -26,12 +26,12 @@
     },
     "production": {
       "done": 112,
-      "partial": 69,
+      "partial": 72,
       "total": 1204
     },
     "overall": {
       "done": 261,
-      "partial": 83,
+      "partial": 86,
       "total": 1370
     }
   }

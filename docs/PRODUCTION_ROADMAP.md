@@ -646,8 +646,8 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 
 ## Production / Packaging
 
-- [ ] Game project descriptor
-- [ ] Project creation template
+- [ ] Game project descriptor (in progress)
+- [ ] Project creation template (in progress)
 - [ ] Project settings editor
 - [ ] Build target definitions
 - [ ] Debug build packaging
@@ -1148,7 +1148,7 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Keyboard shortcut editor
 - [ ] Plugin tool registration
 - [ ] Studio accessibility review
-- [ ] Studio workflow tests
+- [ ] Studio workflow tests (in progress)
 
 ## Studio / Scene editing
 

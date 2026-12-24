@@ -2098,7 +2098,7 @@
   "roadmap": {
     "total": 1370,
     "done": 261,
-    "partial": 83,
+    "partial": 86,
     "productionTotal": 1204,
     "areas": [
       {
@@ -2154,7 +2154,7 @@
         "name": "Studio",
         "total": 55,
         "done": 15,
-        "partial": 4,
+        "partial": 5,
         "groups": 2
       },
       {
@@ -2189,7 +2189,7 @@
         "name": "Production",
         "total": 149,
         "done": 7,
-        "partial": 7,
+        "partial": 9,
         "groups": 6
       },
       {
@@ -2219,6 +2219,11 @@
     ]
   },
   "commits": [
+    {
+      "hash": "d852f80",
+      "subject": "Create and open Studio projects with isolated scene and asset paths",
+      "date": "2026-12-24T05:57:16+05:30"
+    },
     {
       "hash": "a4cab4c",
       "subject": "Add pause and step controls with editor state restoration",
@@ -2253,11 +2258,6 @@
       "hash": "a8c918a",
       "subject": "Stream compressed assets through a 64 KiB window and validate pack ranges",
       "date": "2026-12-24T05:23:31+05:30"
-    },
-    {
-      "hash": "fca35eb",
-      "subject": "Initialize G-VISION engine progress repository",
-      "date": "2026-12-24T05:06:37+05:30"
     }
   ],
   "groups": [
@@ -4745,7 +4745,7 @@
         },
         {
           "name": "Studio workflow tests",
-          "status": "planned"
+          "status": "partial"
         }
       ]
     },
@@ -5391,11 +5391,11 @@
       "items": [
         {
           "name": "Game project descriptor",
-          "status": "planned"
+          "status": "partial"
         },
         {
           "name": "Project creation template",
-          "status": "planned"
+          "status": "partial"
         },
         {
           "name": "Project settings editor",
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "a4cab4c"
+  "head": "d852f80"
 }
