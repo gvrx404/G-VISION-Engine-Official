@@ -745,6 +745,33 @@ impl InstancedMesh {
         self.upload_with_history(queue, instances, instances)
     }
 
+    /// Upload sorted, disjoint instance ranges without touching the rest of the buffers.
+    pub fn upload_ranges(
+        &mut self,
+        queue: &Queue,
+        instances: &[MeshInstance],
+        ranges: &[std::ops::Range<usize>],
+    ) -> Result<(), GpuError> {
+        if instances.len() != self.count as usize
+            || instances.len() > self.capacity as usize
+            || !instances.iter().all(valid_instance)
+        {
+            return Err(GpuError::Frame("invalid mesh instance range upload"));
+        }
+        let mut previous_end = 0;
+        for range in ranges {
+            if range.start < previous_end || range.start >= range.end || range.end > instances.len() {
+                return Err(GpuError::Frame("invalid mesh instance upload ranges"));
+            }
+            let offset = (range.start * std::mem::size_of::<MeshInstance>()) as u64;
+            let changed = bytemuck::cast_slice(&instances[range.clone()]);
+            queue.write_buffer(&self.instances, offset, changed);
+            queue.write_buffer(&self.previous_instances, offset, changed);
+            previous_end = range.end;
+        }
+        Ok(())
+    }
+
     /// Previous transforms must correspond to the same instances in the same order.
     pub fn upload_with_history(
         &mut self,

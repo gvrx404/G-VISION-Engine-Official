@@ -31,3 +31,6 @@ required-features = ["physics"]
 [[example]]
 name = "navigation_stream_benchmark"
 required-features = ["navigation"]
+
+[[example]]
+name = "partition_camera_benchmark"

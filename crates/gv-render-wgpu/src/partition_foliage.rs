@@ -16,10 +16,14 @@ struct Batch {
     capacity: u32,
 }
 
+const MAX_PARTIAL_INSTANCE_RANGES: usize = 32;
+
 #[derive(Default)]
 pub struct FoliageUpdate {
     pub batches: usize,
     pub instances: usize,
+    /// Allocated instance slots retained across resident foliage batches.
+    pub capacity_instances: usize,
     /// Batches whose instance transforms were uploaded during this sync.
     pub uploaded_batches: usize,
     /// Instance transforms written to GPU buffers during this sync.
@@ -79,6 +83,42 @@ fn instance(t: &Transform) -> Option<MeshInstance> {
         return None;
     }
     Some(MeshInstance { position: t.translation.to_array(), scale: t.scale.x, rotation: t.rotation.to_array() })
+}
+
+fn resized_capacity(current: u32, required: usize) -> Option<u32> {
+    if required == 0 {
+        return None;
+    }
+    let required = u32::try_from(required).ok()?;
+    let target = required.checked_next_power_of_two()?;
+    if required > current || (current > 4 && u64::from(required) * 4 <= u64::from(current)) {
+        Some(target.max(1))
+    } else {
+        None
+    }
+}
+
+fn changed_instance_ranges(previous: &[MeshInstance], next: &[MeshInstance]) -> Vec<std::ops::Range<usize>> {
+    if previous.len() != next.len() {
+        return std::iter::once(0..next.len()).collect();
+    }
+    let mut ranges = Vec::new();
+    let mut start = None;
+    for (index, (old, new)) in previous.iter().zip(next).enumerate() {
+        if bytemuck::bytes_of(old) != bytemuck::bytes_of(new) {
+            start.get_or_insert(index);
+        } else if let Some(first) = start.take() {
+            ranges.push(first..index);
+        }
+    }
+    if let Some(first) = start {
+        ranges.push(first..next.len());
+    }
+    ranges
+}
+
+fn prefer_full_instance_upload(range_count: usize, changed: usize, total: usize) -> bool {
+    range_count > MAX_PARTIAL_INSTANCE_RANGES || changed.saturating_mul(2) >= total
 }
 
 impl PartitionFoliage {
@@ -141,9 +181,8 @@ impl PartitionFoliage {
         for (name, placements) in groups {
             let count = u32::try_from(placements.len()).map_err(|_| GpuError::Frame("too many foliage instances"))?;
             let batch = self.batches.get_mut(&name).unwrap();
-            if count > batch.capacity {
-                let capacity =
-                    count.checked_next_power_of_two().ok_or(GpuError::Frame("too many foliage instances"))?;
+            let mut resized = false;
+            if let Some(capacity) = resized_capacity(batch.capacity, count as usize) {
                 batch.mesh = InstancedMesh::new(
                     gpu,
                     &batch.vertices,
@@ -153,17 +192,31 @@ impl PartitionFoliage {
                     self.depth_format,
                 )?;
                 batch.capacity = capacity;
+                resized = true;
             }
             result.instances += placements.len();
-            let unchanged = bytemuck::cast_slice::<MeshInstance, u8>(&batch.instances)
-                == bytemuck::cast_slice::<MeshInstance, u8>(&placements);
-            if !unchanged {
+            if resized || batch.instances.len() != placements.len() {
                 batch.mesh.upload(&gpu.queue, &placements)?;
                 batch.instances.clear();
                 batch.instances.extend_from_slice(&placements);
                 result.uploaded_batches += 1;
                 result.uploaded_instances += placements.len();
+            } else {
+                let ranges = changed_instance_ranges(&batch.instances, &placements);
+                if !ranges.is_empty() {
+                    let changed = ranges.iter().map(std::ops::Range::len).sum::<usize>();
+                    if prefer_full_instance_upload(ranges.len(), changed, placements.len()) {
+                        batch.mesh.upload(&gpu.queue, &placements)?;
+                        result.uploaded_instances += placements.len();
+                    } else {
+                        batch.mesh.upload_ranges(&gpu.queue, &placements, &ranges)?;
+                        result.uploaded_instances += changed;
+                    }
+                    batch.instances.copy_from_slice(&placements);
+                    result.uploaded_batches += 1;
+                }
             }
+            result.capacity_instances += batch.capacity as usize;
         }
         result.batches = self.batches.len();
         Ok(result)
@@ -220,6 +273,36 @@ mod tests {
         t.rotation = glam::Quat::from_xyzw(0., 0., 0., 2.);
         assert!(instance(&t).is_none());
     }
+
+    #[test]
+    fn instance_capacity_grows_fast_and_shrinks_with_hysteresis() {
+        assert_eq!(resized_capacity(1, 1), None);
+        assert_eq!(resized_capacity(8, 9), Some(16));
+        assert_eq!(resized_capacity(32, 9), None);
+        assert_eq!(resized_capacity(32, 8), Some(8));
+        assert_eq!(resized_capacity(4, 1), None);
+        assert_eq!(resized_capacity(8, 0), None);
+        assert_eq!(resized_capacity(u32::MAX, usize::MAX), None);
+    }
+
+    #[test]
+    fn changed_foliage_transforms_coalesce_into_minimal_upload_ranges() {
+        let instances = |x| MeshInstance { position: [x, 0., 0.], scale: 1., rotation: [0., 0., 0., 1.] };
+        let previous = [instances(0.), instances(1.), instances(2.), instances(3.), instances(4.)];
+        let next = [instances(0.), instances(10.), instances(11.), instances(3.), instances(40.)];
+        assert_eq!(changed_instance_ranges(&previous, &next), [1..3, 4..5]);
+        assert!(changed_instance_ranges(&previous, &previous).is_empty());
+        let resized = changed_instance_ranges(&previous[..2], &next[..3]);
+        assert_eq!(resized.len(), 1);
+        assert_eq!(resized[0], 0..3);
+    }
+
+    #[test]
+    fn dense_or_fragmented_instance_changes_use_one_full_upload() {
+        assert!(!prefer_full_instance_upload(2, 2, 16));
+        assert!(prefer_full_instance_upload(1, 8, 16));
+        assert!(prefer_full_instance_upload(MAX_PARTIAL_INSTANCE_RANGES + 1, 40, 1000));
+    }
 }
 
 #[cfg(test)]
@@ -239,7 +322,7 @@ mod gpu_tests {
             std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
         ));
-        let records: Vec<_> = (1..=3)
+        let records: Vec<_> = (1..=17)
             .map(|id| EntityRecord {
                 id,
                 position: glam::DVec3::new(id as f64, 0., 0.),
@@ -270,21 +353,31 @@ mod gpu_tests {
         }
         let mut world = World::new();
         let mut entities = PartitionEntities::default();
-        assert_eq!(entities.sync(&stream, &mut world, glam::DVec3::ZERO, 1).unwrap().spawned, 3);
+        assert_eq!(entities.sync(&stream, &mut world, glam::DVec3::ZERO, 1).unwrap().spawned, 17);
         let gpu = GpuContext::headless().unwrap();
         let mut renderer = crate::ForwardRenderer::new(gpu, TextureFormat::Rgba8Unorm, 64, 64).unwrap();
         let mut foliage = PartitionFoliage::new(TextureFormat::Rgba8Unorm, TextureFormat::Depth32Float);
         let update = foliage.sync(&renderer.gpu, &stream, &world).unwrap();
-        assert_eq!((update.batches, update.instances, update.fallback.len()), (1, 2, 1));
-        assert_eq!((update.uploaded_batches, update.uploaded_instances), (1, 2));
+        assert_eq!((update.batches, update.instances, update.fallback.len()), (1, 16, 1));
+        assert_eq!(update.capacity_instances, 16);
+        assert_eq!((update.uploaded_batches, update.uploaded_instances), (1, 16));
         let unchanged = foliage.sync(&renderer.gpu, &stream, &world).unwrap();
+        assert_eq!(unchanged.capacity_instances, 16);
         assert_eq!((unchanged.uploaded_batches, unchanged.uploaded_instances), (0, 0));
         let moved = entities.entity(1).unwrap();
         let mut transform = *world.get::<Transform>(moved).unwrap();
         transform.translation.x += 2.;
         world.insert(moved, transform);
         let moved_update = foliage.sync(&renderer.gpu, &stream, &world).unwrap();
-        assert_eq!((moved_update.uploaded_batches, moved_update.uploaded_instances), (1, 2));
+        assert_eq!((moved_update.uploaded_batches, moved_update.uploaded_instances), (1, 1));
+        for id in 2..=17 {
+            if id != 3 {
+                assert!(world.despawn(entities.entity(id).unwrap()));
+            }
+        }
+        let reduced = foliage.sync(&renderer.gpu, &stream, &world).unwrap();
+        assert_eq!((reduced.instances, reduced.capacity_instances), (1, 1));
+        assert_eq!((reduced.uploaded_batches, reduced.uploaded_instances), (1, 1));
         let mut scene = crate::partition_scene::PartitionScene::default();
         let filtered = scene.sync_excluding(&mut renderer, &stream, &world, &update.instanced).unwrap();
         assert!(filtered.rebuilt);
@@ -292,11 +385,11 @@ mod gpu_tests {
         assert!(!scene.sync_excluding(&mut renderer, &stream, &world, &update.instanced).unwrap().rebuilt);
         let unfiltered = scene.sync(&mut renderer, &stream, &world).unwrap();
         assert!(unfiltered.rebuilt);
-        assert_eq!(unfiltered.instances, 3);
+        assert_eq!(unfiltered.instances, 2);
         scene.clear(&mut renderer).unwrap();
         stream.update(&[], 0, 0).unwrap();
         let update = foliage.sync(&renderer.gpu, &stream, &world).unwrap();
-        assert_eq!((update.batches, update.pending.len()), (0, 3));
+        assert_eq!((update.batches, update.pending.len()), (0, 2));
         drop(stream);
         std::fs::remove_file(path).unwrap();
     }

@@ -22,8 +22,9 @@ additional memory. Missing entries remain suppressed until no longer wanted.
 IO failures retry with a frame-based delay. Budget-blocked entries retry after
 the desired asset set changes.
 
-The stream exposes raw bytes through `asset`. `PartitionEntities::sync` activates resident GVE1 entity batches in a
-`gv_ecs::World`. Other payloads are ignored. Batches contain stable world IDs,
+The stream exposes raw bytes through `asset`. `PartitionEntities::sync`
+activates resident GVE1 entity batches in a `gv_ecs::World`. Other payloads
+are ignored. Batches contain stable world IDs,
 f64 positions, rotations, scales and optional mesh entry names. The codec
 validates records and rejects duplicate IDs. A batch with a conflicting world
 ID is rejected before spawning any of its entities. Mesh names become
@@ -35,6 +36,17 @@ transforms when the origin changes. The budget counts batches of up to 4096
 entities. Keep the coordinator bound to one ECS world, and call `clear` before
 discarding it. Rejected batches can be retried with `retry_rejected`.
 
+`PartitionEntities::capture_changes` snapshots edited transforms and mesh names
+in world coordinates. `overrides` returns the captured records with their source
+asset names. `encode_batch_with_overrides` merges matching edits into a cell
+payload and validates it before writing updated pack data. Overrides are also
+applied automatically when a cell is streamed back in, so unloading or replacing
+a stream coordinator does not discard edits during the current session. Call
+`clear_overrides` only after all affected payloads are persisted and updated
+stream data is current; it advances the active comparison baseline.
+Externally despawned entities can be reconciled with `forget_despawned` before
+capturing edits.
+
 Enable `gv-render-wgpu/world-partition` to use `PartitionScene`. After
 streaming and ECS synchronization, call `PartitionScene::sync` with the renderer,
 stream and ECS world. It decodes resident OBJ or embedded glTF/GLB meshes,
@@ -44,8 +56,8 @@ Unchanged scenes skip rebuilding. Call `clear` to release the batch and cache.
 This adapter owns the renderer's single mesh batch. Transform or residency
 changes rebuild the batch and reset mesh motion history. It currently duplicates
 geometry per instance and is suited to small scenes. Optional foliage batches
-can share geometry as described below. Streamed terrain rendering is described below. Keep the
-pack immutable for the lifetime of the stream.
+can share geometry as described below. Streamed terrain rendering is described
+below. Keep the pack immutable for the lifetime of the stream.
 
 ### Optional streamed foliage instancing
 
@@ -62,8 +74,12 @@ Before begin_frame, call Frame::set_foliage with PartitionFoliage::batches.
 The opaque pass writes HDR color, encoded surface normals and motion.
 Directional, cascaded, spot and point shadow maps include foliage.
 Shadow maps refresh while foliage is scheduled and once more when it is
-removed. If either sync fails, do not render the partially updated frame.
-Keep the pack immutable during streaming.
+removed. If either sync fails, do not render the partially updated frame. Keep
+the pack immutable during streaming. Foliage instance buffers grow by powers
+of two and shrink when utilization falls to one quarter or less. Sync skips unchanged instance data and writes
+coalesced ranges for sparse transform edits. `FoliageUpdate::uploaded_instances`
+and `capacity_instances` expose per-sync upload volume and retained instance
+capacity for runtime diagnostics.
 
 ### Camera-driven streaming
 
@@ -74,10 +90,25 @@ selected within the keep radius, reducing boundary churn. The keep radius must
 be at least the load radius. Invalid coordinates and radii leave state intact.
 
 Roots are ordered by squared cell distance, with coordinate order breaking
-ties. Asset requests follow root order before dependency assets, with shared
-names submitted once. Already submitted reads and resident assets are retained
-when priorities change. The byte budget can still block loads. `roots` exposes
-the current selection. Explicit `update` calls replace that selection.
+ties. Small camera windows use bounded two-axis map ranges, avoiding scans of
+unrelated cells in the same columns. Asset requests follow root order before
+dependency assets, with shared names submitted once. Already submitted reads
+and resident assets are retained when priorities change. The byte budget can
+still block loads. `roots` exposes the current selection. Explicit `update`
+calls replace that selection.
+
+Benchmark the bounded camera query against the previous X-column scan with:
+
+```powershell
+cargo run --locked --release -q -p gv-world --example partition_camera_benchmark
+```
+
+The benchmark verifies selection equivalence on a 100,000-cell grid. Each
+release run measures 128 samples of 64 queries after 512 warmup queries. Across
+two local Ryzen 5 7600X runs, median p50 was 3.647 microseconds for the column
+scan and 1.680 microseconds for bounded lookup. The recorded p95 ranges were
+3.856-6.203 and 1.743-1.762 microseconds respectively; host scheduling affected
+the column-scan tail. See [the recorded results](../benchmarks/results/partition-camera-ryzen7600x.json).
 
 ### Streamed terrain activation
 

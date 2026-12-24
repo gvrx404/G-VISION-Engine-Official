@@ -1,0 +1,42 @@
+{
+  "date_utc": "2026-12-24",
+  "cpu": "AMD Ryzen 5 7600X 6-Core Processor",
+  "os": "Windows 11 Pro",
+  "build": "cargo run --locked --release -q -p gv-world --example partition_camera_benchmark",
+  "cells": 100000,
+  "load_radius": 2,
+  "keep_radius": 4,
+  "queries_per_sample": 64,
+  "samples_per_method_per_run": 128,
+  "warmup_queries_per_method_per_run": 512,
+  "selection_equivalence_checked": true,
+  "runs": [
+    {
+      "column_scan_p50_ns": 3617,
+      "column_scan_p95_ns": 3856,
+      "bounded_query_p50_ns": 1673,
+      "bounded_query_p95_ns": 1743
+    },
+    {
+      "column_scan_p50_ns": 3676,
+      "column_scan_p95_ns": 6203,
+      "bounded_query_p50_ns": 1687,
+      "bounded_query_p95_ns": 1762
+    }
+  ],
+  "p50_median_ns": {
+    "column_scan": 3647,
+    "bounded_query": 1680
+  },
+  "p95_range_ns": {
+    "column_scan": [
+      3856,
+      6203
+    ],
+    "bounded_query": [
+      1743,
+      1762
+    ]
+  },
+  "notes": "Two local release runs. Each method builds and sorts the root list. Column scan reproduces the prior ordered-map X-range traversal before Z filtering. Timing samples batch 64 queries to reduce timer overhead; the column-scan p95 varied with host scheduling."
+}

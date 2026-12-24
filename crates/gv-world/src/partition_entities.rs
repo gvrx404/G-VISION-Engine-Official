@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 const MAGIC: &[u8; 4] = b"GVE1";
 const MAX_RECORDS: usize = 4096;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct EntityRecord {
     /// Stable world identity, independent of the ECS entity handle.
     pub id: u64,
@@ -19,6 +19,13 @@ pub struct EntityRecord {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorldEntityId(pub u64);
+
+/// Edited entity data associated with the streamed asset batch it came from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EntityOverride {
+    pub asset: String,
+    pub record: EntityRecord,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeshAsset(pub String);
@@ -122,6 +129,7 @@ pub struct EntityChanges {
 
 struct ActiveBatch {
     entities: Vec<(u64, Entity)>,
+    records: Vec<EntityRecord>,
 }
 
 /// Owns entities created from resident GVE1 batches. Other payloads are ignored.
@@ -131,11 +139,87 @@ pub struct PartitionEntities {
     stream_id: Option<u64>,
     active: BTreeMap<String, ActiveBatch>,
     ids: HashMap<u64, Entity>,
+    overrides: BTreeMap<u64, EntityOverride>,
     rejected: HashSet<String>,
     origin: Option<DVec3>,
 }
 
 impl PartitionEntities {
+    /// Return captured edits in stable world-ID order for save coordination.
+    pub fn overrides(&self) -> impl Iterator<Item = &EntityOverride> {
+        self.overrides.values()
+    }
+
+    /// Encode a cell batch after applying captured edits for its source asset.
+    /// Returns `None` when an override ID is absent from the supplied batch or
+    /// the merged records are invalid.
+    pub fn encode_batch_with_overrides(&self, asset: &str, records: &[EntityRecord]) -> Option<Vec<u8>> {
+        let mut merged = records.to_vec();
+        let positions: HashMap<_, _> = merged.iter().enumerate().map(|(index, record)| (record.id, index)).collect();
+        for edit in self.overrides.values().filter(|edit| edit.asset == asset) {
+            let index = positions.get(&edit.record.id).copied()?;
+            merged[index] = edit.record.clone();
+        }
+        encode(&merged)
+    }
+
+    /// Clear edits after all affected payloads are persisted and updated stream data is current.
+    pub fn clear_overrides(&mut self) {
+        for batch in self.active.values_mut() {
+            for record in &mut batch.records {
+                if let Some(updated) = self.overrides.get(&record.id) {
+                    *record = updated.record.clone();
+                }
+            }
+        }
+        self.overrides.clear();
+    }
+
+    fn capture_batch(
+        overrides: &mut BTreeMap<u64, EntityOverride>,
+        asset: &str,
+        batch: &ActiveBatch,
+        world: &World,
+        origin: DVec3,
+    ) -> usize {
+        let mut captured = 0;
+        for (record, (id, entity)) in batch.records.iter().zip(&batch.entities) {
+            let Some(transform) = world.get::<Transform>(*entity) else { continue };
+            let current = EntityRecord {
+                id: *id,
+                position: transform.translation.as_dvec3() + origin,
+                rotation: transform.rotation,
+                scale: transform.scale,
+                mesh: world.get::<MeshAsset>(*entity).map(|mesh| mesh.0.clone()),
+            };
+            if current.valid() {
+                if current != *record {
+                    overrides.insert(*id, EntityOverride { asset: asset.to_owned(), record: current });
+                    captured += 1;
+                } else if overrides.get(id).is_some_and(|edit| edit.asset == asset && edit.record != *record) {
+                    overrides.remove(id);
+                    captured += 1;
+                }
+            }
+        }
+        captured
+    }
+
+    /// Capture edits to resident records without unloading them.
+    /// Call before saving a cell; the returned override records remain available for reload.
+    pub fn capture_changes(&mut self, world: &World) -> Option<usize> {
+        if self.world_id.is_some_and(|id| id != world.id()) {
+            return None;
+        }
+        let origin = self.origin?;
+        Some(
+            self.active
+                .iter()
+                .map(|(asset, batch)| Self::capture_batch(&mut self.overrides, asset, batch, world, origin))
+                .sum(),
+        )
+    }
+
     /// Despawn owned entities in their original world and detach this streamer.
     /// A different world is rejected to avoid deleting unrelated entity handles.
     pub fn release(&mut self, world: &mut World) -> Option<usize> {
@@ -160,8 +244,14 @@ impl PartitionEntities {
         }
         let mut removed = 0;
         for batch in self.active.values_mut() {
+            let mut previous_records = batch.records.drain(..);
+            let mut records = Vec::with_capacity(batch.entities.len());
             batch.entities.retain(|(id, entity)| {
+                let record = previous_records.next();
                 if world.is_alive(*entity) {
+                    if let Some(record) = record {
+                        records.push(record);
+                    }
                     true
                 } else {
                     self.ids.remove(id);
@@ -169,6 +259,8 @@ impl PartitionEntities {
                     false
                 }
             });
+            drop(previous_records);
+            batch.records = records;
         }
         removed
     }
@@ -190,7 +282,13 @@ impl PartitionEntities {
         }
         let mut changes = EntityChanges::default();
         if self.stream_id.is_some_and(|id| id != stream.id()) {
+            let origin = self.origin.unwrap_or(origin);
+            for (asset, batch) in &self.active {
+                Self::capture_batch(&mut self.overrides, asset, batch, world, origin);
+            }
+            let overrides = std::mem::take(&mut self.overrides);
             changes.despawned = self.release(world)?;
+            self.overrides = overrides;
         }
         self.world_id = Some(world.id());
         self.stream_id = Some(stream.id());
@@ -216,6 +314,7 @@ impl PartitionEntities {
         let removed: Vec<_> = self.active.keys().filter(|name| !resident.contains(*name)).cloned().collect();
         for name in removed {
             if let Some(batch) = self.active.remove(&name) {
+                Self::capture_batch(&mut self.overrides, &name, &batch, world, self.origin.unwrap_or(origin));
                 for (id, entity) in batch.entities {
                     self.ids.remove(&id);
                     changes.despawned += usize::from(world.despawn(entity));
@@ -245,7 +344,18 @@ impl PartitionEntities {
             attempted += 1;
             let world_ids =
                 world_ids.get_or_insert_with(|| world.components::<WorldEntityId>().map(|(_, id)| id.0).collect());
-            let records = decode(bytes);
+            let records = decode(bytes).map(|records| {
+                records
+                    .into_iter()
+                    .map(|record| {
+                        if let Some(override_record) = self.overrides.get(&record.id) {
+                            override_record.record.clone()
+                        } else {
+                            record
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            });
             let valid = records.as_ref().is_some_and(|records| {
                 records.iter().all(|r| !world_ids.contains(&r.id) && r.transform(origin).is_some())
             });
@@ -254,8 +364,9 @@ impl PartitionEntities {
                 changes.rejected.push(name.to_owned());
                 continue;
             }
+            let records = records?;
             let mut entities = Vec::new();
-            for record in records? {
+            for record in &records {
                 let entity = world.spawn();
                 world.insert(entity, WorldEntityId(record.id));
                 world.insert(entity, record.transform(origin)?);
@@ -267,7 +378,7 @@ impl PartitionEntities {
                 entities.push((record.id, entity));
                 changes.spawned += 1;
             }
-            self.active.insert(name.to_owned(), ActiveBatch { entities });
+            self.active.insert(name.to_owned(), ActiveBatch { entities, records });
         }
         Some(changes)
     }
@@ -306,7 +417,7 @@ mod tests {
         let (ea, eb) = (a.spawn(), b.spawn());
         let mut entities = PartitionEntities { world_id: Some(a.id()), ..Default::default() };
         entities.ids.insert(1, ea);
-        entities.active.insert("batch".into(), ActiveBatch { entities: vec![(1, ea)] });
+        entities.active.insert("batch".into(), ActiveBatch { entities: vec![(1, ea)], records: Vec::new() });
         assert_eq!(entities.release(&mut b), None);
         assert!(b.is_alive(eb));
         assert!(a.is_alive(ea));
@@ -338,14 +449,30 @@ mod tests {
         let mut world = World::new();
         let first = world.spawn();
         let second = world.spawn();
-        let mut entities = PartitionEntities::default();
+        let mut entities =
+            PartitionEntities { world_id: Some(world.id()), origin: Some(DVec3::ZERO), ..Default::default() };
+        world.insert(first, record(1).transform(DVec3::ZERO).unwrap());
+        world.insert(second, record(2).transform(DVec3::ZERO).unwrap());
+        world.insert(first, MeshAsset("rock.mesh".into()));
+        world.insert(second, MeshAsset("rock.mesh".into()));
         entities.ids.insert(1, first);
         entities.ids.insert(2, second);
-        entities.active.insert("batch".into(), ActiveBatch { entities: vec![(1, first), (2, second)] });
+        entities.active.insert(
+            "batch".into(),
+            ActiveBatch { entities: vec![(1, first), (2, second)], records: vec![record(1), record(2)] },
+        );
         assert!(world.despawn(first));
         assert_eq!(entities.forget_despawned(&world), 1);
         assert_eq!(entities.entity(1), None);
         assert_eq!(entities.entity(2), Some(second));
+        assert_eq!(entities.active["batch"].records.iter().map(|record| record.id).collect::<Vec<_>>(), [2]);
+        world.get_mut::<Transform>(second).unwrap().translation.x += 1.;
+        assert_eq!(entities.capture_changes(&world), Some(1));
+        assert_eq!(entities.overrides().next().unwrap().record.id, 2);
+        assert_eq!(entities.overrides().next().unwrap().asset, "batch");
+        world.get_mut::<Transform>(second).unwrap().translation.x = 100.;
+        assert_eq!(entities.capture_changes(&world), Some(1));
+        assert_eq!(entities.overrides().count(), 0);
         assert_eq!(entities.forget_despawned(&world), 0);
         entities.clear(&mut world);
         assert!(!world.is_alive(second));
@@ -404,6 +531,85 @@ mod tests {
         assert_eq!(entities.sync(&stream, &mut world, DVec3::ZERO, 2).unwrap().despawned, 1);
         assert!(!world.is_alive(entity));
         entities.clear(&mut world);
+        drop(stream);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn edited_entity_overrides_survive_cell_unload_and_reload() {
+        let path = std::env::temp_dir().join(format!(
+            "gv-entity-override-{}-{}.pack",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let cell = Cell { x: 0, z: 0 };
+        let pack =
+            gv_assets::stream_pack::encode(&BTreeMap::from([("entities".into(), encode(&[record(7)]).unwrap())]))
+                .unwrap();
+        std::fs::write(&path, pack).unwrap();
+        let partition = WorldPartition::new(
+            DVec2::ZERO,
+            64.,
+            vec![(cell, CellManifest { assets: vec!["entities".into()], ..Default::default() })],
+        )
+        .unwrap();
+        let mut stream = PartitionStream::new(partition, path.clone(), 1, 1, 4096, 2048).unwrap();
+        let mut entities = PartitionEntities::default();
+        let mut world = World::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while entities.entity(7).is_none() {
+            assert!(Instant::now() < deadline);
+            stream.update(&[cell], 1, 1).unwrap();
+            entities.sync(&stream, &mut world, DVec3::ZERO, 1).unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let entity = entities.entity(7).unwrap();
+        world.get_mut::<Transform>(entity).unwrap().translation.x += 9.;
+        assert_eq!(entities.capture_changes(&world), Some(1));
+        assert_eq!(entities.overrides().next().unwrap().record.position.x, 109.);
+        assert_eq!(entities.overrides().next().unwrap().asset, "entities");
+        entities.sync(&stream, &mut world, DVec3::new(100., 0., 200.), 0).unwrap();
+        assert_eq!(entities.capture_changes(&world), Some(1));
+        assert_eq!(entities.overrides().next().unwrap().record.position, DVec3::new(109., 10., 200.));
+
+        stream.update(&[], 0, 1).unwrap();
+        let unloaded = entities.sync(&stream, &mut world, DVec3::new(100., 0., 200.), 1).unwrap();
+        assert_eq!(unloaded.despawned, 1);
+        assert_eq!(entities.overrides().count(), 1);
+        assert!(entities.entity(7).is_none());
+
+        while entities.entity(7).is_none() {
+            assert!(Instant::now() < deadline);
+            stream.update(&[cell], 1, 1).unwrap();
+            entities.sync(&stream, &mut world, DVec3::new(100., 0., 200.), 1).unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let reloaded = entities.entity(7).unwrap();
+        assert_eq!(world.get::<Transform>(reloaded).unwrap().translation.x, 9.);
+        assert_eq!(world.get::<WorldEntityId>(reloaded).unwrap().0, 7);
+        world.get_mut::<Transform>(reloaded).unwrap().translation.x += 3.;
+        let replacement_partition = WorldPartition::new(
+            DVec2::ZERO,
+            64.,
+            vec![(cell, CellManifest { assets: vec!["entities".into()], ..Default::default() })],
+        )
+        .unwrap();
+        let mut replacement = PartitionStream::new(replacement_partition, path.clone(), 1, 1, 4096, 2048).unwrap();
+        assert_eq!(entities.sync(&replacement, &mut world, DVec3::new(100., 0., 200.), 1).unwrap().despawned, 1);
+        assert_eq!(entities.overrides().next().unwrap().record.position.x, 112.);
+        while entities.entity(7).is_none() {
+            assert!(Instant::now() < deadline);
+            replacement.update(&[cell], 1, 1).unwrap();
+            entities.sync(&replacement, &mut world, DVec3::new(100., 0., 200.), 1).unwrap();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let replaced = entities.entity(7).unwrap();
+        assert_eq!(world.get::<Transform>(replaced).unwrap().translation.x, 12.);
+        let saved = encode(&entities.overrides().map(|edit| edit.record.clone()).collect::<Vec<_>>()).unwrap();
+        assert_eq!(decode(&saved).unwrap()[0].position, DVec3::new(112., 10., 200.));
+        entities.clear_overrides();
+        assert_eq!(entities.capture_changes(&world), Some(0));
+        drop(replacement);
         drop(stream);
         std::fs::remove_file(path).unwrap();
     }

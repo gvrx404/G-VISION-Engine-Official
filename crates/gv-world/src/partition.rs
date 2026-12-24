@@ -1,6 +1,6 @@
 //! Versioned world cell manifests and deterministic dependency queries.
 use glam::DVec2;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 const MAGIC: &[u8; 4] = b"GWP1";
 const MAX_CELLS: usize = 100_000;
@@ -145,20 +145,47 @@ impl WorldPartition {
             return None;
         }
         let center = self.cell_at(xz)?;
-        let previous: BTreeSet<_> = previous.iter().copied().collect();
+        let previous_set = (previous.len() > 16).then(|| previous.iter().copied().collect::<HashSet<_>>());
+        let was_selected = |cell: &Cell| {
+            previous_set.as_ref().map_or_else(|| previous.contains(cell), |selected| selected.contains(cell))
+        };
         let bound = |x: i64| x.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
-        let low = Cell { x: bound(i64::from(center.x) - i64::from(keep_radius)), z: i32::MIN };
-        let high = Cell { x: bound(i64::from(center.x) + i64::from(keep_radius)), z: i32::MAX };
-        let mut cells = Vec::new();
-        for (&cell, _) in self.cells.range(low..=high) {
+        let low_x = bound(i64::from(center.x) - i64::from(keep_radius));
+        let high_x = bound(i64::from(center.x) + i64::from(keep_radius));
+        let low_z = bound(i64::from(center.z) - i64::from(keep_radius));
+        let high_z = bound(i64::from(center.z) + i64::from(keep_radius));
+        let x_span = i64::from(high_x) - i64::from(low_x) + 1;
+        let load_width = u64::from(load_radius).saturating_mul(2).saturating_add(1);
+        let load_area = load_width.saturating_mul(load_width).min(self.cells.len() as u64) as usize;
+        let capacity = load_area.saturating_add(previous.len()).min(self.cells.len());
+        let mut cells = Vec::with_capacity(capacity);
+        let mut consider = |cell: Cell| {
             let dx = (i64::from(cell.x) - i64::from(center.x)).abs();
             let dz = (i64::from(cell.z) - i64::from(center.z)).abs();
             let distance = dx.max(dz);
-            if distance <= i64::from(load_radius) || (distance <= i64::from(keep_radius) && previous.contains(&cell)) {
+            if distance <= i64::from(load_radius) || (distance <= i64::from(keep_radius) && was_selected(&cell)) {
                 let squared = i128::from(dx).pow(2) + i128::from(dz).pow(2);
                 cells.push((squared, cell));
             }
+        };
+        if x_span <= 64 {
+            for x in i64::from(low_x)..=i64::from(high_x) {
+                let low = Cell { x: x as i32, z: low_z };
+                let high = Cell { x: x as i32, z: high_z };
+                for (&cell, _) in self.cells.range(low..=high) {
+                    consider(cell);
+                }
+            }
+        } else {
+            let low = Cell { x: low_x, z: i32::MIN };
+            let high = Cell { x: high_x, z: i32::MAX };
+            for (&cell, _) in self.cells.range(low..=high) {
+                if cell.z >= low_z && cell.z <= high_z {
+                    consider(cell);
+                }
+            }
         }
+        drop(consider);
         cells.sort_unstable();
         Some(cells.into_iter().map(|(_, cell)| cell).collect())
     }
