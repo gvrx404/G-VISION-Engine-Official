@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "dee5e57",
+      "subject": "Allocate blend material bindings only when needed",
+      "date": "2026-12-24T12:16:10+05:30"
+    },
+    {
       "hash": "3fd398f",
       "subject": "Test imported blend material opacity",
       "date": "2026-12-24T12:01:52+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "fa7ed40",
       "subject": "Support blended glTF mesh materials",
       "date": "2026-12-24T11:16:19+05:30"
-    },
-    {
-      "hash": "f2114b1",
-      "subject": "Update Studio preview camera controls",
-      "date": "2026-12-24T10:50:50+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "3fd398f"
+  "head": "dee5e57"
 }
