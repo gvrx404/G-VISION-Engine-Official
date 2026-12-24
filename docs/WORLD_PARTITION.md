@@ -69,6 +69,8 @@ GPU upload, transformed instances, terrain meshes and scene snapshots. It
 excludes in-flight worker allocations, GPU resources and allocator overhead.
 The snapshot reports the configured mesh budget and effective instance, terrain
 and scene snapshot budgets, including defaults.
+It also reports cumulative LRU evictions for mesh, transformed-instance and
+terrain caches.
 
 `PartitionScene::sync_with_camera_range` optionally culls streamed mesh entity
 origins by horizontal distance before building the forward batch. Pass the same

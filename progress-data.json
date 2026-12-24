@@ -2096,15 +2096,15 @@
     }
   ],
   "roadmap": {
-    "total": 1381,
-    "done": 279,
+    "total": 1383,
+    "done": 281,
     "partial": 82,
-    "productionTotal": 1215,
+    "productionTotal": 1217,
     "areas": [
       {
         "name": "Rendering",
-        "total": 212,
-        "done": 45,
+        "total": 214,
+        "done": 47,
         "partial": 13,
         "groups": 7
       },
@@ -2220,42 +2220,42 @@
   },
   "commits": [
     {
-      "hash": "901331e",
+      "hash": "901331e1",
       "subject": "Add scene memory budget diagnostics",
       "date": "2026-12-24T16:02:12+05:30"
     },
     {
-      "hash": "40432f1",
+      "hash": "40432f14",
       "subject": "Improve bounded world scene synchronization",
       "date": "2026-12-24T15:02:08+05:30"
     },
     {
-      "hash": "e5e0248",
+      "hash": "e5e02488",
       "subject": "Optimize open-world streaming and foliage updates",
       "date": "2026-12-24T13:57:02+05:30"
     },
     {
-      "hash": "a1af6ce",
+      "hash": "a1af6cee",
       "subject": "Skip unchanged streamed foliage uploads",
       "date": "2026-12-24T12:56:22+05:30"
     },
     {
-      "hash": "e10cfe9",
+      "hash": "e10cfe99",
       "subject": "Require asset alpha modes in renderer package",
       "date": "2026-12-24T12:49:26+05:30"
     },
     {
-      "hash": "efdbdef",
+      "hash": "efdbdefd",
       "subject": "Build only mesh material bindings used by draw mode",
       "date": "2026-12-24T12:20:24+05:30"
     },
     {
-      "hash": "dee5e57",
+      "hash": "dee5e570",
       "subject": "Allocate blend material bindings only when needed",
       "date": "2026-12-24T12:16:10+05:30"
     },
     {
-      "hash": "3fd398f",
+      "hash": "3fd398fb",
       "subject": "Test imported blend material opacity",
       "date": "2026-12-24T12:01:52+05:30"
     }
@@ -2555,6 +2555,14 @@
         },
         {
           "name": "Streamed mesh cache eviction telemetry",
+          "status": "done"
+        },
+        {
+          "name": "Batch LRU victim selection for scene CPU caches",
+          "status": "done"
+        },
+        {
+          "name": "LRU eviction counters for all scene CPU caches",
           "status": "done"
         },
         {
@@ -7404,7 +7412,7 @@
       ]
     }
   ],
-  "branch": "main",
+  "branch": "unknown",
   "dirty": false,
-  "head": "901331e"
+  "head": "901331e1"
 }

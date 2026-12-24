@@ -353,15 +353,31 @@ pub struct SceneUpdate {
 /// CPU payload capacities retained or waiting in the forward partition scene.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PartitionSceneMemory {
+    /// Optional limit for decoded mesh and material CPU payload.
     pub mesh_cache_budget_bytes: Option<usize>,
+    /// Cumulative decoded mesh entries removed by budget trimming.
+    pub mesh_cache_evictions: u64,
+    /// Effective transformed-instance cache limit, including its default.
     pub instance_cache_budget_bytes: usize,
+    /// Cumulative transformed-instance entries removed by budget trimming.
+    pub instance_cache_evictions: u64,
+    /// Effective terrain geometry cache limit, including its default.
     pub terrain_cache_budget_bytes: usize,
+    /// Cumulative terrain-region entries removed by budget trimming.
+    pub terrain_cache_evictions: u64,
+    /// Effective scene upload snapshot limit, including its default.
     pub scene_snapshot_budget_bytes: usize,
+    /// Retained decoded vertices, indices, section records and material pixels.
     pub decoded_mesh_assets: usize,
+    /// Completed CPU decodes waiting for renderer-thread upload.
     pub decoded_meshes_waiting_upload: usize,
+    /// Retained transformed mesh vertex payload.
     pub transformed_instances: usize,
+    /// Retained terrain vertex and index payload.
     pub terrain_meshes: usize,
+    /// Retained scene vertex, index and draw-range snapshot payload.
     pub scene_snapshot: usize,
+    /// Saturating sum of the tracked CPU payload categories above.
     pub total_tracked_cpu_payload: usize,
 }
 
@@ -391,6 +407,7 @@ pub struct PartitionScene {
     instance_vertices: HashMap<Entity, CachedInstance>,
     instance_bytes: usize,
     instance_budget: Option<usize>,
+    instance_evictions: u64,
     instance_clock: u64,
     rejected: HashSet<String>,
     previous: Option<Vec<SceneInstance>>,
@@ -402,6 +419,7 @@ pub struct PartitionScene {
     terrain_frustum: Option<[glam::DVec4; 6]>,
     terrain_bytes: usize,
     terrain_budget: Option<usize>,
+    terrain_evictions: u64,
     terrain_clock: u64,
     lod_update_interval: Option<u32>,
     lod_tick: u64,
@@ -1911,8 +1929,11 @@ impl PartitionScene {
             .saturating_add(scene_snapshot);
         PartitionSceneMemory {
             mesh_cache_budget_bytes: self.mesh_cache_budget,
+            mesh_cache_evictions: self.mesh_cache_evictions,
             instance_cache_budget_bytes: self.instance_budget.unwrap_or(64 * 1024 * 1024),
+            instance_cache_evictions: self.instance_evictions,
             terrain_cache_budget_bytes: self.terrain_budget.unwrap_or(128 * 1024 * 1024),
+            terrain_cache_evictions: self.terrain_evictions,
             scene_snapshot_budget_bytes: self.snapshot_budget.unwrap_or(128 * 1024 * 1024),
             decoded_mesh_assets,
             decoded_meshes_waiting_upload,
@@ -1937,20 +1958,30 @@ impl PartitionScene {
         self.mesh_cache_budget = None;
     }
 
-    fn remove_terrain_mesh(&mut self, id: gv_terrain::RegionId) {
+    fn remove_terrain_mesh(&mut self, id: gv_terrain::RegionId) -> bool {
         if let Some(entry) = self.terrain_meshes.remove(&id) {
             self.terrain_bytes -=
                 std::mem::size_of_val(entry.vertices.as_slice()) + std::mem::size_of_val(entry.indices.as_slice());
+            true
+        } else {
+            false
         }
     }
 
     fn trim_terrain_meshes(&mut self, target: usize) {
-        while self.terrain_bytes > target {
-            let Some((&id, _)) = self.terrain_meshes.iter().min_by_key(|(id, entry)| (entry.last_used, id.0.x, id.0.y))
-            else {
+        if self.terrain_bytes <= target {
+            return;
+        }
+        let mut victims: Vec<_> =
+            self.terrain_meshes.iter().map(|(&id, entry)| (entry.last_used, id.0.x, id.0.y, id)).collect();
+        victims.sort_unstable_by_key(|&(last_used, x, y, _)| (last_used, x, y));
+        for (_, _, _, id) in victims {
+            if self.terrain_bytes <= target {
                 break;
-            };
-            self.remove_terrain_mesh(id);
+            }
+            if self.remove_terrain_mesh(id) {
+                self.terrain_evictions = self.terrain_evictions.saturating_add(1);
+            }
         }
     }
 
@@ -1976,20 +2007,29 @@ impl PartitionScene {
         self.terrain_bytes
     }
 
-    fn remove_instance(&mut self, entity: Entity) {
+    fn remove_instance(&mut self, entity: Entity) -> bool {
         if let Some(entry) = self.instance_vertices.remove(&entity) {
             self.instance_bytes -= std::mem::size_of_val(entry.vertices.as_slice());
+            true
+        } else {
+            false
         }
     }
 
     fn trim_instances(&mut self, target: usize) {
-        while self.instance_bytes > target {
-            let Some((&entity, _)) =
-                self.instance_vertices.iter().min_by_key(|(entity, entry)| (entry.last_used, entity.0))
-            else {
+        if self.instance_bytes <= target {
+            return;
+        }
+        let mut victims: Vec<_> =
+            self.instance_vertices.iter().map(|(&entity, entry)| (entry.last_used, entity.0, entity)).collect();
+        victims.sort_unstable_by_key(|&(last_used, id, _)| (last_used, id));
+        for (_, _, entity) in victims {
+            if self.instance_bytes <= target {
                 break;
-            };
-            self.remove_instance(entity);
+            }
+            if self.remove_instance(entity) {
+                self.instance_evictions = self.instance_evictions.saturating_add(1);
+            }
         }
     }
 

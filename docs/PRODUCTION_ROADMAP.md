@@ -862,6 +862,8 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [x] Streamed mesh CPU cache memory telemetry
 - [x] Budgeted decoded mesh CPU cache residency
 - [x] Streamed mesh cache eviction telemetry
+- [x] Batch LRU victim selection for scene CPU caches
+- [x] LRU eviction counters for all scene CPU caches
 - [x] Aggregate partition scene CPU memory snapshot
 - [x] Opaque mesh section frustum culling
 - [x] Sun shadow mesh section frustum culling

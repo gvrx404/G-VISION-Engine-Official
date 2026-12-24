@@ -157,27 +157,27 @@ This combines partition IO, terrain activation, native collision installation,
 ray queries, forward rendering and GPU synchronization in a 4×4 region scene.
 Pass `-- --mesh-cache-budget BYTES` to cap retained decoded mesh CPU payload.
 Pass `-- --background-decode` to enable bounded worker decoding.
+The integrated workload includes 16 instances of the embedded-texture glTF mesh.
 The first five of 80 frames are warmup. Wall timing includes the update and
 synchronized render. Process working set is sampled after each frame on Windows
 and RSS on Linux. Other platforms report no process-memory value. The sampled
 peak excludes GPU VRAM and does not capture allocations between samples.
 
 The [local RTX 3050 release result](../benchmarks/results/integrated-world-rtx3050.json)
-recorded p95 0.852 ms, 79 collision hits and 16 streamed mesh instances.
-Tracked scene CPU payload peaked at 2,589,120 bytes: 959,112 bytes of
-terrain geometry, 1,679,456 bytes of upload snapshots, 1,984 bytes of decoded
-mesh cache and 30,720 bytes of transformed instance cache. Sampled process
-memory peaked at 132,894,720 bytes.
-A 1,024-byte cache budget evicted the 1,984-byte mesh after upload, leaving
-zero decoded mesh-cache bytes, 20 LRU evictions and 20 uploads across
-21 scene rebuilds.
-This exposes the memory versus reload tradeoff. Background decoding peaked at
-one pending mesh, deferred none and uploaded once over 22 scene rebuilds.
-Decoded staging payload sampled at zero bytes. Wall p95 was 1.178 ms.
-With a zero-byte cache budget, background mode uploaded 16 times with 16
-LRU evictions, peaked at one pending and one deferred decode, and measured
-1.509 ms wall p95. These are small smoke workloads; a paced 16 km integrated
-run and production memory limits remain to be validated.
+recorded p95 1.004 ms, 79 collision hits, and 16 streamed instances of an
+embedded-texture glTF mesh. Tracked scene CPU payload peaked at 2,188,168
+bytes: 959,112 bytes of terrain geometry, 1,298,528 bytes of upload snapshots,
+776 bytes of decoded mesh cache and 7,680 bytes of transformed instance cache.
+Sampled process memory peaked at 132,726,784 bytes.
+A 512-byte cache budget evicted the 776-byte mesh after upload, leaving zero
+decoded mesh-cache bytes, 20 LRU evictions and 20 uploads across 21 scene
+rebuilds. Background decoding peaked at one pending mesh, deferred none and
+uploaded once over 22 scene rebuilds. Decoded staging payload sampled at zero
+bytes. With a zero-byte cache budget, background mode uploaded 16 times with
+16 LRU evictions, peaked at one pending and one deferred decode. Wall p95 was
+1.341 ms with no mesh-cache limit and 1.342 ms with a zero-byte limit.
+These are small smoke workloads; a paced 16 km integrated run and production
+memory limits remain to be validated.
 
 ### Integrated 16 km traversal
 
