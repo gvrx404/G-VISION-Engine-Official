@@ -1827,7 +1827,7 @@ impl eframe::App for Studio {
                             Ok(()) => {
                                 self.saved_scene = Some(self.scene_document());
                                 self.pending_scene_load = None;
-                                "Saved studio-scene.gvscene".into()
+                                format!("Saved {}", self.project_scene_path().display())
                             }
                             Err(e) => e.to_string(),
                         };
