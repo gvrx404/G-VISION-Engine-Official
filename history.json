@@ -25,14 +25,14 @@
       "total": 166
     },
     "production": {
-      "done": 130,
+      "done": 132,
       "partial": 68,
-      "total": 1215
+      "total": 1217
     },
     "overall": {
-      "done": 279,
+      "done": 281,
       "partial": 82,
-      "total": 1381
+      "total": 1383
     }
   }
 ]
