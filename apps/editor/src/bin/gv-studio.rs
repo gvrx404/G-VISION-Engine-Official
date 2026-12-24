@@ -1552,6 +1552,24 @@ fn selection_frame(bounds: impl Iterator<Item = Transform>, aspect: f32) -> Opti
     Some(((min + max) * 0.5, distance))
 }
 
+fn projected_bounds_overlap(bounds: Transform, selection: Rect, project: impl Fn(Vec3) -> Pos2) -> bool {
+    let mut min = Pos2::new(f32::INFINITY, f32::INFINITY);
+    let mut max = Pos2::new(f32::NEG_INFINITY, f32::NEG_INFINITY);
+    for bits in 0..8 {
+        let local = Vec3::new(
+            if bits & 1 == 0 { -0.5 } else { 0.5 },
+            if bits & 2 == 0 { -0.5 } else { 0.5 },
+            if bits & 4 == 0 { -0.5 } else { 0.5 },
+        ) * bounds.scale;
+        let point = project(bounds.position + bounds.rotation * local);
+        min.x = min.x.min(point.x);
+        min.y = min.y.min(point.y);
+        max.x = max.x.max(point.x);
+        max.y = max.y.max(point.y);
+    }
+    Rect::from_min_max(min, max).intersects(selection)
+}
+
 fn can_parent(objects: &[Object], child: usize, parent: Option<uuid::Uuid>) -> bool {
     let mut cursor = parent;
     for _ in 0..=objects.len() {
@@ -2712,7 +2730,6 @@ impl eframe::App for Studio {
                 }
             }
             let transforms = world_transforms(&self.objects).unwrap_or_else(|| transforms.clone());
-            let positions: Vec<_> = transforms.iter().map(|t| t.position).collect();
             self.meshes.update(&self.objects, &transforms);
             let bounds: Vec<_> = self
                 .objects
@@ -2825,7 +2842,7 @@ impl eframe::App for Studio {
             p.text(
                 navigation_hint.left_center() + vec2(7., 0.),
                 Align2::LEFT_TOP,
-                "WASD move · Q/E lower/raise · Shift fast · F frame · mouse drag orbit · wheel zoom",
+                "WASD move · Q/E lower/raise · Shift fast · RMB look · MMB pan · F frame · wheel zoom",
                 FontId::proportional(12.),
                 Color32::from_gray(190),
             );
@@ -2835,10 +2852,10 @@ impl eframe::App for Studio {
                     p.rect_filled(rect, 0., Color32::from_rgba_unmultiplied(80, 160, 255, 35));
                     p.rect_stroke(rect, 0., Stroke::new(1.0_f32, Color32::LIGHT_BLUE), StrokeKind::Inside);
                     if r.drag_stopped() {
-                        let selected: Vec<_> = positions
+                        let selected: Vec<_> = bounds
                             .iter()
                             .enumerate()
-                            .filter_map(|(i, &position)| rect.contains(project(position)).then_some(i))
+                            .filter_map(|(i, &bound)| projected_bounds_overlap(bound, rect, project).then_some(i))
                             .collect();
                         if let Some(&primary) = selected.first() {
                             self.select_object(primary, false);
@@ -3142,6 +3159,14 @@ mod tests {
         assert_eq!(center, Vec3::X * 2.);
         assert!(narrow > wide);
         assert!(selection_frame(std::iter::empty(), 1.).is_none());
+    }
+
+    #[test]
+    fn marquee_selects_projected_bounds_even_when_origin_is_outside() {
+        let bounds = Transform { position: Vec3::ZERO, scale: Vec3::splat(10.), rotation: Quat::IDENTITY };
+        let project = |point: Vec3| pos2(point.x, point.y);
+        assert!(projected_bounds_overlap(bounds, Rect::from_min_max(pos2(4., 4.), pos2(6., 6.)), project));
+        assert!(!projected_bounds_overlap(bounds, Rect::from_min_max(pos2(8., 8.), pos2(9., 9.)), project));
     }
 
     fn object(position: Vec3, parent: Option<uuid::Uuid>) -> Object {
