@@ -1986,7 +1986,7 @@ impl eframe::App for Studio {
                             restored = true;
                         }
                     }
-                    if ui.add_enabled(self.objects.len() < 4096, Button::new("+ Cube")).clicked()
+                    if ui.add_enabled(self.objects.len() < 4096 && !self.playing, Button::new("+ Cube")).clicked()
                         || self.take_palette_command(StudioCommand::AddCube)
                     {
                         self.extra_selection.clear();
@@ -2004,7 +2004,7 @@ impl eframe::App for Studio {
                             size: Vec3::ONE,
                         });
                     }
-                    if ui.add_enabled(self.objects.len() < 4096, Button::new("+ Ground")).clicked()
+                    if ui.add_enabled(self.objects.len() < 4096 && !self.playing, Button::new("+ Ground")).clicked()
                         || self.take_palette_command(StudioCommand::AddGround)
                     {
                         self.extra_selection.clear();
