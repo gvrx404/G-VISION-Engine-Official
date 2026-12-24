@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "04f8d80",
+      "subject": "Keep viewport navigation overlay visible and add frame shortcut",
+      "date": "2026-12-24T09:52:26+05:30"
+    },
+    {
       "hash": "68ba1aa",
       "subject": "Render viewport navigation hints above scene backdrop",
       "date": "2026-12-24T09:51:40+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "41f88d4",
       "subject": "Track unsaved Studio scenes and restore lighting after Play",
       "date": "2026-12-24T06:03:06+05:30"
-    },
-    {
-      "hash": "6246d07",
-      "subject": "Open Studio projects at startup and accept Windows descriptor line endings",
-      "date": "2026-12-24T05:59:55+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "68ba1aa"
+  "head": "04f8d80"
 }
