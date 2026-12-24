@@ -12,6 +12,8 @@ mod studio_audio;
 mod studio_gpu;
 #[path = "../studio_mesh.rs"]
 mod studio_mesh;
+#[path = "../studio_project.rs"]
+mod studio_project;
 #[path = "../studio_terrain.rs"]
 mod studio_terrain;
 use studio_mesh::valid_mesh_name;
@@ -354,7 +356,14 @@ struct PlaySnapshot {
     distance: f32,
 }
 
+struct ProjectDialog {
+    path: String,
+    create: bool,
+}
+
 struct Studio {
+    project: Option<std::path::PathBuf>,
+    project_dialog: Option<ProjectDialog>,
     palette_open: bool,
     palette_query: String,
     palette_command: Option<StudioCommand>,
@@ -414,6 +423,86 @@ struct Studio {
 }
 
 impl Studio {
+    fn project_scene_path(&self) -> std::path::PathBuf {
+        self.project.as_deref().map(studio_project::scene_path).unwrap_or_else(|| "studio-scene.gvscene".into())
+    }
+
+    fn project_dialog(&mut self, ctx: &Context) {
+        let Some(mut dialog) = self.project_dialog.take() else { return };
+        let mut submit = false;
+        let mut close = false;
+        Window::new(if dialog.create { "New project" } else { "Open project" })
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.label("Project folder");
+                ui.text_edit_singleline(&mut dialog.path);
+                ui.horizontal(|ui| {
+                    submit = ui.button(if dialog.create { "Create" } else { "Open" }).clicked();
+                    close = ui.button("Cancel").clicked();
+                });
+            });
+        if submit {
+            let path = std::path::Path::new(&dialog.path);
+            let result = if dialog.create {
+                let scene = encode_scene_document(
+                    &[Object {
+                        id: uuid::Uuid::new_v4(),
+                        parent: None,
+                        name: "Cube".into(),
+                        position: Vec3::Y * 2.,
+                        size: Vec3::ONE,
+                        rotation: Quat::IDENTITY,
+                        mesh: None,
+                        material: DEFAULT_MATERIAL,
+                        pbr_override: None,
+                        dynamic_body: true,
+                    }],
+                    SunSettings::default(),
+                    PointSettings::default(),
+                    SpotSettings::default(),
+                );
+                studio_project::create(path, &scene)
+            } else {
+                studio_project::open(path)
+            }
+            .and_then(|root| {
+                let scene = load_scene_at(&studio_project::scene_path(&root)).map_err(|error| error.to_string())?;
+                Ok((root, scene))
+            });
+            match result {
+                Ok((root, scene)) => {
+                    if let Err(error) = std::env::set_current_dir(&root) {
+                        self.status = error.to_string();
+                        self.project_dialog = Some(dialog);
+                        return;
+                    }
+                    self.project = Some(root);
+                    self.objects = scene.objects;
+                    self.sun = scene.sun;
+                    self.point = scene.point;
+                    self.spot = scene.spot;
+                    self.selected = 0;
+                    self.extra_selection.clear();
+                    self.undo.clear();
+                    self.redo.clear();
+                    self.meshes = studio_mesh::MeshLibrary::default();
+                    self.asset_index = studio_mesh::AssetIndex::default();
+                    self.asset_index.refresh();
+                    self.uploaded_mesh_revision = None;
+                    self.frame_selection = true;
+                    self.status = "Project opened".into();
+                }
+                Err(error) => {
+                    self.status = error;
+                    self.project_dialog = Some(dialog);
+                }
+            }
+        } else if !close {
+            self.project_dialog = Some(dialog);
+        }
+    }
+
     fn apply_quality(&mut self, quality: StudioQuality) {
         self.render_quality = quality;
         self.status = match quality.save() {
@@ -763,10 +852,6 @@ fn encode_scene_document(objects: &[Object], sun: SunSettings, point: PointSetti
     data
 }
 
-fn save_scene(objects: &[Object], sun: SunSettings, point: PointSettings, spot: SpotSettings) -> std::io::Result<()> {
-    save_scene_at(objects, sun, point, spot, std::path::Path::new("studio-scene.gvscene"))
-}
-
 const MAX_SCENE_BYTES: u64 = 1_000_000;
 
 fn save_scene_at(
@@ -795,10 +880,6 @@ fn save_scene_at(
         let _ = std::fs::remove_file(&temp);
     }
     result
-}
-
-fn load_scene() -> std::io::Result<SceneDocument> {
-    load_scene_at(std::path::Path::new("studio-scene.gvscene"))
 }
 
 fn load_scene_at(path: &std::path::Path) -> std::io::Result<SceneDocument> {
@@ -1445,9 +1526,16 @@ impl eframe::App for Studio {
             }
         }
         self.command_palette(&ctx);
+        self.project_dialog(&ctx);
         Panel::top("tools").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("G-VISION   /   Studio");
+                if ui.add_enabled(!self.playing, Button::new("New project")).clicked() {
+                    self.project_dialog = Some(ProjectDialog { path: String::new(), create: true });
+                }
+                if ui.add_enabled(!self.playing, Button::new("Open project")).clicked() {
+                    self.project_dialog = Some(ProjectDialog { path: String::new(), create: false });
+                }
                 if ui.button("Commands (Ctrl+P)").clicked() {
                     self.palette_open = !self.palette_open;
                     self.palette_query.clear();
@@ -1575,15 +1663,17 @@ impl eframe::App for Studio {
                 if ui.add_enabled(!self.playing, Button::new("Save")).clicked()
                     || self.take_palette_command(StudioCommand::Save)
                 {
-                    self.status = match save_scene(&self.objects, self.sun, self.point, self.spot) {
-                        Ok(()) => "Saved studio-scene.gvscene".into(),
-                        Err(e) => e.to_string(),
-                    };
+                    self.status =
+                        match save_scene_at(&self.objects, self.sun, self.point, self.spot, &self.project_scene_path())
+                        {
+                            Ok(()) => "Saved studio-scene.gvscene".into(),
+                            Err(e) => e.to_string(),
+                        };
                 }
                 if ui.add_enabled(!self.playing, Button::new("Load")).clicked()
                     || self.take_palette_command(StudioCommand::Load)
                 {
-                    match load_scene() {
+                    match load_scene_at(&self.project_scene_path()) {
                         Ok(scene) => {
                             self.objects = scene.objects;
                             self.sun = scene.sun;
@@ -1711,6 +1801,9 @@ impl eframe::App for Studio {
                         self.selected = self.selected.min(self.objects.len() - 1);
                     }
                 });
+                if let Some(root) = &self.project {
+                    ui.label(root.file_name().unwrap_or_default().to_string_lossy());
+                }
                 ui.label(&self.status);
             });
         });
@@ -2537,6 +2630,8 @@ impl eframe::App for Studio {
 
 fn main() -> eframe::Result {
     let app = Studio {
+        project: None,
+        project_dialog: None,
         palette_open: false,
         palette_query: String::new(),
         palette_command: None,
@@ -2802,6 +2897,24 @@ mod tests {
         runtime = authored.clone();
         assert_eq!(runtime, decode_scene_document(&encoded).unwrap().objects);
         assert!(decode_scene_document(&encoded.replace(" 1\n", " 2\n")).is_err());
+    }
+
+    #[test]
+    fn project_scene_round_trip_preserves_authored_physics() {
+        let root = std::env::temp_dir().join(format!("gv-studio-project-{}", uuid::Uuid::new_v4()));
+        let mut cube = object(Vec3::new(1., 4., 2.), None);
+        cube.dynamic_body = false;
+        let authored = vec![cube];
+        let scene =
+            encode_scene_document(&authored, SunSettings::default(), PointSettings::default(), SpotSettings::default());
+        studio_project::create(&root, &scene).unwrap();
+        let opened = studio_project::open(&root).unwrap();
+        let path = studio_project::scene_path(&opened);
+        assert_eq!(load_scene_at(&path).unwrap().objects, authored);
+        save_scene_at(&authored, SunSettings::default(), PointSettings::default(), SpotSettings::default(), &path)
+            .unwrap();
+        assert_eq!(load_scene_at(&path).unwrap().objects, authored);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

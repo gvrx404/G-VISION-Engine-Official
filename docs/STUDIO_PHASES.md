@@ -7,6 +7,7 @@
 - Play/Stop with native Jolt boxes and static mesh colliders.
 - Authored static or dynamic primitive rigid bodies persist in GVSC18 scenes. The default Play path uses box collision and the native path uses Jolt.
 - Play, Pause, Resume, Step and Stop operate on the simulation clock. Stop restores authored objects, selection and the editor camera from the start of the session.
+- New Project creates a versioned project descriptor, starter scene and asset directories. Open Project loads the saved scene and switches the active asset library. Enter a folder path in the project dialog.
 - Parent-child transforms, reparenting and cycle validation.
 - Multi-selection, marquee selection, undo/redo, move/scale/rotation gizmos and snapping.
 - GPU viewport for oriented cubes, imported meshes and a grid.
@@ -20,7 +21,7 @@
 
 ## Current limits
 
-The GPU viewport shares the UI device and displays the render texture directly. It falls back to the projected viewport on GPU errors. Scale edits act on each selected object's local axes. Parent transforms use composed position, quaternion and component-wise scale. Imported meshes are static during Play. The default physics path approximates their collision with an object-sized box. Play input and a runtime camera are still being integrated.
+The GPU viewport shares the UI device and displays the render texture directly. It falls back to the projected viewport on GPU errors. Scale edits act on each selected object's local axes. Parent transforms use composed position, quaternion and component-wise scale. Imported meshes are static during Play. The default physics path approximates their collision with an object-sized box. Project switching changes Studio's working directory so the current asset library and scene paths resolve inside the project. Play input and a runtime camera are still being integrated.
 
 ## Next phases
 
