@@ -516,6 +516,7 @@ impl Studio {
                 #[cfg(feature = "native")]
                 {
                     self.terrain_route = None;
+                    self.route_endpoints = [glam::UVec2::splat(2), glam::UVec2::splat(29)];
                 }
                 self.status = format!("Loaded {}", path.display());
             }
@@ -557,6 +558,7 @@ impl Studio {
         #[cfg(feature = "native")]
         {
             self.terrain_route = None;
+            self.route_endpoints = [glam::UVec2::splat(2), glam::UVec2::splat(29)];
         }
         self.frame_selection = true;
         self.cached_scene_dirty = true;
