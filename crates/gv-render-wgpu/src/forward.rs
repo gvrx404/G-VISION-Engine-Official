@@ -307,7 +307,7 @@ struct MeshBatchDraw {
     transparent: bool,
     vertex_range: std::ops::Range<usize>,
     color: BindGroup,
-    transparent_color: BindGroup,
+    transparent_color: Option<BindGroup>,
     shadow: BindGroup,
 }
 
@@ -3436,7 +3436,7 @@ impl ForwardRenderer {
             return Err(GpuError::Frame("mesh draw ranges do not cover all indices"));
         }
         let current_positions: Vec<_> = vertices.iter().map(|v| v.position).collect();
-        let mut material_bindings: std::collections::HashMap<[usize; 5], MeshBatchDraw> =
+        let mut material_bindings: std::collections::HashMap<[usize; 6], MeshBatchDraw> =
             std::collections::HashMap::new();
         let draws = draws
             .into_iter()
@@ -3477,6 +3477,7 @@ impl ForwardRenderer {
                     &draw.ambient_occlusion,
                 ]
                 .map(|texture| texture.as_ref().map_or(0, |t| std::sync::Arc::as_ptr(&t.identity) as usize));
+                let key = [key[0], key[1], key[2], key[3], key[4], usize::from(transparent)];
                 let mut batch = if let Some(template) = material_bindings.get(&key) {
                     let mut batch = template.clone();
                     batch.indices = draw.indices;
@@ -3887,22 +3888,26 @@ impl ForwardRenderer {
                 BindGroupEntry { binding: 9, resource: BindingResource::Sampler(&ao.sampler) },
             ],
         });
-        let transparent_color = device.create_bind_group(&BindGroupDescriptor {
-            label: Some("transparent mesh material"),
-            layout: &self.transparent_mesh.get_bind_group_layout(2),
-            entries: &[
-                BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&base.view) },
-                BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&base.sampler) },
-                BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&mr.view) },
-                BindGroupEntry { binding: 3, resource: BindingResource::Sampler(&mr.sampler) },
-                BindGroupEntry { binding: 4, resource: BindingResource::TextureView(&emissive.view) },
-                BindGroupEntry { binding: 5, resource: BindingResource::Sampler(&emissive.sampler) },
-                BindGroupEntry { binding: 6, resource: BindingResource::TextureView(&normal.view) },
-                BindGroupEntry { binding: 7, resource: BindingResource::Sampler(&normal.sampler) },
-                BindGroupEntry { binding: 8, resource: BindingResource::TextureView(&ao.view) },
-                BindGroupEntry { binding: 9, resource: BindingResource::Sampler(&ao.sampler) },
-            ],
-        });
+        let transparent_color = if draw.alpha_mode == AlphaMode::Blend {
+            Some(device.create_bind_group(&BindGroupDescriptor {
+                label: Some("transparent mesh material"),
+                layout: &self.transparent_mesh.get_bind_group_layout(2),
+                entries: &[
+                    BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&base.view) },
+                    BindGroupEntry { binding: 1, resource: BindingResource::Sampler(&base.sampler) },
+                    BindGroupEntry { binding: 2, resource: BindingResource::TextureView(&mr.view) },
+                    BindGroupEntry { binding: 3, resource: BindingResource::Sampler(&mr.sampler) },
+                    BindGroupEntry { binding: 4, resource: BindingResource::TextureView(&emissive.view) },
+                    BindGroupEntry { binding: 5, resource: BindingResource::Sampler(&emissive.sampler) },
+                    BindGroupEntry { binding: 6, resource: BindingResource::TextureView(&normal.view) },
+                    BindGroupEntry { binding: 7, resource: BindingResource::Sampler(&normal.sampler) },
+                    BindGroupEntry { binding: 8, resource: BindingResource::TextureView(&ao.view) },
+                    BindGroupEntry { binding: 9, resource: BindingResource::Sampler(&ao.sampler) },
+                ],
+            }))
+        } else {
+            None
+        };
         let shadow = device.create_bind_group(&BindGroupDescriptor {
             label: Some("mesh alpha shadow"),
             layout: &self.mesh_shadow.get_bind_group_layout(2),
@@ -4620,7 +4625,11 @@ impl RenderBackend for Frame<'_> {
                             pass.set_index_buffer(batch.indices.slice(..), IndexFormat::Uint32);
                             for &index in &batch.transparent_order {
                                 let draw = &batch.draws[index];
-                                pass.set_bind_group(2, &draw.transparent_color, &[]);
+                                let transparent_color = draw
+                                    .transparent_color
+                                    .as_ref()
+                                    .ok_or(GpuError::Frame("transparent draw has no material binding"))?;
+                                pass.set_bind_group(2, transparent_color, &[]);
                                 pass.draw_indexed(draw.indices.clone(), 0, draw.material_id..draw.material_id + 1);
                             }
                         }
@@ -6294,6 +6303,8 @@ mod frustum_tests {
             (draw(6..9, AlphaMode::Blend), 0),
         ];
         renderer.upload_indexed_mesh_draws(&vertices, &indices, draws).unwrap();
+        assert!(renderer.mesh_buffers.as_ref().unwrap().draws[0].transparent_color.is_none());
+        assert!(renderer.mesh_buffers.as_ref().unwrap().draws[2].transparent_color.is_some());
         let old_vertex = renderer.mesh_buffers.as_ref().unwrap().vertices.clone();
         let old_index = renderer.mesh_buffers.as_ref().unwrap().indices.clone();
         renderer
