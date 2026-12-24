@@ -3075,6 +3075,21 @@ mod tests {
 
     #[cfg(not(feature = "native"))]
     #[test]
+    fn starter_project_cube_lands_on_its_ground() {
+        let mut objects = starter_scene_objects();
+        let mut physics = scene_box_world(&objects).unwrap();
+        for _ in 0..256 {
+            assert!(physics.step(1. / 128.));
+        }
+        let positions: Vec<_> = physics.bodies().iter().map(|body| body.position).collect();
+        let rotations = vec![Quat::IDENTITY; objects.len()];
+        set_world_poses(&mut objects, &positions, &rotations);
+        assert_eq!(objects[0].position.y, -0.25);
+        assert!((objects[1].position.y - 0.5).abs() < 0.05);
+    }
+
+    #[cfg(not(feature = "native"))]
+    #[test]
     fn authored_static_ground_and_dynamic_cube_play_and_restore() {
         let mut ground = object(Vec3::new(0., -0.25, 0.), None);
         ground.name = "Ground".into();
