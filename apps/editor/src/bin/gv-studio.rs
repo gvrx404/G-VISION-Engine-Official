@@ -395,6 +395,11 @@ struct ProjectDialog {
     create: bool,
 }
 
+enum PendingSceneChange {
+    Load(std::path::PathBuf),
+    New,
+}
+
 fn normalize_project_path(input: &str) -> &str {
     input.trim().trim_matches('"').trim()
 }
@@ -402,7 +407,7 @@ fn normalize_project_path(input: &str) -> &str {
 struct Studio {
     project: Option<std::path::PathBuf>,
     project_dialog: Option<ProjectDialog>,
-    pending_scene_load: Option<std::path::PathBuf>,
+    pending_scene_change: Option<PendingSceneChange>,
     saved_scene: Option<SceneDocument>,
     cached_scene_dirty: bool,
     last_scene_dirty_check: std::time::Instant,
@@ -518,31 +523,81 @@ impl Studio {
         if self.terrain_brush.is_some() {
             self.status = "Close the terrain brush before loading a scene".into();
         } else if self.scene_is_dirty() {
-            self.pending_scene_load = Some(path);
+            self.pending_scene_change = Some(PendingSceneChange::Load(path));
         } else {
             self.load_scene_from(&path);
         }
     }
 
+    fn request_new_scene(&mut self) {
+        if self.terrain_brush.is_some() {
+            self.status = "Close the terrain brush before creating a scene".into();
+        } else if self.scene_is_dirty() {
+            self.pending_scene_change = Some(PendingSceneChange::New);
+        } else {
+            self.create_starter_scene();
+        }
+    }
+
+    fn create_starter_scene(&mut self) {
+        self.objects = starter_scene_objects();
+        self.sun = SunSettings::default();
+        self.point = PointSettings::default();
+        self.spot = SpotSettings::default();
+        self.selected = 1;
+        self.extra_selection.clear();
+        self.undo.clear();
+        self.redo.clear();
+        self.meshes.refresh();
+        self.uploaded_mesh_revision = None;
+        #[cfg(feature = "native")]
+        {
+            self.terrain_route = None;
+        }
+        self.frame_selection = true;
+        self.cached_scene_dirty = true;
+        self.status = "New scene created · Save to keep it".into();
+    }
+
     fn scene_load_dialog(&mut self, ctx: &Context) {
-        let Some(path) = self.pending_scene_load.take() else { return };
+        let Some(change) = self.pending_scene_change.take() else { return };
         if self.playing {
             return;
         }
+        let description = match &change {
+            PendingSceneChange::Load(path) => format!("Load {}?", path.display()),
+            PendingSceneChange::New => "Create a new starter scene?".into(),
+        };
         let mut discard = false;
         let mut cancel = false;
-        Window::new("Discard scene changes?").collapsible(false).resizable(false).show(ctx, |ui| {
+        Window::new(if matches!(&change, PendingSceneChange::New) {
+            "Discard scene changes?"
+        } else {
+            "Load another scene?"
+        })
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
             ui.label("The current scene has unsaved changes.");
-            ui.label(format!("Load {}?", path.display()));
+            ui.label(description);
             ui.horizontal(|ui| {
-                discard = ui.button("Discard changes and load").clicked();
+                discard = ui
+                    .button(if matches!(&change, PendingSceneChange::New) {
+                        "Discard changes and create"
+                    } else {
+                        "Discard changes and load"
+                    })
+                    .clicked();
                 cancel = ui.button("Cancel").clicked();
             });
         });
         if discard {
-            self.load_scene_from(&path);
+            match change {
+                PendingSceneChange::Load(path) => self.load_scene_from(&path),
+                PendingSceneChange::New => self.create_starter_scene(),
+            }
         } else if !cancel {
-            self.pending_scene_load = Some(path);
+            self.pending_scene_change = Some(change);
         }
     }
 
@@ -571,7 +626,7 @@ impl Studio {
         self.meshes = studio_mesh::MeshLibrary::default();
         self.asset_index = studio_mesh::AssetIndex::default();
         self.asset_index.refresh();
-        self.pending_scene_load = None;
+        self.pending_scene_change = None;
         self.asset_name.clear();
         self.asset_filter.clear();
         self.assets_open = false;
@@ -1718,6 +1773,9 @@ impl eframe::App for Studio {
                     self.palette_open = !self.palette_open;
                     self.palette_query.clear();
                 }
+                if ui.add_enabled(!self.playing, Button::new("New scene")).clicked() {
+                    self.request_new_scene();
+                }
                 ui.menu_button("Settings", |ui| {
                     ui.label("Viewport render resolution");
                     for preset in RenderResolution::ALL {
@@ -1857,7 +1915,7 @@ impl eframe::App for Studio {
                             Ok(()) => {
                                 self.saved_scene = Some(self.scene_document());
                                 self.cached_scene_dirty = false;
-                                self.pending_scene_load = None;
+                                self.pending_scene_change = None;
                                 format!("Saved {}", self.project_scene_path().display())
                             }
                             Err(e) => e.to_string(),
@@ -2844,7 +2902,7 @@ fn main() -> eframe::Result {
     let app = Studio {
         project: None,
         project_dialog: None,
-        pending_scene_load: None,
+        pending_scene_change: None,
         saved_scene: None,
         cached_scene_dirty: false,
         last_scene_dirty_check: std::time::Instant::now(),
