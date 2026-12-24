@@ -4,6 +4,20 @@ This is a planning inventory, not a promise of commercial engine parity. Each ch
 Prototype milestones are tracked separately in [the milestone manifest](../tools/progress/milestones.json).
 Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). A checked box requires implementation and verification.
 
+## Engine direction: large-scale open worlds
+
+G-VISION is being built first as a runtime for expansive, continuously traversable worlds. Subsystems and editor tools should support that runtime goal: loading and releasing world cells predictably, keeping traversal ready, rendering large terrain and vegetation populations, and staying within explicit frame-time and memory budgets.
+
+Development priority is:
+
+1. Make cell streaming observable and dependable under asynchronous IO, cancellation, failure, and memory pressure.
+2. Preserve stable world coordinates and entity identity while cells load, unload, save, and reload.
+3. Connect terrain, water, vegetation, collision, navigation, and assets to the same cell lifecycle and work budgets.
+4. Scale visibility, level of detail, material residency, and lighting with distance and available hardware.
+5. Verify the integrated runtime with repeatable multi-cell traversal and memory/frame-time stress workloads.
+
+Studio work is prioritized when it authors, inspects, or debugs these runtime systems. Roadmap completion is measured by integrated behavior and workload evidence, not by the number of isolated feature boxes marked complete.
+
 ## Animation / Characters
 
 - [ ] Character rig profiles
