@@ -2220,6 +2220,21 @@
   },
   "commits": [
     {
+      "hash": "c002a80",
+      "subject": "Document transparent glTF import boundary",
+      "date": "2026-12-24T10:46:33+05:30"
+    },
+    {
+      "hash": "ac8889a",
+      "subject": "Validate mesh imports without overwriting assets",
+      "date": "2026-12-24T10:43:33+05:30"
+    },
+    {
+      "hash": "a486a34",
+      "subject": "Add file path import to asset browser",
+      "date": "2026-12-24T10:42:28+05:30"
+    },
+    {
       "hash": "7392da9",
       "subject": "Make shift marquee selection additive",
       "date": "2026-12-24T10:40:43+05:30"
@@ -2243,21 +2258,6 @@
       "hash": "665a2d5",
       "subject": "Add frame all camera navigation",
       "date": "2026-12-24T10:31:58+05:30"
-    },
-    {
-      "hash": "11573b5",
-      "subject": "Clear multi-selection with Escape",
-      "date": "2026-12-24T10:30:20+05:30"
-    },
-    {
-      "hash": "4635a2d",
-      "subject": "Respect text focus when opening command palette",
-      "date": "2026-12-24T10:29:04+05:30"
-    },
-    {
-      "hash": "2398fb3",
-      "subject": "Gate Studio shortcuts while dialogs are active",
-      "date": "2026-12-24T10:28:14+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "7392da9"
+  "head": "c002a80"
 }
