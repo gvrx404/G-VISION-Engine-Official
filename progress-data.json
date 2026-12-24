@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "e5e0248",
+      "subject": "Optimize open-world streaming and foliage updates",
+      "date": "2026-12-24T13:57:02+05:30"
+    },
+    {
       "hash": "a1af6ce",
       "subject": "Skip unchanged streamed foliage uploads",
       "date": "2026-12-24T12:56:22+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "4d914ed",
       "subject": "Reload mesh pipelines with scene shaders",
       "date": "2026-12-24T11:34:58+05:30"
-    },
-    {
-      "hash": "b6aef1f",
-      "subject": "Sort blended meshes by camera depth",
-      "date": "2026-12-24T11:30:19+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "a1af6ce"
+  "head": "e5e0248"
 }
