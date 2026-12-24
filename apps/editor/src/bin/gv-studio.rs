@@ -404,6 +404,8 @@ struct Studio {
     project_dialog: Option<ProjectDialog>,
     pending_scene_load: Option<std::path::PathBuf>,
     saved_scene: Option<SceneDocument>,
+    cached_scene_dirty: bool,
+    last_scene_dirty_check: std::time::Instant,
     palette_open: bool,
     palette_query: String,
     palette_command: Option<StudioCommand>,
@@ -501,6 +503,7 @@ impl Studio {
                 self.meshes.refresh();
                 self.uploaded_mesh_revision = None;
                 self.frame_selection = true;
+                self.cached_scene_dirty = self.scene_is_dirty();
                 #[cfg(feature = "native")]
                 {
                     self.terrain_route = None;
@@ -551,6 +554,7 @@ impl Studio {
         self.point = scene.point;
         self.spot = scene.spot;
         self.saved_scene = Some(self.scene_document());
+        self.cached_scene_dirty = false;
         self.selected = 0;
         self.extra_selection.clear();
         self.undo.clear();
@@ -1579,6 +1583,10 @@ impl eframe::App for Studio {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let now = std::time::Instant::now();
+        if now.duration_since(self.last_scene_dirty_check) >= std::time::Duration::from_millis(250) {
+            self.cached_scene_dirty = self.scene_is_dirty();
+            self.last_scene_dirty_check = now;
+        }
         for name in self.asset_index.poll_changed_meshes(now) {
             self.meshes.invalidate(&name);
         }
@@ -1840,6 +1848,7 @@ impl eframe::App for Studio {
                         {
                             Ok(()) => {
                                 self.saved_scene = Some(self.scene_document());
+                                self.cached_scene_dirty = false;
                                 self.pending_scene_load = None;
                                 format!("Saved {}", self.project_scene_path().display())
                             }
@@ -1969,7 +1978,7 @@ impl eframe::App for Studio {
                 if let Some(root) = &self.project {
                     ui.label(root.file_name().unwrap_or_default().to_string_lossy());
                 }
-                if self.scene_is_dirty() {
+                if self.cached_scene_dirty {
                     ui.label("Unsaved changes");
                 }
                 ui.label(&self.status);
@@ -2821,6 +2830,8 @@ fn main() -> eframe::Result {
         project_dialog: None,
         pending_scene_load: None,
         saved_scene: None,
+        cached_scene_dirty: false,
+        last_scene_dirty_check: std::time::Instant::now(),
         palette_open: false,
         palette_query: String::new(),
         palette_command: None,
