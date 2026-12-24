@@ -6,6 +6,7 @@
 - Scene save/load through GVSC17 with persistent object IDs, lighting and exposure settings and mesh material overrides; older scene versions remain readable.
 - Play/Stop with native Jolt boxes and static mesh colliders.
 - Authored static or dynamic primitive rigid bodies persist in GVSC18 scenes. The default Play path uses box collision and the native path uses Jolt.
+- Play, Pause, Resume, Step and Stop operate on the simulation clock. Stop restores authored objects, selection and the editor camera from the start of the session.
 - Parent-child transforms, reparenting and cycle validation.
 - Multi-selection, marquee selection, undo/redo, move/scale/rotation gizmos and snapping.
 - GPU viewport for oriented cubes, imported meshes and a grid.
@@ -19,7 +20,7 @@
 
 ## Current limits
 
-The GPU viewport shares the UI device and displays the render texture directly. It falls back to the projected viewport on GPU errors. Scale edits act on each selected object's local axes. Parent transforms use composed position, quaternion and component-wise scale. Imported meshes are static during Play. The default physics path approximates their collision with an object-sized box.
+The GPU viewport shares the UI device and displays the render texture directly. It falls back to the projected viewport on GPU errors. Scale edits act on each selected object's local axes. Parent transforms use composed position, quaternion and component-wise scale. Imported meshes are static during Play. The default physics path approximates their collision with an object-sized box. Play input and a runtime camera are still being integrated.
 
 ## Next phases
 

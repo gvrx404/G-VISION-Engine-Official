@@ -344,6 +344,16 @@ fn trim_history(undo: &mut Vec<Vec<Object>>, redo: &mut Vec<Vec<Object>>, max_en
     }
 }
 
+struct PlaySnapshot {
+    objects: Vec<Object>,
+    selected_id: uuid::Uuid,
+    extra_selection: std::collections::HashSet<uuid::Uuid>,
+    focus: Vec3,
+    yaw: f32,
+    pitch: f32,
+    distance: f32,
+}
+
 struct Studio {
     palette_open: bool,
     palette_query: String,
@@ -391,7 +401,9 @@ struct Studio {
     frame_selection: bool,
     smoke: bool,
     playing: bool,
-    snapshot: Option<Vec<Object>>,
+    snapshot: Option<PlaySnapshot>,
+    paused: bool,
+    step_requested: bool,
     status: String,
     last: std::time::Instant,
     #[cfg(feature = "native")]
@@ -1360,8 +1372,14 @@ impl eframe::App for Studio {
                 }
             }
         }
-        if self.playing {
-            let frame = self.clock.advance(std::time::Duration::from_secs_f32(dt));
+        if self.playing && (!self.paused || self.step_requested) {
+            let delta = if self.step_requested {
+                self.clock.state().fixed_delta
+            } else {
+                std::time::Duration::from_secs_f32(dt)
+            };
+            self.step_requested = false;
+            let frame = self.clock.advance(delta);
             #[cfg(feature = "native")]
             if let Some((physics, bodies)) = &mut self.physics {
                 for _ in 0..frame.fixed_steps {
@@ -1474,10 +1492,20 @@ impl eframe::App for Studio {
                         {
                             self.box_physics = None;
                         }
-                        if let Some(scene) = self.snapshot.take() {
-                            self.objects = scene
+                        if let Some(snapshot) = self.snapshot.take() {
+                            self.objects = snapshot.objects;
+                            self.selected =
+                                self.objects.iter().position(|object| object.id == snapshot.selected_id).unwrap_or(0);
+                            self.extra_selection = snapshot.extra_selection;
+                            self.focus = snapshot.focus;
+                            self.yaw = snapshot.yaw;
+                            self.pitch = snapshot.pitch;
+                            self.distance = snapshot.distance;
                         }
                         self.playing = false;
+                        self.paused = false;
+                        self.step_requested = false;
+                        self.status = "Stopped play session".into();
                     } else {
                         #[cfg(not(feature = "native"))]
                         {
@@ -1522,9 +1550,27 @@ impl eframe::App for Studio {
                             self.physics = world;
                         }
                         self.clock = gv_core::FixedClock::new(std::time::Duration::from_nanos(7_812_500), 8);
-                        self.snapshot = Some(self.objects.clone());
+                        self.snapshot = Some(PlaySnapshot {
+                            objects: self.objects.clone(),
+                            selected_id: self.objects[self.selected].id,
+                            extra_selection: self.extra_selection.clone(),
+                            focus: self.focus,
+                            yaw: self.yaw,
+                            pitch: self.pitch,
+                            distance: self.distance,
+                        });
                         self.playing = true;
+                        self.paused = false;
+                        self.step_requested = false;
+                        self.status = "Playing scene".into();
                     }
+                }
+                if ui.add_enabled(self.playing, Button::new(if self.paused { "Resume" } else { "Pause" })).clicked() {
+                    self.paused = !self.paused;
+                    self.status = if self.paused { "Simulation paused" } else { "Simulation resumed" }.into();
+                }
+                if ui.add_enabled(self.playing && self.paused, Button::new("Step")).clicked() {
+                    self.step_requested = true;
                 }
                 if ui.add_enabled(!self.playing, Button::new("Save")).clicked()
                     || self.take_palette_command(StudioCommand::Save)
@@ -2553,6 +2599,8 @@ fn main() -> eframe::Result {
         smoke: std::env::args().any(|s| s == "--smoke"),
         playing: false,
         snapshot: None,
+        paused: false,
+        step_requested: false,
         status: String::new(),
         last: std::time::Instant::now(),
         #[cfg(feature = "native")]
