@@ -1678,6 +1678,12 @@ impl eframe::App for Studio {
         Panel::top("tools").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("G-VISION   /   Studio");
+                if let Some(project) = &self.project {
+                    let name = project.file_name().and_then(|name| name.to_str()).unwrap_or("Project");
+                    ui.label(format!("Project: {name}")).on_hover_text(project.display().to_string());
+                } else {
+                    ui.label("Untitled scene");
+                }
                 if ui.add_enabled(!self.playing, Button::new("New project")).clicked() {
                     self.project_dialog = Some(ProjectDialog { path: String::new(), create: true });
                 }
