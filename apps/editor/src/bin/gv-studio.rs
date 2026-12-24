@@ -2371,13 +2371,6 @@ impl eframe::App for Studio {
                 let q = view.transform_point3(v);
                 r.rect.center() + vec2(q.x, -q.y) * (r.rect.height() / distance * 0.85)
             };
-            p.text(
-                r.rect.left_top() + vec2(12., 12.),
-                Align2::LEFT_TOP,
-                "WASD move · Q/E lower/raise · Shift fast · mouse drag orbit · wheel zoom",
-                FontId::proportional(12.),
-                Color32::from_gray(190),
-            );
             let transforms = world_transforms(&self.objects).unwrap();
             let positions: Vec<_> = transforms.iter().map(|t| t.position).collect();
             let origin = project(positions[self.selected]);
@@ -2481,6 +2474,13 @@ impl eframe::App for Studio {
                 self.snap_remainder = 0.;
             }
             p.rect_filled(r.rect, 0., Color32::from_rgb(27, 37, 48));
+            p.text(
+                r.rect.left_top() + vec2(12., 12.),
+                Align2::LEFT_TOP,
+                "WASD move · Q/E lower/raise · Shift fast · mouse drag orbit · wheel zoom",
+                FontId::proportional(12.),
+                Color32::from_gray(190),
+            );
             for i in -30..=30 {
                 let x = i as f32;
                 for (a, b) in [(Vec3::X, Vec3::Z), (Vec3::Z, Vec3::X)] {
