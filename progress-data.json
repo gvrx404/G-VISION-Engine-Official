@@ -2220,6 +2220,16 @@
   },
   "commits": [
     {
+      "hash": "3fabc3f",
+      "subject": "Show the active Studio project in the toolbar",
+      "date": "2026-12-24T10:01:47+05:30"
+    },
+    {
+      "hash": "d8d6ecc",
+      "subject": "Report the active scene path after saving",
+      "date": "2026-12-24T10:00:51+05:30"
+    },
+    {
       "hash": "4881d75",
       "subject": "Verify starter project ground supports the cube",
       "date": "2026-12-24T10:00:02+05:30"
@@ -2248,16 +2258,6 @@
       "hash": "f785665",
       "subject": "Use platform command modifier for scene shortcuts",
       "date": "2026-12-24T09:54:02+05:30"
-    },
-    {
-      "hash": "a5f2272",
-      "subject": "Add scene save and load keyboard shortcuts",
-      "date": "2026-12-24T09:53:36+05:30"
-    },
-    {
-      "hash": "04f8d80",
-      "subject": "Keep viewport navigation overlay visible and add frame shortcut",
-      "date": "2026-12-24T09:52:26+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "4881d75"
+  "head": "3fabc3f"
 }
