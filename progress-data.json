@@ -2220,6 +2220,31 @@
   },
   "commits": [
     {
+      "hash": "4881d75",
+      "subject": "Verify starter project ground supports the cube",
+      "date": "2026-12-24T10:00:02+05:30"
+    },
+    {
+      "hash": "aa3be60",
+      "subject": "Start new Studio projects with a static ground and cube",
+      "date": "2026-12-24T09:59:12+05:30"
+    },
+    {
+      "hash": "1bc9e51",
+      "subject": "Submit Studio project dialogs from keyboard",
+      "date": "2026-12-24T09:57:43+05:30"
+    },
+    {
+      "hash": "1ee42f9",
+      "subject": "Add contrast backing to viewport navigation hints",
+      "date": "2026-12-24T09:56:23+05:30"
+    },
+    {
+      "hash": "26eb39f",
+      "subject": "Use platform command modifier across Studio shortcuts",
+      "date": "2026-12-24T09:55:14+05:30"
+    },
+    {
       "hash": "f785665",
       "subject": "Use platform command modifier for scene shortcuts",
       "date": "2026-12-24T09:54:02+05:30"
@@ -2233,31 +2258,6 @@
       "hash": "04f8d80",
       "subject": "Keep viewport navigation overlay visible and add frame shortcut",
       "date": "2026-12-24T09:52:26+05:30"
-    },
-    {
-      "hash": "68ba1aa",
-      "subject": "Render viewport navigation hints above scene backdrop",
-      "date": "2026-12-24T09:51:40+05:30"
-    },
-    {
-      "hash": "3259382",
-      "subject": "Reset project scoped Studio tools on switch",
-      "date": "2026-12-24T09:50:11+05:30"
-    },
-    {
-      "hash": "e55dbfe",
-      "subject": "Add keyboard movement to the Studio viewport camera",
-      "date": "2026-12-24T09:48:55+05:30"
-    },
-    {
-      "hash": "d733444",
-      "subject": "Confirm scene replacement and reset edit history",
-      "date": "2026-12-24T06:09:18+05:30"
-    },
-    {
-      "hash": "07135c5",
-      "subject": "Create Studio projects atomically",
-      "date": "2026-12-24T06:06:43+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "f785665"
+  "head": "4881d75"
 }
