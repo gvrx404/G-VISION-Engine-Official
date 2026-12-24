@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="9146" viewBox="0 0 1000 9146" role="img" aria-label="G-VISION milestone progress"><rect width="1000" height="9146" rx="14" fill="#000000"/><g font-family="Segoe UI,Arial,sans-serif">
 <text x="28" y="34" fill="#a8a8a8" font-size="12" font-weight="700" text-anchor="start">G-VISION / ENGINE PROGRESS</text>
 <text x="28" y="72" fill="#ffffff" font-size="31" font-weight="700" text-anchor="start">Development status</text>
-<text x="972" y="72" fill="#ffffff" font-size="34" font-weight="700" text-anchor="end">20.6%</text>
+<text x="972" y="72" fill="#ffffff" font-size="34" font-weight="700" text-anchor="end">20.7%</text>
 <rect x="28" y="90" width="944" height="8" rx="4" fill="#292929"/>
-<rect x="28" y="90" width="194.5" height="8" rx="4" fill="#30c96b"/>
-<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">286/1388 complete · 82 partial · 1020 planned</text>
+<rect x="28" y="90" width="195.4" height="8" rx="4" fill="#30c96b"/>
+<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">287/1389 complete · 82 partial · 1020 planned</text>
 <text x="28" y="164" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Prototype milestones</text>
 <circle cx="720" cy="159" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="730" y="164" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Done</text>
@@ -484,7 +484,7 @@
 <text x="698" y="5467" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World streaming</text>
 <circle cx="686" cy="5491" r="4" fill="#101010" stroke="#666666" stroke-width="1"/>
 <text x="698" y="5495" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Release packaging</text>
-<text x="28" y="5604" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Production roadmap · 1222 deliverables</text>
+<text x="28" y="5604" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Production roadmap · 1223 deliverables</text>
 <rect x="28" y="5620" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="42" y="5640" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Rendering</text>
 <text x="42" y="5663" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">52/219 complete</text>
@@ -542,9 +542,9 @@
 <rect x="362" y="5894" width="0.0" height="4" rx="2" fill="#30c96b"/>
 <rect x="668" y="5842" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="682" y="5862" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Performance</text>
-<text x="682" y="5885" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">0/74 complete</text>
+<text x="682" y="5885" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">1/75 complete</text>
 <rect x="682" y="5894" width="276" height="4" rx="2" fill="#303030"/>
-<rect x="682" y="5894" width="0.0" height="4" rx="2" fill="#30c96b"/>
+<rect x="682" y="5894" width="3.7" height="4" rx="2" fill="#30c96b"/>
 <rect x="28" y="5916" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="42" y="5936" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Production</text>
 <text x="42" y="5959" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">7/149 complete</text>
@@ -1147,5 +1147,5 @@
 <circle cx="366" cy="9051" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="378" y="9055" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Procedural terrain detail</text>
 <text x="378" y="9071" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">texture in World View</text>
-<text x="28" y="9130" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision cf6e752 · Repository milestones</text>
+<text x="28" y="9130" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision cf6e7520 · Repository milestones</text>
 </g></svg>

@@ -65,7 +65,9 @@
     "peak_mesh_upload_payload_bytes_per_sync": 0,
     "peak_previous_scene_instances_bytes": 1280,
     "peak_scene_instance_scratch_bytes": 1280,
-    "scene_instance_scratch_budget_bytes": 1048576
+    "scene_instance_scratch_budget_bytes": 1048576,
+    "peak_attachment_pool_bytes": 786432,
+    "peak_tracked_gpu_bytes": 2097152
   },
   "background_decode_probe": {
     "instance_cache_budget_bytes": 67108864,
@@ -88,7 +90,9 @@
     "peak_mesh_upload_payload_bytes_per_sync": 616,
     "peak_previous_scene_instances_bytes": 1280,
     "peak_scene_instance_scratch_bytes": 1280,
-    "scene_instance_scratch_budget_bytes": 1048576
+    "scene_instance_scratch_budget_bytes": 1048576,
+    "peak_attachment_pool_bytes": 786432,
+    "peak_tracked_gpu_bytes": 2097152
   },
   "background_zero_budget_probe": {
     "mesh_cache_budget_bytes": 0,
@@ -112,7 +116,9 @@
     "peak_mesh_gpu_buffer_bytes": 1310720,
     "peak_previous_scene_instances_bytes": 1280,
     "peak_scene_instance_scratch_bytes": 1280,
-    "scene_instance_scratch_budget_bytes": 1048576
+    "scene_instance_scratch_budget_bytes": 1048576,
+    "peak_attachment_pool_bytes": 786432,
+    "peak_tracked_gpu_bytes": 2097152
   },
   "decode_staging_budget_probe": {
     "background_decode": true,
@@ -131,7 +137,9 @@
     "peak_mesh_gpu_buffer_bytes": 1310720,
     "peak_previous_scene_instances_bytes": 1280,
     "peak_scene_instance_scratch_bytes": 1280,
-    "scene_instance_scratch_budget_bytes": 1048576
+    "scene_instance_scratch_budget_bytes": 1048576,
+    "peak_attachment_pool_bytes": 786432,
+    "peak_tracked_gpu_bytes": 2097152
   },
   "mesh_variants": 1,
   "peak_mesh_gpu_buffer_bytes": 1310720,
@@ -154,7 +162,9 @@
     "peak_scene_instance_scratch_bytes": 1280,
     "decoded_mesh_staging_budget_bytes": null,
     "peak_scene_cpu_bytes": 2149624,
-    "scene_instance_scratch_budget_bytes": 1048576
+    "scene_instance_scratch_budget_bytes": 1048576,
+    "peak_attachment_pool_bytes": 786432,
+    "peak_tracked_gpu_bytes": 2097152
   },
   "mesh_upload_payload_budget_bytes": null,
   "peak_mesh_upload_payload_bytes_per_sync": 0,
@@ -170,11 +180,13 @@
     "mesh_uploads": 22,
     "scene_rebuilds": 38,
     "peak_scene_cpu_bytes": 2148848,
-    "peak_process_rss_bytes": 140390400,
-    "wall_p95_ms": 1.887,
+    "peak_process_rss_bytes": 141090816,
+    "wall_p95_ms": 1.29,
     "scene_instance_scratch_budget_bytes": 1048576,
     "scene_p95_ms": 1.098,
-    "render_p95_ms": 0.825
+    "render_p95_ms": 0.825,
+    "peak_attachment_pool_bytes": 786432,
+    "peak_tracked_gpu_bytes": 2097152
   },
   "scene_instance_scratch_budget_bytes": 1048576,
   "instance_scratch_budget_probe": {
@@ -189,6 +201,10 @@
     "peak_decoded_mesh_staging_bytes": 2328,
     "peak_mesh_upload_payload_bytes_per_sync": 1232,
     "scene_rebuilds": 32,
-    "mesh_uploads": 22
-  }
+    "mesh_uploads": 22,
+    "peak_attachment_pool_bytes": 786432,
+    "peak_tracked_gpu_bytes": 2097152
+  },
+  "peak_attachment_pool_bytes": 786432,
+  "peak_tracked_gpu_bytes": 2097152
 }

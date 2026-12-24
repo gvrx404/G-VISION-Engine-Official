@@ -177,8 +177,9 @@ embedded-texture glTF mesh. Tracked scene CPU payload peaked at 2,188,168
 bytes: 959,112 bytes of terrain geometry, 1,298,528 bytes of upload snapshots,
 776 bytes of decoded mesh cache, 7,680 bytes of transformed instance cache,
 and 1,280 bytes each for previous and scratch instance lists.
-Active mesh vertex, previous-position and index buffers used 1,310,720 GPU
-bytes; material textures and other renderer resources are excluded.
+The combined tracked GPU subtotal for mesh geometry plus the frame-graph
+attachment pool was 2,097,152 bytes (1,310,720 + 786,432). This excludes
+material textures and other renderer resources.
 Sampled process memory peaked at 132,726,784 bytes.
 A 512-byte cache budget evicted the 776-byte mesh after upload, leaving zero
 decoded mesh-cache bytes, 20 LRU evictions and 20 uploads across 21 scene

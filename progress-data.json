@@ -2096,10 +2096,10 @@
     }
   ],
   "roadmap": {
-    "total": 1388,
-    "done": 286,
+    "total": 1389,
+    "done": 287,
     "partial": 82,
-    "productionTotal": 1222,
+    "productionTotal": 1223,
     "areas": [
       {
         "name": "Rendering",
@@ -2180,8 +2180,8 @@
       },
       {
         "name": "Performance",
-        "total": 74,
-        "done": 0,
+        "total": 75,
+        "done": 1,
         "partial": 0,
         "groups": 3
       },
@@ -2220,42 +2220,42 @@
   },
   "commits": [
     {
-      "hash": "cf6e752",
+      "hash": "cf6e7520",
       "subject": "Bound streamed mesh upload and scene memory",
       "date": "2026-12-24T18:35:20+05:30"
     },
     {
-      "hash": "2c12d26",
+      "hash": "2c12d26a",
       "subject": "Bound scene cache memory and report evictions",
       "date": "2026-12-24T17:31:03+05:30"
     },
     {
-      "hash": "901331e",
+      "hash": "901331e1",
       "subject": "Add scene memory budget diagnostics",
       "date": "2026-12-24T16:02:12+05:30"
     },
     {
-      "hash": "40432f1",
+      "hash": "40432f14",
       "subject": "Improve bounded world scene synchronization",
       "date": "2026-12-24T15:02:08+05:30"
     },
     {
-      "hash": "e5e0248",
+      "hash": "e5e02488",
       "subject": "Optimize open-world streaming and foliage updates",
       "date": "2026-12-24T13:57:02+05:30"
     },
     {
-      "hash": "a1af6ce",
+      "hash": "a1af6cee",
       "subject": "Skip unchanged streamed foliage uploads",
       "date": "2026-12-24T12:56:22+05:30"
     },
     {
-      "hash": "e10cfe9",
+      "hash": "e10cfe99",
       "subject": "Require asset alpha modes in renderer package",
       "date": "2026-12-24T12:49:26+05:30"
     },
     {
-      "hash": "efdbdef",
+      "hash": "efdbdefd",
       "subject": "Build only mesh material bindings used by draw mode",
       "date": "2026-12-24T12:20:24+05:30"
     }
@@ -7394,6 +7394,10 @@
           "status": "planned"
         },
         {
+          "name": "Frame-graph attachment pool byte telemetry",
+          "status": "done"
+        },
+        {
           "name": "Audio allocation accounting",
           "status": "planned"
         },
@@ -7432,7 +7436,7 @@
       ]
     }
   ],
-  "branch": "main",
+  "branch": "unknown",
   "dirty": false,
-  "head": "cf6e752"
+  "head": "cf6e7520"
 }

@@ -496,6 +496,7 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Memory leak detection tests
 - [ ] Memory lifetime visualization
 - [ ] GPU allocation accounting
+- [x] Frame-graph attachment pool byte telemetry
 - [ ] Audio allocation accounting
 - [ ] Streaming allocation accounting
 - [ ] Physics allocation accounting
