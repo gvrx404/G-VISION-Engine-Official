@@ -33,6 +33,7 @@ enum StudioCommand {
     Undo,
     Redo,
     AddCube,
+    AddGround,
     Duplicate,
     Frame,
     Save,
@@ -44,7 +45,7 @@ enum StudioCommand {
 }
 
 impl StudioCommand {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 16] = [
         Self::Select,
         Self::Move,
         Self::Scale,
@@ -52,6 +53,7 @@ impl StudioCommand {
         Self::Undo,
         Self::Redo,
         Self::AddCube,
+        Self::AddGround,
         Self::Duplicate,
         Self::Frame,
         Self::Save,
@@ -71,6 +73,7 @@ impl StudioCommand {
             Self::Undo => "Undo",
             Self::Redo => "Redo",
             Self::AddCube => "Add cube",
+            Self::AddGround => "Add ground",
             Self::Duplicate => "Duplicate primary",
             Self::Frame => "Frame selection",
             Self::Save => "Save scene",
@@ -298,7 +301,7 @@ struct SceneDocument {
     spot: SpotSettings,
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Object {
     id: uuid::Uuid,
     parent: Option<uuid::Uuid>,
@@ -309,6 +312,7 @@ struct Object {
     mesh: Option<String>,
     material: [f32; 4],
     pbr_override: Option<[f32; 2]>,
+    dynamic_body: bool,
 }
 
 impl Object {
@@ -411,7 +415,7 @@ impl Studio {
         match command {
             Undo => !self.playing && !self.undo.is_empty(),
             Redo => !self.playing && !self.redo.is_empty(),
-            AddCube | Duplicate => !self.playing && self.objects.len() < 4096,
+            AddCube | AddGround | Duplicate => !self.playing && self.objects.len() < 4096,
             Save | Load | Select | Move | Scale | Rotate => !self.playing,
             Frame => !self.playing,
             Play | QualityLow | QualityBalanced | QualityHigh => true,
@@ -528,6 +532,7 @@ impl Studio {
             mesh: Some(name),
             material: if authored_colors { [1., 1., 1., 0.] } else { DEFAULT_MATERIAL },
             pbr_override: None,
+            dynamic_body: false,
         });
         self.select_object(self.objects.len() - 1, false);
         self.frame_selection |= terrain;
@@ -707,7 +712,7 @@ fn encode_scene(objects: &[Object]) -> String {
 
 fn encode_scene_document(objects: &[Object], sun: SunSettings, point: PointSettings, spot: SpotSettings) -> String {
     let mut data = format!(
-        "GVSC17\nSUN {} {} {} {} {} {} {} {}\nPOINT {} {} {} {} {} {} {} {} {}\nSPOT {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
+        "GVSC18\nSUN {} {} {} {} {} {} {} {}\nPOINT {} {} {} {} {} {} {} {} {}\nSPOT {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
         sun.azimuth,
         sun.elevation,
         sun.intensity,
@@ -741,7 +746,7 @@ fn encode_scene_document(objects: &[Object], sun: SunSettings, point: PointSetti
     );
     for (object, line) in objects.iter().zip(encode_scene(objects).lines().skip(1)) {
         let factors = object.pbr_override.unwrap_or([-1., -1.]);
-        data.push_str(&format!("{line} {} {}\n", factors[0], factors[1]));
+        data.push_str(&format!("{line} {} {} {}\n", factors[0], factors[1], u8::from(object.dynamic_body)));
     }
     data
 }
@@ -799,7 +804,9 @@ fn load_scene_at(path: &std::path::Path) -> std::io::Result<SceneDocument> {
 fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
     let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     let (version, objects, has_point, has_spot) = if let Some(objects) = data
-        .strip_prefix("GVSC17\n")
+        .strip_prefix("GVSC18\n")
+        .or_else(|| data.strip_prefix("GVSC18\r\n"))
+        .or_else(|| data.strip_prefix("GVSC17\n"))
         .or_else(|| data.strip_prefix("GVSC17\r\n"))
         .or_else(|| data.strip_prefix("GVSC16\n"))
         .or_else(|| data.strip_prefix("GVSC16\r\n"))
@@ -812,7 +819,7 @@ fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
         .or_else(|| data.strip_prefix("GVSC12\n"))
         .or_else(|| data.strip_prefix("GVSC12\r\n"))
     {
-        ("GVSC10", objects, true, true)
+        (if data.starts_with("GVSC18") { "GVSC18" } else { "GVSC10" }, objects, true, true)
     } else if let Some(objects) = data.strip_prefix("GVSC11\n").or_else(|| data.strip_prefix("GVSC11\r\n")) {
         ("GVSC10", objects, true, false)
     } else if let Some(objects) = data.strip_prefix("GVSC10\n").or_else(|| data.strip_prefix("GVSC10\r\n")) {
@@ -830,7 +837,7 @@ fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
     let (settings, objects) = objects.split_once('\n').ok_or_else(invalid)?;
     let settings = settings.split_whitespace().collect::<Vec<_>>();
     let expected = match data.lines().next() {
-        Some("GVSC17") => 9,
+        Some("GVSC18" | "GVSC17") => 9,
         Some("GVSC16") => 8,
         Some("GVSC15") => 7,
         Some("GVSC14") => 6,
@@ -969,7 +976,7 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
     let version = lines.next();
     if !matches!(
         version,
-        Some("GVSC1" | "GVSC2" | "GVSC3" | "GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10")
+        Some("GVSC1" | "GVSC2" | "GVSC3" | "GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10" | "GVSC18")
     ) {
         return Err(invalid());
     }
@@ -980,7 +987,8 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
             return Err(invalid());
         }
         let (id, line) =
-            if matches!(version, Some("GVSC3" | "GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10")) {
+            if matches!(version, Some("GVSC3" | "GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10" | "GVSC18"))
+            {
                 let (id, rest) = line.split_once('\t').ok_or_else(invalid)?;
                 (uuid::Uuid::parse_str(id).map_err(|_| invalid())?, rest)
             } else {
@@ -989,33 +997,43 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
         if id.is_nil() || !ids.insert(id) {
             return Err(invalid());
         }
-        let (parent, line) = if matches!(version, Some("GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10")) {
-            let (parent, rest) = line.split_once('\t').ok_or_else(invalid)?;
-            let parent = if parent == "-" { None } else { Some(uuid::Uuid::parse_str(parent).map_err(|_| invalid())?) };
-            (parent, rest)
-        } else {
-            (None, line)
-        };
+        let (parent, line) =
+            if matches!(version, Some("GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10" | "GVSC18")) {
+                let (parent, rest) = line.split_once('\t').ok_or_else(invalid)?;
+                let parent =
+                    if parent == "-" { None } else { Some(uuid::Uuid::parse_str(parent).map_err(|_| invalid())?) };
+                (parent, rest)
+            } else {
+                (None, line)
+            };
         let mut mesh = None;
         let mut material = DEFAULT_MATERIAL;
         let mut pbr_override = None;
+        let mut dynamic_body = true;
         let (numbers, name) = if matches!(
             version,
-            Some("GVSC2" | "GVSC3" | "GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10")
+            Some("GVSC2" | "GVSC3" | "GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10" | "GVSC18")
         ) {
             let (numbers, name) = line.split_once('\t').ok_or_else(invalid)?;
-            let name = if matches!(version, Some("GVSC8" | "GVSC10")) {
+            let name = if matches!(version, Some("GVSC8" | "GVSC10" | "GVSC18")) {
                 let (name, rest) = name.split_once('\t').ok_or_else(invalid)?;
                 let (reference, values) = rest.split_once('\t').ok_or_else(invalid)?;
                 let values: Vec<f32> =
                     values.split_whitespace().map(str::parse).collect::<Result<_, _>>().map_err(|_| invalid())?;
-                if values.len() != if version == Some("GVSC10") { 6 } else { 4 }
+                if values.len()
+                    != if version == Some("GVSC18") {
+                        7
+                    } else if version == Some("GVSC10") {
+                        6
+                    } else {
+                        4
+                    }
                     || values[..4].iter().any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
                 {
                     return Err(invalid());
                 }
                 material.copy_from_slice(&values[..4]);
-                if version == Some("GVSC10") {
+                if matches!(version, Some("GVSC10" | "GVSC18")) {
                     pbr_override = match [values[4], values[5]] {
                         [-1., -1.] => None,
                         [metallic, roughness]
@@ -1028,6 +1046,15 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
                         }
                         _ => return Err(invalid()),
                     };
+                }
+                if version == Some("GVSC18") {
+                    dynamic_body = match values[6] {
+                        0. => false,
+                        1. => true,
+                        _ => return Err(invalid()),
+                    };
+                } else if reference != "-" {
+                    dynamic_body = false;
                 }
                 if reference != "-" {
                     if !valid_mesh_name(reference) {
@@ -1057,13 +1084,13 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
         };
         let v: Vec<f32> =
             numbers.split_whitespace().map(str::parse).collect::<Result<_, _>>().map_err(|_| invalid())?;
-        if v.len() != if matches!(version, Some("GVSC6" | "GVSC7" | "GVSC8" | "GVSC10")) { 10 } else { 6 }
+        if v.len() != if matches!(version, Some("GVSC6" | "GVSC7" | "GVSC8" | "GVSC10" | "GVSC18")) { 10 } else { 6 }
             || v.iter().any(|x| !x.is_finite() || x.abs() > 1_000_000.)
             || v[3..6].iter().any(|x| *x < 0.000001)
         {
             return Err(invalid());
         }
-        let rotation = if matches!(version, Some("GVSC6" | "GVSC7" | "GVSC8" | "GVSC10")) {
+        let rotation = if matches!(version, Some("GVSC6" | "GVSC7" | "GVSC8" | "GVSC10" | "GVSC18")) {
             let q = Quat::from_xyzw(v[6], v[7], v[8], v[9]);
             if (q.length_squared() - 1.).abs() > 0.01 {
                 return Err(invalid());
@@ -1072,9 +1099,13 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
         } else {
             Quat::IDENTITY
         };
+        if mesh.is_some() && dynamic_body {
+            return Err(invalid());
+        }
         objects.push(Object {
             material,
             pbr_override,
+            dynamic_body,
             mesh,
             rotation,
             id,
@@ -1232,6 +1263,30 @@ fn set_world_poses(objects: &mut [Object], positions: &[Vec3], rotations: &[Quat
         object.position = (rotation.inverse() * (positions[i] - parent)) / scale;
         object.rotation = (rotation.inverse() * rotations[i]).normalize();
     }
+}
+
+#[cfg(not(feature = "native"))]
+fn scene_box_world(objects: &[Object]) -> Option<gv_physics::box_world::BoxWorld> {
+    use gv_physics::box_world::{BoxBody, BoxWorld};
+    let transforms = world_transforms(objects)?;
+    let bodies = transforms
+        .iter()
+        .zip(objects)
+        .map(|(transform, object)| {
+            let half = transform.scale * 0.5;
+            let x = (transform.rotation * Vec3::X).abs() * half.x;
+            let y = (transform.rotation * Vec3::Y).abs() * half.y;
+            let z = (transform.rotation * Vec3::Z).abs() * half.z;
+            BoxBody {
+                position: transform.position,
+                velocity: Vec3::ZERO,
+                half: x + y + z,
+                inverse_mass: f32::from(object.dynamic_body),
+            }
+        })
+        .collect();
+    let floor = (!objects.iter().any(Object::is_terrain)).then_some(0.);
+    BoxWorld::new(bodies, floor)
 }
 
 fn hierarchy_order(objects: &[Object]) -> Vec<(usize, usize)> {
@@ -1425,34 +1480,8 @@ impl eframe::App for Studio {
                         self.playing = false;
                     } else {
                         #[cfg(not(feature = "native"))]
-                        if self.objects.iter().any(|o| o.mesh.is_some()) {
-                            self.status = "Mesh collision requires native physics".into();
-                            return;
-                        }
-                        #[cfg(not(feature = "native"))]
                         {
-                            use gv_physics::box_world::{BoxBody, BoxWorld};
-                            let Some(transforms) = world_transforms(&self.objects) else {
-                                return;
-                            };
-                            // Primitive rotations use their world-space bounding boxes.
-                            let bodies = transforms
-                                .iter()
-                                .map(|t| {
-                                    let half = t.scale * 0.5;
-                                    let x = (t.rotation * Vec3::X).abs() * half.x;
-                                    let y = (t.rotation * Vec3::Y).abs() * half.y;
-                                    let z = (t.rotation * Vec3::Z).abs() * half.z;
-                                    BoxBody {
-                                        position: t.position,
-                                        velocity: Vec3::ZERO,
-                                        half: x + y + z,
-                                        inverse_mass: 1.,
-                                    }
-                                })
-                                .collect();
-                            let floor = (!self.objects.iter().any(Object::is_terrain)).then_some(0.);
-                            self.box_physics = BoxWorld::new(bodies, floor);
+                            self.box_physics = scene_box_world(&self.objects);
                             if self.box_physics.is_none() {
                                 self.status = "Invalid primitive physics geometry".into();
                                 return;
@@ -1475,7 +1504,12 @@ impl eframe::App for Studio {
                                                 mesh.vertices.iter().map(|v| v.position * t.scale).collect();
                                             physics.add_static_mesh(t.position, t.rotation, &vertices, &mesh.indices)
                                         } else {
-                                            physics.add_rotated_box(t.position, t.scale * 0.5, t.rotation, true)
+                                            physics.add_rotated_box(
+                                                t.position,
+                                                t.scale * 0.5,
+                                                t.rotation,
+                                                object.dynamic_body,
+                                            )
                                         }
                                     })
                                     .collect::<Option<Vec<_>>>()?;
@@ -1570,9 +1604,28 @@ impl eframe::App for Studio {
                             mesh: None,
                             material: DEFAULT_MATERIAL,
                             pbr_override: None,
+                            dynamic_body: true,
                             name: format!("Cube {:02}", self.objects.len() + 1),
                             position: self.focus + Vec3::Y,
                             size: Vec3::ONE,
+                        });
+                    }
+                    if ui.add_enabled(self.objects.len() < 4096, Button::new("+ Ground")).clicked()
+                        || self.take_palette_command(StudioCommand::AddGround)
+                    {
+                        self.extra_selection.clear();
+                        self.selected = self.objects.len();
+                        self.objects.push(Object {
+                            id: uuid::Uuid::new_v4(),
+                            parent: None,
+                            rotation: Quat::IDENTITY,
+                            mesh: None,
+                            material: [0.35, 0.37, 0.33, 0.],
+                            pbr_override: None,
+                            dynamic_body: false,
+                            name: format!("Ground {:02}", self.objects.len() + 1),
+                            position: Vec3::new(self.focus.x, -0.25, self.focus.z),
+                            size: Vec3::new(10., 0.5, 10.),
                         });
                     }
                     if ui.add_enabled(self.objects.len() < 4096, Button::new("Duplicate primary")).clicked()
@@ -1778,6 +1831,9 @@ impl eframe::App for Studio {
                             angles.z.to_radians(),
                         );
                     }
+                    ui.separator();
+                    ui.strong("Physics");
+                    ui.add_enabled(o.mesh.is_none(), Checkbox::new(&mut o.dynamic_body, "Dynamic rigid body"));
                     ui.separator();
                     ui.strong("Material");
                     ui.horizontal(|ui| {
@@ -2454,6 +2510,7 @@ fn main() -> eframe::Result {
                 mesh: None,
                 material: DEFAULT_MATERIAL,
                 pbr_override: None,
+                dynamic_body: true,
                 name: format!("Cube {:02}", i + 1),
                 position: Vec3::new(x, h / 2., 0.),
                 size: Vec3::new(2., h, 2.),
@@ -2567,6 +2624,7 @@ mod tests {
             mesh: None,
             material: DEFAULT_MATERIAL,
             pbr_override: None,
+            dynamic_body: true,
             name: "Cube".into(),
             position,
             size: Vec3::ONE,
@@ -2628,7 +2686,7 @@ mod tests {
         let point = PointSettings { enabled: true, position: Vec3::new(1., 2., -3.), ..PointSettings::default() };
         let spot = SpotSettings { enabled: true, azimuth: 45., elevation: -30., ..SpotSettings::default() };
         let encoded = encode_scene_document(&objects, sun, point, spot);
-        assert!(encoded.starts_with("GVSC17\n"));
+        assert!(encoded.starts_with("GVSC18\n"));
         let restored = decode_scene_document(&encoded).unwrap();
         assert_eq!(restored.sun, sun);
         assert_eq!(restored.point, point);
@@ -2646,8 +2704,15 @@ mod tests {
         assert!(decode_scene_document(&encoded.replacen("SPOT 1 ", "SPOT 2 ", 1)).is_err());
         assert!(decode_scene_document(&encoded.replacen("20 35\n", "40 35\n", 1)).is_err());
         let spot_line = encoded.lines().nth(3).unwrap();
-        let previous_point = encoded
-            .replacen("GVSC17\n", "GVSC11\n", 1)
+        let legacy_body = encoded
+            .lines()
+            .enumerate()
+            .map(|(index, line)| if index > 3 { line.rsplit_once(' ').unwrap().0.to_owned() } else { line.to_owned() })
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        let previous_point = legacy_body
+            .replacen("GVSC18\n", "GVSC11\n", 1)
             .replacen("SUN -65 22.5 2.25 0.6 0.001 2 1.5 1\n", "SUN -65 22.5 2.25\n", 1)
             .replacen(&format!("{spot_line}\n"), "", 1);
         let previous_point_scene = decode_scene_document(&previous_point).unwrap();
@@ -2661,6 +2726,34 @@ mod tests {
         assert_eq!(previous_scene.objects[0].pbr_override, Some([0.8, 0.2]));
         let legacy = format!("GVSC9\nSUN -65 22.5 2.25\n{}", encode_scene(&objects).strip_prefix("GVSC8\n").unwrap());
         assert_eq!(decode_scene_document(&legacy).unwrap().objects[0].pbr_override, None);
+    }
+
+    #[cfg(not(feature = "native"))]
+    #[test]
+    fn authored_static_ground_and_dynamic_cube_play_and_restore() {
+        let mut ground = object(Vec3::new(0., -0.25, 0.), None);
+        ground.name = "Ground".into();
+        ground.size = Vec3::new(10., 0.5, 10.);
+        ground.dynamic_body = false;
+        let mut cube = object(Vec3::new(0., 3., 0.), None);
+        cube.name = "Falling cube".into();
+        let authored = vec![ground, cube];
+        let encoded =
+            encode_scene_document(&authored, SunSettings::default(), PointSettings::default(), SpotSettings::default());
+        let mut runtime = decode_scene_document(&encoded).unwrap().objects;
+        assert_eq!(runtime, authored);
+        let mut physics = scene_box_world(&runtime).unwrap();
+        for _ in 0..240 {
+            assert!(physics.step(1. / 128.));
+        }
+        let positions: Vec<_> = physics.bodies().iter().map(|body| body.position).collect();
+        let rotations = vec![Quat::IDENTITY; runtime.len()];
+        set_world_poses(&mut runtime, &positions, &rotations);
+        assert_eq!(runtime[0].position, authored[0].position);
+        assert!((runtime[1].position.y - 0.5).abs() < 0.05);
+        runtime = authored.clone();
+        assert_eq!(runtime, decode_scene_document(&encoded).unwrap().objects);
+        assert!(decode_scene_document(&encoded.replace(" 1\n", " 2\n")).is_err());
     }
 
     #[test]
@@ -2724,6 +2817,7 @@ mod tests {
         let mut mesh = object(Vec3::ZERO, None);
         for name in ["Pyramid.obj", "Tetrahedron.gltf", "Level.glb", "terrain.gvc"] {
             mesh.mesh = Some(name.into());
+            mesh.dynamic_body = false;
             let encoded = encode_scene(std::slice::from_ref(&mesh));
             assert!(decode_scene(&encoded).unwrap()[0] == mesh);
             assert!(decode_scene(&encoded.replace(name, &format!("../{name}"))).is_err());
@@ -2817,6 +2911,7 @@ mod tests {
             mesh: None,
             material: DEFAULT_MATERIAL,
             pbr_override: None,
+            dynamic_body: true,
             name: "Rock formation".into(),
             position: Vec3::new(1., 2., 3.),
             size: Vec3::new(2., 3., 4.),
