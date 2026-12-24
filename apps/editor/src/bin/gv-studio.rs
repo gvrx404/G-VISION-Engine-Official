@@ -1674,6 +1674,7 @@ impl eframe::App for Studio {
                     || i.consume_key(Modifiers::COMMAND, Key::Y)
             });
             let undo = !redo && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z));
+            let delete = !undo && !redo && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Delete));
             if undo {
                 if let Some(scene) = self.undo.pop() {
                     self.redo.push(std::mem::replace(&mut self.objects, scene));
@@ -1686,6 +1687,9 @@ impl eframe::App for Studio {
                     trim_history(&mut self.undo, &mut self.redo, HISTORY_MAX_ENTRIES, HISTORY_MAX_BYTES);
                     restored = true;
                 }
+            } else if delete && delete_selection(&mut self.objects, self.selected, &self.extra_selection) {
+                self.extra_selection.clear();
+                self.selected = self.selected.min(self.objects.len() - 1);
             }
             self.selected = self.selected.min(self.objects.len() - 1);
             if restored {
