@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "665a2d5",
+      "subject": "Add frame all camera navigation",
+      "date": "2026-12-24T10:31:58+05:30"
+    },
+    {
       "hash": "11573b5",
       "subject": "Clear multi-selection with Escape",
       "date": "2026-12-24T10:30:20+05:30"
@@ -2253,11 +2258,6 @@
       "hash": "b9b634d",
       "subject": "Add deletion to the Studio command palette",
       "date": "2026-12-24T10:22:57+05:30"
-    },
-    {
-      "hash": "b4c19ab",
-      "subject": "Reset terrain navigation when scenes change",
-      "date": "2026-12-24T10:21:24+05:30"
     }
   ],
   "groups": [
@@ -7362,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "11573b5"
+  "head": "665a2d5"
 }
