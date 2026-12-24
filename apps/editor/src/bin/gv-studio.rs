@@ -2603,8 +2603,10 @@ impl eframe::App for Studio {
             if let Some(texture) = gpu_image {
                 p.image(texture, r.rect, Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), Color32::WHITE);
             }
+            let navigation_hint = Rect::from_min_size(r.rect.left_top() + vec2(8., 8.), vec2(540., 25.));
+            p.rect_filled(navigation_hint, 5., Color32::from_black_alpha(165));
             p.text(
-                r.rect.left_top() + vec2(12., 12.),
+                navigation_hint.left_center() + vec2(7., 0.),
                 Align2::LEFT_TOP,
                 "WASD move · Q/E lower/raise · Shift fast · F frame · mouse drag orbit · wheel zoom",
                 FontId::proportional(12.),
