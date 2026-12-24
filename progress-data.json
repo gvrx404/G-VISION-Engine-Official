@@ -2220,6 +2220,11 @@
   },
   "commits": [
     {
+      "hash": "a4cab4c",
+      "subject": "Add pause and step controls with editor state restoration",
+      "date": "2026-12-24T05:53:48+05:30"
+    },
+    {
       "hash": "50d3b70",
       "subject": "Author static ground and rigid body roles in Studio scenes",
       "date": "2026-12-24T05:52:03+05:30"
@@ -7357,5 +7362,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "50d3b70"
+  "head": "a4cab4c"
 }
