@@ -1789,8 +1789,12 @@ impl eframe::App for Studio {
                 if ui.add_enabled(self.playing && self.paused, Button::new("Step")).clicked() {
                     self.step_requested = true;
                 }
-                if ui.add_enabled(!self.playing, Button::new("Save")).clicked()
+                let save_shortcut = !self.playing
+                    && !ctx.egui_wants_keyboard_input()
+                    && ctx.input_mut(|input| input.consume_key(Modifiers::CTRL, Key::S));
+                if ui.add_enabled(!self.playing, Button::new("Save · Ctrl+S")).clicked()
                     || self.take_palette_command(StudioCommand::Save)
+                    || save_shortcut
                 {
                     self.status =
                         match save_scene_at(&self.objects, self.sun, self.point, self.spot, &self.project_scene_path())
@@ -1803,8 +1807,12 @@ impl eframe::App for Studio {
                             Err(e) => e.to_string(),
                         };
                 }
-                if ui.add_enabled(!self.playing, Button::new("Load")).clicked()
+                let load_shortcut = !self.playing
+                    && !ctx.egui_wants_keyboard_input()
+                    && ctx.input_mut(|input| input.consume_key(Modifiers::CTRL, Key::L));
+                if ui.add_enabled(!self.playing, Button::new("Load · Ctrl+L")).clicked()
                     || self.take_palette_command(StudioCommand::Load)
+                    || load_shortcut
                 {
                     self.request_scene_load(self.project_scene_path());
                 }
