@@ -37,6 +37,7 @@ enum StudioCommand {
     AddCube,
     AddGround,
     Duplicate,
+    Delete,
     Frame,
     NewScene,
     Save,
@@ -48,7 +49,7 @@ enum StudioCommand {
 }
 
 impl StudioCommand {
-    const ALL: [Self; 17] = [
+    const ALL: [Self; 18] = [
         Self::Select,
         Self::Move,
         Self::Scale,
@@ -58,6 +59,7 @@ impl StudioCommand {
         Self::AddCube,
         Self::AddGround,
         Self::Duplicate,
+        Self::Delete,
         Self::Frame,
         Self::NewScene,
         Self::Save,
@@ -79,6 +81,7 @@ impl StudioCommand {
             Self::AddCube => "Add cube",
             Self::AddGround => "Add ground",
             Self::Duplicate => "Duplicate primary",
+            Self::Delete => "Delete selected",
             Self::Frame => "Frame selection",
             Self::NewScene => "New scene",
             Self::Save => "Save scene",
@@ -106,6 +109,7 @@ mod command_tests {
         assert!(StudioCommand::Frame.matches("frame select"));
         assert!(!StudioCommand::Save.matches("load"));
         assert!(StudioCommand::NewScene.matches("new scene"));
+        assert!(StudioCommand::Delete.matches("delete selected"));
         assert!(StudioCommand::ALL.iter().all(|command| command.matches("")));
         assert!(StudioCommand::QualityHigh.matches("quality high"));
     }
@@ -736,6 +740,7 @@ impl Studio {
             Undo => !self.playing && !self.undo.is_empty(),
             Redo => !self.playing && !self.redo.is_empty(),
             AddCube | AddGround | Duplicate => !self.playing && self.objects.len() < 4096,
+            Delete => !self.playing && self.objects.len() > self.extra_selection.len() + 1,
             Save | Load | Select | Move | Scale | Rotate => !self.playing,
             NewScene => !self.playing,
             Frame => !self.playing,
@@ -2049,12 +2054,13 @@ impl eframe::App for Studio {
                     if ui.button("Frame selection").clicked() || self.take_palette_command(StudioCommand::Frame) {
                         self.frame_selection = true;
                     }
-                    if ui
+                    if (ui
                         .add_enabled(
-                            self.objects.len() > self.extra_selection.len() + 1,
+                            !self.playing && self.objects.len() > self.extra_selection.len() + 1,
                             Button::new("Delete selected"),
                         )
                         .clicked()
+                        || self.take_palette_command(StudioCommand::Delete))
                         && delete_selection(&mut self.objects, self.selected, &self.extra_selection)
                     {
                         self.extra_selection.clear();
