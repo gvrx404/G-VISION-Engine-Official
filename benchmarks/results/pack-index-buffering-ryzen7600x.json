@@ -1,0 +1,86 @@
+{
+  "cpu": "AMD Ryzen 5 7600X",
+  "os": "Windows",
+  "profile": "release",
+  "example": "gv-assets/pack_io_benchmark",
+  "entries": 1024,
+  "entry_bytes": 16384,
+  "capacity": 64,
+  "cache": "Normal OS caching, no cold-cache control",
+  "baseline_commit": "97b2983c",
+  "method": "Five consecutive release runs per version, unbuffered first. Each value is the median of five per-run results, including initial pack open, polling and verification.",
+  "results": [
+    {
+      "buffered_index": false,
+      "workers": 1,
+      "compressible": false,
+      "elapsed_ms": 12.601,
+      "p50_ms": 0.404,
+      "p95_ms": 6.176,
+      "p99_ms": 6.404
+    },
+    {
+      "buffered_index": false,
+      "workers": 4,
+      "compressible": false,
+      "elapsed_ms": 17.504,
+      "p50_ms": 0.648,
+      "p95_ms": 6.827,
+      "p99_ms": 7.344
+    },
+    {
+      "buffered_index": false,
+      "workers": 1,
+      "compressible": true,
+      "elapsed_ms": 17.072,
+      "p50_ms": 0.686,
+      "p95_ms": 6.24,
+      "p99_ms": 6.57
+    },
+    {
+      "buffered_index": false,
+      "workers": 4,
+      "compressible": true,
+      "elapsed_ms": 10.845,
+      "p50_ms": 0.235,
+      "p95_ms": 6.915,
+      "p99_ms": 7.096
+    },
+    {
+      "buffered_index": true,
+      "workers": 1,
+      "compressible": false,
+      "elapsed_ms": 7.681,
+      "p50_ms": 0.418,
+      "p95_ms": 0.75,
+      "p99_ms": 0.978
+    },
+    {
+      "buffered_index": true,
+      "workers": 4,
+      "compressible": false,
+      "elapsed_ms": 11.086,
+      "p50_ms": 0.635,
+      "p95_ms": 0.932,
+      "p99_ms": 1.207
+    },
+    {
+      "buffered_index": true,
+      "workers": 1,
+      "compressible": true,
+      "elapsed_ms": 10.085,
+      "p50_ms": 0.597,
+      "p95_ms": 0.738,
+      "p99_ms": 1.013
+    },
+    {
+      "buffered_index": true,
+      "workers": 4,
+      "compressible": true,
+      "elapsed_ms": 4.192,
+      "p50_ms": 0.232,
+      "p95_ms": 0.509,
+      "p99_ms": 0.694
+    }
+  ]
+}

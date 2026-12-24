@@ -152,6 +152,12 @@ The local Windows Ryzen 5 7600X run used the normal OS file cache, with no
 cold-cache control. See [recorded results](../benchmarks/results/pack-io-ryzen7600x.json).
 These figures do not establish storage-device throughput or in-game frame time.
 
+A separate [index buffering comparison](../benchmarks/results/pack-index-buffering-ryzen7600x.json)
+used five release runs per version on the same machine. The median of the
+per-run p95 latencies for four workers reading compressible data fell from
+6.915 ms to 0.509 ms. The one-worker raw-data median p50 rose from 0.404 ms
+to 0.418 ms. The benchmark includes the first index read in each run.
+
 ### Offscreen terrain rendering benchmark
 
 Run `cargo run --locked --release -q -p gv-render-wgpu --features world-partition --example partition_terrain_gpu`.

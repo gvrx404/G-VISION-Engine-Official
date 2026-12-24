@@ -194,7 +194,7 @@ impl AsyncPackLoader {
                                         let length = file.metadata()?.len();
                                         let reader =
                                             PackReader { file: Arc::new(Mutex::new(file)), position: 0, length };
-                                        let opened = StreamPack::open(reader.clone())?;
+                                        let opened = StreamPack::open_buffered(reader.clone())?;
                                         let _ = published_index.set(opened.index());
                                         *shared = Some(OpenPack { reader, index: opened.index() });
                                     }

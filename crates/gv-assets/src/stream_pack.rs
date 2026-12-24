@@ -171,6 +171,10 @@ pub struct PackStats {
 pub struct PackIndex(std::sync::Arc<BTreeMap<String, Entry>>, bool);
 
 impl PackIndex {
+    pub fn names(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+
     pub fn entry_info(&self, name: &str) -> Option<EntryInfo> {
         self.0.get(name).map(|entry| EntryInfo {
             stored_bytes: entry.stored,
@@ -212,7 +216,7 @@ impl<R> StreamPack<R> {
 
     /// Iterate entry names in deterministic order.
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.entries.0.keys().map(String::as_str)
+        self.entries.names()
     }
 
     pub fn index(&self) -> PackIndex {
@@ -226,6 +230,13 @@ impl<R> StreamPack<R> {
 }
 
 impl<R: Read + Seek> StreamPack<R> {
+    /// Batch small index reads on file-backed sources. Drop the read-ahead
+    /// buffer before random payload access, which seeks to an absolute offset.
+    pub fn open_buffered(mut reader: R) -> io::Result<Self> {
+        let index = StreamPack::open(io::BufReader::with_capacity(BLOCK_BYTES, &mut reader))?.entries;
+        Ok(Self::with_index(reader, index))
+    }
+
     pub fn open(mut reader: R) -> io::Result<Self> {
         let length = reader.seek(SeekFrom::End(0))?;
         reader.seek(SeekFrom::Start(0))?;
@@ -300,7 +311,7 @@ impl<R: Read + Seek> StreamPack<R> {
         let index = self.index();
         let mut output = Vec::new();
         let mut scratch = Vec::new();
-        for name in index.0.keys() {
+        for name in index.names() {
             if !self.read_entry_into_until(name, max_entry_bytes, &mut output, &mut scratch, &mut cancelled)? {
                 return Err(invalid());
             }
@@ -487,6 +498,44 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn buffered_open_batches_index_reads_and_seeks_back_after_read_ahead() {
+        struct CountingReader {
+            cursor: Cursor<Vec<u8>>,
+            reads: usize,
+        }
+        impl Read for CountingReader {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                self.reads += 1;
+                self.cursor.read(buffer)
+            }
+        }
+        impl Seek for CountingReader {
+            fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
+                self.cursor.seek(from)
+            }
+        }
+        // Force an index field across the buffer boundary, with payloads
+        // small enough to be read ahead in the second block.
+        let count = 2048u32;
+        let mut bytes = b"GVS1".to_vec();
+        bytes.extend(count.to_le_bytes());
+        let start = 8 + u64::from(count) * (26 + 8);
+        for i in 0..count {
+            bytes.push(8);
+            bytes.extend(format!("{i:08}").bytes());
+            bytes.push(0);
+            bytes.extend((start + u64::from(i)).to_le_bytes());
+            bytes.extend(1u64.to_le_bytes());
+            bytes.extend(1u64.to_le_bytes());
+        }
+        bytes.extend((0..count).map(|i| i as u8));
+        let mut pack = StreamPack::open_buffered(CountingReader { cursor: Cursor::new(bytes), reads: 0 }).unwrap();
+        assert_eq!(pack.reader.reads, 2);
+        assert_eq!(pack.read_entry("00002047", 1).unwrap(), Some(vec![255]));
+        assert_eq!(pack.read_entry("00000000", 1).unwrap(), Some(vec![0]));
+    }
 
     #[test]
     fn index_rejects_invalid_ranges_names_flags_and_sizes_before_loading() {

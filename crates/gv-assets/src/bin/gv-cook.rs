@@ -265,7 +265,7 @@ fn main() {
     }
     if args.len() == 2 && args[0] == "--summary" {
         let result = (|| -> std::io::Result<_> {
-            let pack = gv_assets::stream_pack::StreamPack::open(std::fs::File::open(Path::new(&args[1]))?)?;
+            let pack = gv_assets::stream_pack::StreamPack::open_buffered(std::fs::File::open(Path::new(&args[1]))?)?;
             pack.stats()
         })();
         match result {

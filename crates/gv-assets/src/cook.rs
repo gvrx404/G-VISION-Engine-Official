@@ -7,13 +7,13 @@ use std::{
 
 /// Read pack index metadata without decoding payloads.
 pub fn inspect_pack(path: &Path) -> io::Result<std::collections::BTreeMap<String, crate::stream_pack::EntryInfo>> {
-    let pack = crate::stream_pack::StreamPack::open(fs::File::open(path)?)?;
+    let pack = crate::stream_pack::StreamPack::open_buffered(fs::File::open(path)?)?;
     Ok(pack.names().map(|name| (name.to_owned(), pack.entry_info(name).unwrap())).collect())
 }
 
 /// Validate the index and decode each entry within the supplied size limit.
 pub fn verify_pack(path: &Path, entry_limit: usize) -> io::Result<usize> {
-    let pack = crate::stream_pack::StreamPack::open(fs::File::open(path)?)?;
+    let pack = crate::stream_pack::StreamPack::open_buffered(fs::File::open(path)?)?;
     verify_open(pack, entry_limit)
 }
 
@@ -21,10 +21,12 @@ fn verify_open<R: io::Read + io::Seek>(
     mut pack: crate::stream_pack::StreamPack<R>,
     entry_limit: usize,
 ) -> io::Result<usize> {
-    let names: Vec<_> = pack.names().map(str::to_owned).collect();
+    let index = pack.index();
+    let names = index.names();
+    let count = names.len();
     let mut output = Vec::new();
     let mut scratch = Vec::new();
-    for name in &names {
+    for name in names {
         let found = pack
             .read_entry_into_until(name, entry_limit, &mut output, &mut scratch, || false)
             .map_err(|error| io::Error::new(error.kind(), format!("Failed to verify entry {name}: {error}")))?;
@@ -32,12 +34,12 @@ fn verify_open<R: io::Read + io::Seek>(
             return Err(io::Error::new(io::ErrorKind::InvalidData, "Missing pack entry"));
         }
     }
-    Ok(names.len())
+    Ok(count)
 }
 
 /// Require checksums as well as successful decoding for release verification.
 pub fn verify_checksummed_pack(path: &Path, entry_limit: usize) -> io::Result<usize> {
-    let pack = crate::stream_pack::StreamPack::open(fs::File::open(path)?)?;
+    let pack = crate::stream_pack::StreamPack::open_buffered(fs::File::open(path)?)?;
     if !pack.has_checksums() {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "Legacy pack has no entry checksums"));
     }
@@ -52,7 +54,7 @@ pub fn verify_pack_budget(
     entry_limit: usize,
     total_raw_limit: u64,
 ) -> io::Result<crate::stream_pack::PackStats> {
-    let pack = crate::stream_pack::StreamPack::open(fs::File::open(path)?)?;
+    let pack = crate::stream_pack::StreamPack::open_buffered(fs::File::open(path)?)?;
     let stats = pack.stats()?;
     if !stats.checksummed {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "Legacy pack has no entry checksums"));
@@ -229,7 +231,7 @@ mod tests {
         fs::write(source.join("models/rock.bin"), [1, 2]).unwrap();
         let output = dir.join("pack");
         cook_directory(&source, &output, 32).unwrap();
-        let mut pack = crate::stream_pack::StreamPack::open(fs::File::open(output).unwrap()).unwrap();
+        let mut pack = crate::stream_pack::StreamPack::open_buffered(fs::File::open(output).unwrap()).unwrap();
         assert_eq!(pack.read_entry("models/rock.bin", 32).unwrap(), Some(vec![1, 2]));
         assert!(cook_directory(&source, &source.join("nested.pack"), 32).is_err());
         drop(pack);
@@ -269,7 +271,7 @@ mod tests {
         let original = fs::read(&output).unwrap();
         assert!(cook_directory(&dir.join("src"), &output, 3).is_err());
         assert_eq!(fs::read(&output).unwrap(), original);
-        let mut pack = crate::stream_pack::StreamPack::open(std::io::Cursor::new(original)).unwrap();
+        let mut pack = crate::stream_pack::StreamPack::open_buffered(std::io::Cursor::new(original)).unwrap();
         assert_eq!(pack.read_entry("a.bin", 3).unwrap(), Some(vec![1, 2, 3]));
         fs::remove_dir_all(dir).unwrap();
     }
