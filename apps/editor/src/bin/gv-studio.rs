@@ -105,6 +105,7 @@ mod command_tests {
         assert!(StudioCommand::AddCube.matches("CUBE add"));
         assert!(StudioCommand::Frame.matches("frame select"));
         assert!(!StudioCommand::Save.matches("load"));
+        assert!(StudioCommand::NewScene.matches("new scene"));
         assert!(StudioCommand::ALL.iter().all(|command| command.matches("")));
         assert!(StudioCommand::QualityHigh.matches("quality high"));
     }
