@@ -478,6 +478,14 @@ struct Studio {
 }
 
 impl Studio {
+    fn shortcuts_available(&self, ctx: &Context) -> bool {
+        !ctx.egui_wants_keyboard_input()
+            && self.project_dialog.is_none()
+            && self.pending_scene_change.is_none()
+            && self.terrain_brush.is_none()
+            && !self.palette_open
+    }
+
     fn scene_document(&self) -> SceneDocument {
         SceneDocument { objects: self.objects.clone(), sun: self.sun, point: self.point, spot: self.spot }
     }
@@ -1735,7 +1743,7 @@ impl eframe::App for Studio {
         let before = self.objects.clone();
         let mut paste_to_selection = false;
         let mut restored = false;
-        if !self.playing && !ctx.egui_wants_keyboard_input() {
+        if !self.playing && self.shortcuts_available(&ctx) {
             let redo = ctx.input_mut(|i| {
                 i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
                     || i.consume_key(Modifiers::COMMAND, Key::Y)
@@ -1776,7 +1784,7 @@ impl eframe::App for Studio {
         self.project_dialog(&ctx);
         self.scene_load_dialog(&ctx);
         if !self.playing
-            && !ctx.egui_wants_keyboard_input()
+            && self.shortcuts_available(&ctx)
             && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F))
         {
             self.frame_selection = true;
@@ -1801,7 +1809,7 @@ impl eframe::App for Studio {
                     self.palette_query.clear();
                 }
                 let new_scene_shortcut = !self.playing
-                    && !ctx.egui_wants_keyboard_input()
+                    && self.shortcuts_available(&ctx)
                     && ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::N));
                 if ui.add_enabled(!self.playing, Button::new("New scene · Ctrl/⌘+N")).clicked()
                     || self.take_palette_command(StudioCommand::NewScene)
@@ -1936,7 +1944,7 @@ impl eframe::App for Studio {
                     self.step_requested = true;
                 }
                 let save_shortcut = !self.playing
-                    && !ctx.egui_wants_keyboard_input()
+                    && self.shortcuts_available(&ctx)
                     && ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::S));
                 if ui.add_enabled(!self.playing, Button::new("Save · Ctrl/⌘+S")).clicked()
                     || self.take_palette_command(StudioCommand::Save)
@@ -1955,7 +1963,7 @@ impl eframe::App for Studio {
                         };
                 }
                 let load_shortcut = !self.playing
-                    && !ctx.egui_wants_keyboard_input()
+                    && self.shortcuts_available(&ctx)
                     && ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::L));
                 if ui.add_enabled(!self.playing, Button::new("Load · Ctrl/⌘+L")).clicked()
                     || self.take_palette_command(StudioCommand::Load)
@@ -2039,7 +2047,7 @@ impl eframe::App for Studio {
                     }
                     let duplicate_shortcut = self.objects.len() < 4096
                         && !self.playing
-                        && !ctx.egui_wants_keyboard_input()
+                        && self.shortcuts_available(&ctx)
                         && ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::D));
                     if ui
                         .add_enabled(self.objects.len() < 4096 && !self.playing, Button::new("Duplicate primary"))
