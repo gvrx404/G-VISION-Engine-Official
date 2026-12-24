@@ -36,9 +36,9 @@ Open **Animation preview** in Studio. Enter the local glTF or GLB path and
 choose Inspect to list skinned primitives, or enter the mesh, primitive and
 skin indices directly. Select a primitive and Load the file to select a clip,
 scrub time and change playback speed. Loop or reverse playback, or step by
-1/30 second while paused. Drag the viewport to orbit, scroll to
-zoom, or use Reset view to restore the camera. The preview leaves the
-scene unchanged and does not copy the model into the project.
+1/30 second while paused. Right-drag to look, middle-drag to pan, scroll to
+zoom, or use Reset view to restore the camera. The preview leaves the scene
+unchanged and does not copy the model into the project.
 
 ## Reusable animation buffers
 
