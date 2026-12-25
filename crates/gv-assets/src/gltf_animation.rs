@@ -108,12 +108,15 @@ pub struct SkinnedPrimitiveInfo {
 /// List skinned triangle primitives without decoding geometry or animation.
 pub fn list_skinned_primitives(source: &[u8]) -> Result<Vec<SkinnedPrimitiveInfo>, String> {
     let document = inspection_document(source)?;
-    let mut bindings = std::collections::BTreeSet::new();
+    let mut bindings = Vec::new();
     for node in document.nodes() {
         if let (Some(mesh), Some(skin)) = (node.mesh(), node.skin()) {
-            bindings.insert((mesh.index(), skin.index()));
+            bindings.try_reserve(1).map_err(|_| "Unable to allocate skinned glTF bindings")?;
+            bindings.push((mesh.index(), skin.index()));
         }
     }
+    bindings.sort_unstable();
+    bindings.dedup();
     let mut entries = Vec::new();
     for (mesh_index, skin_index) in bindings {
         let mesh = document.meshes().nth(mesh_index).ok_or("Unknown glTF mesh")?;
@@ -128,6 +131,7 @@ pub fn list_skinned_primitives(source: &[u8]) -> Result<Vec<SkinnedPrimitiveInfo
             if entries.len() >= 4096 {
                 return Err("Too many skinned primitives".into());
             }
+            entries.try_reserve(1).map_err(|_| "Unable to allocate skinned glTF primitive list")?;
             entries.push(SkinnedPrimitiveInfo {
                 mesh_index,
                 primitive_index: primitive.index(),
@@ -402,7 +406,9 @@ pub fn cook_motion_database(
     if animation_indices.is_empty() || animation_indices.len() > 4096 {
         return Err("Invalid animation selection".into());
     }
-    let unique: HashSet<_> = animation_indices.iter().copied().collect();
+    let mut unique = HashSet::new();
+    unique.try_reserve(animation_indices.len()).map_err(|_| "Unable to allocate animation selection")?;
+    unique.extend(animation_indices.iter().copied());
     if unique.len() != animation_indices.len() {
         return Err("Duplicate animation selection".into());
     }
@@ -416,6 +422,7 @@ pub fn cook_motion_database(
         if baked.len() > 1_000_000 - frames.len() {
             return Err("Motion database exceeds frame limit".into());
         }
+        frames.try_reserve(baked.len()).map_err(|_| "Unable to grow motion database frame table")?;
         frames.extend(baked);
     }
     MotionDatabase::new(frames).and_then(|db| db.to_bytes()).map_err(|e| e.to_string())

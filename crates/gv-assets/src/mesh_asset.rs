@@ -29,14 +29,17 @@ pub fn encode(mesh: &Mesh) -> Result<Vec<u8>, String> {
             }
         }
     }
+    let texture_bytes =
+        textures.iter().try_fold(0usize, |total, texture| total.checked_add(18)?.checked_add(texture.rgba.len()));
     let estimate = mesh
         .vertices
         .len()
-        .saturating_mul(117)
-        .saturating_add(mesh.indices.len().saturating_mul(4))
-        .saturating_add(textures.iter().map(|t| t.rgba.len().saturating_add(32)).sum::<usize>())
-        .saturating_add(mesh.sections.len().saturating_mul(32))
-        .saturating_add(128);
+        .checked_mul(113)
+        .and_then(|bytes| bytes.checked_add(mesh.indices.len().checked_mul(4)?))
+        .and_then(|bytes| bytes.checked_add(mesh.sections.len().checked_mul(29)?))
+        .and_then(|bytes| bytes.checked_add(texture_bytes?))
+        .and_then(|bytes| bytes.checked_add(48))
+        .ok_or_else(|| "Cooked mesh size overflow".to_owned())?;
     if estimate > MAX_FILE_BYTES {
         return Err("Cooked mesh exceeds 256 MiB".into());
     }
@@ -311,24 +314,24 @@ pub fn decode_with_cancellation(bytes: &[u8], mut is_cancelled: impl FnMut() -> 
             2 => AlphaMode::Blend,
             _ => return Err("Invalid cooked mesh alpha mode".into()),
         };
-        let mut maps = Vec::with_capacity(5);
-        for _ in 0..5 {
+        let mut maps: [Option<Arc<MaterialTexture>>; 5] = std::array::from_fn(|_| None);
+        for map in &mut maps {
             let id = input.u32()?;
-            maps.push(if id == u32::MAX {
+            *map = if id == u32::MAX {
                 None
             } else {
                 Some(Arc::clone(textures.get(id as usize).ok_or("Invalid cooked mesh texture reference")?))
-            });
+            };
         }
-        let mut maps = maps.into_iter();
+        let [base_color, metallic_roughness, emissive, normal_map, ambient_occlusion] = maps;
         sections.push(MeshSection {
             indices: start..end,
             alpha_mode,
-            base_color: maps.next().unwrap(),
-            metallic_roughness: maps.next().unwrap(),
-            emissive: maps.next().unwrap(),
-            normal_map: maps.next().unwrap(),
-            ambient_occlusion: maps.next().unwrap(),
+            base_color,
+            metallic_roughness,
+            emissive,
+            normal_map,
+            ambient_occlusion,
         });
     }
     if input.cursor != input.bytes.len() || (!sections.is_empty() && next_index as usize != index_count) {

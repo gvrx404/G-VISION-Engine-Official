@@ -1,8 +1,6 @@
-use super::{
-    partition_navigation::LINK_MAGIC, ActiveTile, NavMesh, NavigationTile, PartitionNavigation, PartitionStream, MAGIC,
-};
+use super::{ActiveTile, NavMesh, NavigationTile, PartitionNavigation, PartitionStream, LINK_MAGIC, MAGIC};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
@@ -398,7 +396,6 @@ impl AsyncNavigation {
         if updates.released.try_reserve_exact(release_capacity).is_err()
             || updates.activated.try_reserve(change_capacity).is_err()
             || updates.rejected.try_reserve(change_capacity).is_err()
-            || self.navigation.active.try_reserve(completion_capacity).is_err()
             || self.navigation.rejected.try_reserve(change_capacity).is_err()
         {
             return updates;

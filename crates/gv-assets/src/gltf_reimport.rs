@@ -40,8 +40,10 @@ impl PreparedStaticMeshImport {
         if !self.needs_import(ledger, id, artifact_available) {
             return Ok(ImportOutcome::Reused);
         }
-        publish(self.import()?)?;
-        ledger.record_success(id, self.fingerprint);
+        let artifact = self.import()?;
+        ledger.prepare_success(id)?;
+        publish(artifact)?;
+        ledger.record_success(id, self.fingerprint)?;
         Ok(ImportOutcome::Published)
     }
 

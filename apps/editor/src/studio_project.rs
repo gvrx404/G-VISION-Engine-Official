@@ -50,6 +50,13 @@ pub fn open(path: &Path) -> Result<PathBuf, String> {
     if !root.join("assets/meshes").is_dir() || !root.join("assets/scenes").is_dir() {
         return Err("Project asset directories are missing".into());
     }
+    let scene = std::fs::metadata(scene_path(&root)).map_err(|error| error.to_string())?;
+    if !scene.is_file() {
+        return Err("Project scene is not a file".into());
+    }
+    if scene.len() > MAX_SCENE_BYTES as u64 {
+        return Err("Project scene exceeds the 1 MB size limit".into());
+    }
     Ok(root)
 }
 

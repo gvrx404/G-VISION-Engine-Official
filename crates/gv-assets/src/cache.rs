@@ -125,12 +125,18 @@ impl AssetCache {
         roots: impl IntoIterator<Item = AssetId>,
     ) -> Result<Option<Vec<ResidentAsset>>, crate::dependencies::DependencyError> {
         let order = graph.load_order_many(roots)?;
-        let Some(data) = self.acquire_many(&order) else { return Ok(None) };
-        let mut assets = Vec::new();
-        if assets.try_reserve_exact(data.len()).is_err() {
+        if order.iter().any(|id| !self.entries.contains_key(id)) {
             return Ok(None);
         }
-        assets.extend(order.into_iter().zip(data).map(|(id, data)| ResidentAsset { id, data }));
+        let mut assets = Vec::new();
+        if assets.try_reserve_exact(order.len()).is_err() {
+            return Ok(None);
+        }
+        for id in order {
+            let data = Arc::clone(&self.entries[&id]);
+            self.record_use(id);
+            assets.push(ResidentAsset { id, data });
+        }
         Ok(Some(assets))
     }
 
@@ -245,11 +251,14 @@ impl AssetCache {
     pub fn evict_unused(&mut self, target_bytes: usize) -> usize {
         self.collect_retired();
         let mut candidates = Vec::new();
-        let candidate_count = self.entries.values().filter(|bytes| Arc::strong_count(bytes) == 1).count();
-        if candidates.try_reserve_exact(candidate_count).is_err() {
-            return 0;
+        for (&id, bytes) in &self.entries {
+            if Arc::strong_count(bytes) == 1 {
+                if candidates.try_reserve(1).is_err() {
+                    return 0;
+                }
+                candidates.push(id);
+            }
         }
-        candidates.extend(self.entries.iter().filter_map(|(&id, bytes)| (Arc::strong_count(bytes) == 1).then_some(id)));
         candidates.sort_unstable();
         let mut removed = 0;
         for id in candidates {
@@ -293,15 +302,14 @@ impl AssetCache {
     fn evict_lru_protected(&mut self, target_bytes: usize, protected: &std::collections::HashSet<AssetId>) -> usize {
         self.collect_retired();
         let mut candidates = Vec::new();
-        let candidate_count =
-            self.entries.iter().filter(|(id, data)| Arc::strong_count(data) == 1 && !protected.contains(id)).count();
-        if candidates.try_reserve_exact(candidate_count).is_err() {
-            return 0;
+        for (&id, data) in &self.entries {
+            if Arc::strong_count(data) == 1 && !protected.contains(&id) {
+                if candidates.try_reserve(1).is_err() {
+                    return 0;
+                }
+                candidates.push((self.last_used.get(&id).copied().unwrap_or(0), id));
+            }
         }
-        candidates.extend(self.entries.iter().filter_map(|(&id, data)| {
-            (Arc::strong_count(data) == 1 && !protected.contains(&id))
-                .then_some((self.last_used.get(&id).copied().unwrap_or(0), id))
-        }));
         candidates.sort_unstable_by_key(|(age, id)| (*age, *id));
         let mut removed = 0;
         for (_, id) in candidates {
@@ -414,30 +422,36 @@ impl AssetCache {
         }
         let resident_limit =
             self.total_budget.map_or(self.budget, |total| self.budget.min(total.saturating_sub(retired_after)));
-        let mut candidates: Vec<_> = self
-            .entries
-            .iter()
-            .filter(|(id, data)| !batch.contains_key(id) && !protected.contains(id) && Arc::strong_count(data) == 1)
-            .map(|(&id, data)| (self.last_used.get(&id).copied().unwrap_or(0), id, data.len()))
-            .collect();
+        let mut candidates = Vec::new();
+        for (&id, data) in &self.entries {
+            if !batch.contains_key(&id) && !protected.contains(&id) && Arc::strong_count(data) == 1 {
+                candidates.try_reserve(1).map_err(|_| "Asset cache eviction planning allocation failed")?;
+                candidates.push((self.last_used.get(&id).copied().unwrap_or(0), id, data.len()));
+            }
+        }
         candidates.sort_unstable_by_key(|&(age, id, _)| (age, id));
 
-        let mut victim_ids = Vec::new();
-        for (_, id, bytes) in candidates {
-            if resident_after <= resident_limit {
+        let mut resident_after_eviction = resident_after;
+        let mut victim_count = 0usize;
+        for &(_, _, bytes) in &candidates {
+            if resident_after_eviction <= resident_limit {
                 break;
             }
-            resident_after = resident_after.saturating_sub(bytes);
-            victim_ids.push(id);
+            resident_after_eviction = resident_after_eviction.saturating_sub(bytes);
+            victim_count += 1;
         }
-        if resident_after > resident_limit {
-            return if resident_after > self.budget {
+        if resident_after_eviction > resident_limit {
+            return if resident_after_eviction > self.budget {
                 Err("Asset cache budget exceeded")
             } else {
                 Err("Asset cache total budget exceeded")
             };
         }
-        self.generation.checked_add(1).ok_or("Asset cache generation exhausted")?;
+        let generation = self.generation.checked_add(1).ok_or("Asset cache generation exhausted")?;
+        let entries = self.prepare_batch(batch)?;
+        let mut victim_ids = Vec::new();
+        victim_ids.try_reserve_exact(victim_count).map_err(|_| "Asset cache eviction plan allocation failed")?;
+        victim_ids.extend(candidates.into_iter().take(victim_count).map(|(_, id, _)| id));
 
         for id in &victim_ids {
             if let Some(data) = self.entries.remove(id) {
@@ -445,7 +459,7 @@ impl AssetCache {
                 self.last_used.remove(id);
             }
         }
-        self.replace_batch(batch)?;
+        self.commit_batch(entries, resident_after_eviction, generation);
         Ok(AssetLoadReport { evicted_entries: victim_ids.len(), changed_entries, stats: self.stats() })
     }
 
@@ -489,8 +503,33 @@ impl AssetCache {
             }
         }
         let generation = self.generation.checked_add(1).ok_or("Asset cache generation exhausted")?;
-        let mut entries: Vec<_> = batch.into_iter().collect();
+        let entries = self.prepare_batch(batch)?;
+        self.commit_batch(entries, bytes, generation);
+        Ok(())
+    }
+
+    fn prepare_batch(&mut self, batch: HashMap<AssetId, Vec<u8>>) -> Result<Vec<(AssetId, Vec<u8>)>, &'static str> {
+        let mut entries = Vec::new();
+        entries.try_reserve_exact(batch.len()).map_err(|_| "Asset cache batch allocation failed")?;
+        entries.extend(batch);
         entries.sort_unstable_by_key(|(id, _)| *id);
+
+        let mut new_entries = 0usize;
+        let mut pinned_replacements = 0usize;
+        for (id, _) in &entries {
+            match self.entries.get(id) {
+                None => new_entries += 1,
+                Some(old) if Arc::strong_count(old) > 1 => pinned_replacements += 1,
+                Some(_) => {}
+            }
+        }
+        self.entries.try_reserve(new_entries).map_err(|_| "Asset cache index allocation failed")?;
+        self.last_used.try_reserve(entries.len()).map_err(|_| "Asset cache LRU index allocation failed")?;
+        self.retired.try_reserve(pinned_replacements).map_err(|_| "Asset cache retirement allocation failed")?;
+        Ok(entries)
+    }
+
+    fn commit_batch(&mut self, entries: Vec<(AssetId, Vec<u8>)>, bytes: usize, generation: u64) {
         for (id, data) in entries {
             self.record_use(id);
             if let Some(old) = self.entries.insert(id, Arc::from(data)) {
@@ -501,7 +540,6 @@ impl AssetCache {
         }
         self.bytes = bytes;
         self.generation = generation;
-        Ok(())
     }
 }
 

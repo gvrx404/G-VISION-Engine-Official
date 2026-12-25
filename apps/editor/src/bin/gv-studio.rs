@@ -1080,6 +1080,7 @@ fn delete_selection(objects: &mut Vec<Object>, primary: usize, extra: &std::coll
     true
 }
 
+#[cfg(test)]
 fn encode_scene(objects: &[Object]) -> String {
     let mut data = String::from("GVSC8\n");
     for o in objects {
@@ -1109,6 +1110,7 @@ fn encode_scene(objects: &[Object]) -> String {
 }
 
 fn encode_scene_document(objects: &[Object], sun: SunSettings, point: PointSettings, spot: SpotSettings) -> String {
+    use std::fmt::Write as _;
     let mut data = format!(
         "GVSC18\nSUN {} {} {} {} {} {} {} {}\nPOINT {} {} {} {} {} {} {} {} {}\nSPOT {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
         sun.azimuth,
@@ -1142,9 +1144,33 @@ fn encode_scene_document(objects: &[Object], sun: SunSettings, point: PointSetti
         spot.inner_angle,
         spot.outer_angle
     );
-    for (object, line) in objects.iter().zip(encode_scene(objects).lines().skip(1)) {
+    for object in objects {
         let factors = object.pbr_override.unwrap_or([-1., -1.]);
-        data.push_str(&format!("{line} {} {} {}\n", factors[0], factors[1], u8::from(object.dynamic_body)));
+        let _ = writeln!(
+            data,
+            "{}\t{}\t{} {} {} {} {} {} {} {} {} {}\t{}\t{}\t{} {} {} {} {} {} {}",
+            object.id,
+            object.parent.map_or_else(|| "-".to_owned(), |id| id.to_string()),
+            object.position.x,
+            object.position.y,
+            object.position.z,
+            object.size.x,
+            object.size.y,
+            object.size.z,
+            object.rotation.x,
+            object.rotation.y,
+            object.rotation.z,
+            object.rotation.w,
+            object.name,
+            object.mesh.as_deref().unwrap_or("-"),
+            object.material[0],
+            object.material[1],
+            object.material[2],
+            object.material[3],
+            factors[0],
+            factors[1],
+            u8::from(object.dynamic_body)
+        );
     }
     data
 }
@@ -1225,7 +1251,6 @@ fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
         });
     };
     let (settings, objects) = objects.split_once('\n').ok_or_else(invalid)?;
-    let settings = settings.split_whitespace().collect::<Vec<_>>();
     let expected = match data.lines().next() {
         Some("GVSC18" | "GVSC17") => 9,
         Some("GVSC16") => 8,
@@ -1234,6 +1259,10 @@ fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
         Some("GVSC13") => 5,
         _ => 4,
     };
+    if settings.split_whitespace().count() != expected {
+        return Err(invalid());
+    }
+    let settings = settings.split_whitespace().collect::<Vec<_>>();
     if settings.len() != expected || settings[0] != "SUN" {
         return Err(invalid());
     }
@@ -1287,6 +1316,9 @@ fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
 
 fn decode_point_settings(line: &str) -> std::io::Result<PointSettings> {
     let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    if line.split_whitespace().count() != 10 {
+        return Err(invalid());
+    }
     let tokens = line.split_whitespace().collect::<Vec<_>>();
     if tokens.len() != 10 || tokens[0] != "POINT" || !matches!(tokens[1], "0" | "1") {
         return Err(invalid());
@@ -1312,6 +1344,9 @@ fn decode_point_settings(line: &str) -> std::io::Result<PointSettings> {
 
 fn decode_spot_settings(line: &str) -> std::io::Result<SpotSettings> {
     let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    if line.split_whitespace().count() != 14 {
+        return Err(invalid());
+    }
     let tokens = line.split_whitespace().collect::<Vec<_>>();
     if tokens.len() != 14 || tokens[0] != "SPOT" || !matches!(tokens[1], "0" | "1") {
         return Err(invalid());
@@ -1370,12 +1405,15 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
     ) {
         return Err(invalid());
     }
+    let object_count = lines.clone().count();
+    if !(1..=4096).contains(&object_count) {
+        return Err(invalid());
+    }
     let mut objects = Vec::new();
+    objects.try_reserve_exact(object_count).map_err(|_| std::io::Error::other("Unable to allocate scene objects"))?;
     let mut ids = std::collections::HashSet::new();
+    ids.try_reserve(object_count).map_err(|_| std::io::Error::other("Unable to allocate scene object IDs"))?;
     for line in lines {
-        if objects.len() >= 4096 {
-            return Err(invalid());
-        }
         let (id, line) =
             if matches!(version, Some("GVSC3" | "GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10" | "GVSC18"))
             {
@@ -1408,16 +1446,19 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
             let name = if matches!(version, Some("GVSC8" | "GVSC10" | "GVSC18")) {
                 let (name, rest) = name.split_once('\t').ok_or_else(invalid)?;
                 let (reference, values) = rest.split_once('\t').ok_or_else(invalid)?;
+                let expected_material_values = if version == Some("GVSC18") {
+                    7
+                } else if version == Some("GVSC10") {
+                    6
+                } else {
+                    4
+                };
+                if values.split_whitespace().count() != expected_material_values {
+                    return Err(invalid());
+                }
                 let values: Vec<f32> =
                     values.split_whitespace().map(str::parse).collect::<Result<_, _>>().map_err(|_| invalid())?;
-                if values.len()
-                    != if version == Some("GVSC18") {
-                        7
-                    } else if version == Some("GVSC10") {
-                        6
-                    } else {
-                        4
-                    }
+                if values.len() != expected_material_values
                     || values[..4].iter().any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
                 {
                     return Err(invalid());
@@ -1472,9 +1513,14 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
         } else {
             (line, format!("Cube {:02}", objects.len() + 1))
         };
+        let expected_values =
+            if matches!(version, Some("GVSC6" | "GVSC7" | "GVSC8" | "GVSC10" | "GVSC18")) { 10 } else { 6 };
+        if numbers.split_whitespace().count() != expected_values {
+            return Err(invalid());
+        }
         let v: Vec<f32> =
             numbers.split_whitespace().map(str::parse).collect::<Result<_, _>>().map_err(|_| invalid())?;
-        if v.len() != if matches!(version, Some("GVSC6" | "GVSC7" | "GVSC8" | "GVSC10" | "GVSC18")) { 10 } else { 6 }
+        if v.len() != expected_values
             || v.iter().any(|x| !x.is_finite() || x.abs() > 1_000_000.)
             || v[3..6].iter().any(|x| *x < 0.000001)
         {

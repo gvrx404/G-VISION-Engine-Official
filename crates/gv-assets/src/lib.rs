@@ -85,19 +85,41 @@ impl AssetServer {
 
     /// Detect modification time, size and existence changes in path order.
     pub fn scan_changes(&mut self) -> Vec<AssetId> {
-        let ids: Vec<_> = self.records.keys().copied().collect();
-        self.scan_changes_for(ids)
+        let mut requested = Vec::new();
+        if requested.try_reserve_exact(self.records.len()).is_err() {
+            return Vec::new();
+        }
+        requested.extend(self.records.keys().copied());
+        self.scan_requested(requested)
     }
 
     /// Scan only the requested assets. Other records retain their previous
     /// metadata until they are scanned. Unknown and duplicate IDs are ignored.
     pub fn scan_changes_for(&mut self, ids: impl IntoIterator<Item = AssetId>) -> Vec<AssetId> {
-        let mut changed = Vec::new();
-        let mut visited = std::collections::HashSet::new();
+        let mut requested = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for id in ids {
-            if !visited.insert(id) {
+            if seen.contains(&id) {
                 continue;
             }
+            if seen.try_reserve(1).is_err() {
+                return Vec::new();
+            }
+            if requested.try_reserve(1).is_err() {
+                return Vec::new();
+            }
+            seen.insert(id);
+            requested.push(id);
+        }
+        self.scan_requested(requested)
+    }
+
+    fn scan_requested(&mut self, requested: Vec<AssetId>) -> Vec<AssetId> {
+        let mut changed = Vec::new();
+        if changed.try_reserve_exact(requested.len()).is_err() {
+            return Vec::new();
+        }
+        for id in requested {
             let Some(record) = self.records.get_mut(&id) else { continue };
             let metadata = fs::metadata(Path::new(&record.path)).ok();
             let modified = metadata.as_ref().and_then(|m| m.modified().ok());

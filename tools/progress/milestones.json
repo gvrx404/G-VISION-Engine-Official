@@ -1185,7 +1185,7 @@
           ]
         },
         {
-          "name": "Fallible navigation residency cache growth",
+          "name": "Fallible navigation event and rejection buffers",
           "status": "done",
           "paths": [
             "crates/gv-world/src/partition_navigation.rs",
@@ -1783,6 +1783,147 @@
       "name": "Production",
       "items": [
         {
+          "name": "Fallible asset registry staging",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/registry.rs"
+          ]
+        },
+        {
+          "name": "Validate opened project scene presence and size",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/studio_project.rs"
+          ]
+        },
+        {
+          "name": "Bounded and fallible scene document parsing",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/bin/gv-studio.rs"
+          ]
+        },
+        {
+          "name": "Single-buffer scene document serialization",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/bin/gv-studio.rs"
+          ]
+        },
+        {
+          "name": "Fallible cache batch and LRU eviction staging",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/cache.rs"
+          ]
+        },
+        {
+          "name": "Single-allocation dependency root acquisition",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/cache.rs"
+          ]
+        },
+        {
+          "name": "Fallible staged asset change scans",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/lib.rs"
+          ]
+        },
+        {
+          "name": "Fallible async dependency batch staging",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/dependencies.rs"
+          ]
+        },
+        {
+          "name": "Bounded dependency manifest serialization",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/dependencies.rs"
+          ]
+        },
+        {
+          "name": "Fallible deterministic sidecar fingerprint staging",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/gltf_settings.rs"
+          ]
+        },
+        {
+          "name": "Fallible deterministic glTF dependency path staging",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/gltf_file.rs"
+          ]
+        },
+        {
+          "name": "Fallible bounded glTF source reads",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/gltf_file.rs"
+          ]
+        },
+        {
+          "name": "Fallible skinned primitive listing",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/gltf_animation.rs"
+          ]
+        },
+        {
+          "name": "Fallible motion database frame staging",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/gltf_animation.rs"
+          ]
+        },
+        {
+          "name": "Bounded world background change staging",
+          "status": "done",
+          "paths": [
+            "crates/gv-world/src/background.rs"
+          ]
+        },
+        {
+          "name": "Persisted versioned glTF import settings",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/gltf_settings.rs"
+          ]
+        },
+        {
+          "name": "Cooked mesh loading in Studio",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/studio_mesh.rs"
+          ]
+        },
+        {
+          "name": "Checksummed cooked mesh validation",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/mesh_asset.rs"
+          ]
+        },
+        {
+          "name": "Exact checked cooked mesh size preflight",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/mesh_asset.rs"
+          ]
+        },
+        {
+          "name": "Versioned static mesh cooking",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/mesh_asset.rs",
+            "crates/gv-assets/src/bin/gv-cook.rs"
+          ]
+        },
+        {
           "name": "Asset cooking",
           "status": "done",
           "paths": [
@@ -1822,7 +1963,7 @@
           "paths": []
         },
         {
-          "name": "Fallible deterministic import ledger serialization",
+          "name": "Fallible import ledger load, update and serialization",
           "status": "done",
           "paths": [
             "crates/gv-assets/src/gltf_settings.rs"

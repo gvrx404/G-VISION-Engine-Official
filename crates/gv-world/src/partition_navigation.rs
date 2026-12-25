@@ -394,7 +394,6 @@ impl PartitionNavigation {
             || changes.released.try_reserve_exact(self.links.len()).is_err()
             || changes.activated.try_reserve(candidate_capacity).is_err()
             || changes.rejected.try_reserve(candidate_capacity).is_err()
-            || self.links.try_reserve(link_asset_count).is_err()
             || self.rejected.try_reserve(link_asset_count).is_err()
         {
             return None;
@@ -467,7 +466,6 @@ impl PartitionNavigation {
         if changes.activated.try_reserve_exact(change_capacity).is_err()
             || changes.rejected.try_reserve_exact(change_capacity).is_err()
             || changes.released.try_reserve_exact(release_capacity).is_err()
-            || self.active.try_reserve(tile_capacity).is_err()
             || self.rejected.try_reserve(change_capacity).is_err()
         {
             return changes;

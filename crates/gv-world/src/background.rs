@@ -127,28 +127,52 @@ impl WorldBackground {
         changes.activated.clear();
         changes.released.clear();
         changes.rejected.clear();
-        changes.activated.extend(input_changes.activated.iter().copied());
-        changes.released.extend(input_changes.released.iter().copied());
-        for (region, fingerprint) in terrain.regions_with_fingerprints() {
-            if self.terrain_fingerprints.get(&region.id) != Some(&fingerprint) {
-                changes.activated.push(region.id);
-                self.terrain_fingerprints.insert(region.id, fingerprint);
-            }
+        let terrain_enabled = self.terrain_navigation_radius.is_some();
+        if !terrain_enabled {
+            self.terrain_fingerprints.clear();
         }
-        self.terrain_fingerprints.retain(|id, _| {
-            if terrain.region_fingerprint(*id).is_some() {
-                true
-            } else {
-                changes.released.push(*id);
-                false
+        let mut terrain_staging_failed = false;
+        if terrain_enabled {
+            let region_count = terrain.regions().count();
+            let activated_capacity = input_changes
+                .activated
+                .len()
+                .checked_add(region_count)
+                .and_then(|count| count.checked_add(self.resident_seed.len()));
+            let released_capacity = input_changes.released.len().checked_add(self.terrain_fingerprints.len());
+            let pending_capacity = activated_capacity.and_then(|a| released_capacity.and_then(|r| a.checked_add(r)));
+            terrain_staging_failed = activated_capacity
+                .is_none_or(|count| changes.activated.try_reserve_exact(count).is_err())
+                || released_capacity.is_none_or(|count| changes.released.try_reserve_exact(count).is_err())
+                || pending_capacity.is_none_or(|count| self.pending_terrain.try_reserve(count).is_err())
+                || self.terrain_fingerprints.try_reserve(region_count).is_err();
+        }
+        if terrain_enabled && !terrain_staging_failed {
+            changes.activated.extend(input_changes.activated.iter().copied());
+            changes.released.extend(input_changes.released.iter().copied());
+            for (region, fingerprint) in terrain.regions_with_fingerprints() {
+                if self.terrain_fingerprints.get(&region.id) != Some(&fingerprint) {
+                    changes.activated.push(region.id);
+                    self.terrain_fingerprints.insert(region.id, fingerprint);
+                }
             }
-        });
-        changes.activated.extend(self.resident_seed.drain().filter(|id| terrain.region(*id).is_some()));
-        changes.activated.sort_unstable();
-        changes.activated.dedup();
-        changes.released.sort_unstable();
-        changes.released.dedup();
-        let terrain_navigation = if let Some(radius) = self.terrain_navigation_radius {
+            self.terrain_fingerprints.retain(|id, _| {
+                if terrain.region_fingerprint(*id).is_some() {
+                    true
+                } else {
+                    changes.released.push(*id);
+                    false
+                }
+            });
+            changes.activated.extend(self.resident_seed.drain().filter(|id| terrain.region(*id).is_some()));
+            changes.activated.sort_unstable_by_key(|id| (id.0.x, id.0.y));
+            changes.activated.dedup();
+            changes.released.sort_unstable_by_key(|id| (id.0.x, id.0.y));
+            changes.released.dedup();
+        }
+        let terrain_navigation = if terrain_staging_failed {
+            Err("terrain navigation change staging failed")
+        } else if let Some(radius) = self.terrain_navigation_radius {
             for &id in changes.activated.iter().chain(&changes.released) {
                 self.navigation.invalidate_terrain_region(id);
                 self.pending_terrain.insert(id);

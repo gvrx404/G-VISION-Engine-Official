@@ -62,8 +62,20 @@ impl ImportLedger {
         self.entries.get(&id) == Some(&fingerprint)
     }
 
-    pub fn record_success(&mut self, id: crate::AssetId, fingerprint: ImportFingerprint) {
+    pub(crate) fn prepare_success(&mut self, id: crate::AssetId) -> Result<(), String> {
+        if self.entries.contains_key(&id) {
+            return Ok(());
+        }
+        if self.entries.len() >= 100_000 {
+            return Err("Import ledger exceeds entry limit".into());
+        }
+        self.entries.try_reserve(1).map_err(|_| "Unable to grow import ledger".to_owned())
+    }
+
+    pub fn record_success(&mut self, id: crate::AssetId, fingerprint: ImportFingerprint) -> Result<(), String> {
+        self.prepare_success(id)?;
         self.entries.insert(id, fingerprint);
+        Ok(())
     }
 
     pub fn remove(&mut self, id: crate::AssetId) {
@@ -159,8 +171,10 @@ impl PreparedSkinImport {
         if !self.needs_import(ledger, id, artifact_available) {
             return Ok(ImportOutcome::Reused);
         }
-        publish(self.import()?)?;
-        ledger.record_success(id, self.fingerprint);
+        let artifact = self.import()?;
+        ledger.prepare_success(id)?;
+        publish(artifact)?;
+        ledger.record_success(id, self.fingerprint)?;
         Ok(ImportOutcome::Published)
     }
 }
@@ -208,9 +222,17 @@ impl SkinImportSettings {
         Ok(())
     }
 
+    fn canonicalized(&self) -> Self {
+        let mut settings = self.clone();
+        if let ClipSelection::Selected(indices) = &mut settings.clips {
+            indices.sort_unstable();
+        }
+        settings
+    }
+
     pub fn to_json(&self) -> Result<String, String> {
         self.validate()?;
-        serde_json::to_string_pretty(self).map_err(|e| e.to_string())
+        serde_json::to_string_pretty(&self.canonicalized()).map_err(|e| e.to_string())
     }
 
     /// Compute a repeatable cache key. Sidecar names are project-relative
@@ -218,16 +240,14 @@ impl SkinImportSettings {
     pub fn fingerprint(&self, source: &[u8], sidecars: &[(&str, &[u8])]) -> Result<ImportFingerprint, String> {
         use sha2::{Digest, Sha256};
         self.validate()?;
-        let mut names = std::collections::BTreeMap::new();
-        for &(name, bytes) in sidecars {
-            if name.is_empty() || names.insert(name, bytes).is_some() {
-                return Err("Empty or duplicate glTF sidecar name".into());
-            }
+        let mut names = Vec::new();
+        names.try_reserve_exact(sidecars.len()).map_err(|_| "Unable to allocate glTF sidecar fingerprint index")?;
+        names.extend_from_slice(sidecars);
+        names.sort_unstable_by_key(|(name, _)| *name);
+        if names.iter().any(|(name, _)| name.is_empty()) || names.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err("Empty or duplicate glTF sidecar name".into());
         }
-        let mut settings = self.clone();
-        if let ClipSelection::Selected(indices) = &mut settings.clips {
-            indices.sort_unstable();
-        }
+        let settings = self.canonicalized();
         let settings = serde_json::to_vec(&settings).map_err(|e| e.to_string())?;
         let mut hash = Sha256::new();
         hash.update(b"G-VISION glTF skin import v1");
@@ -293,7 +313,8 @@ impl SkinImportSettings {
         match &self.clips {
             ClipSelection::All => crate::gltf_animation::import_animated_primitive(source, mesh, primitive, skin),
             ClipSelection::Selected(indices) => {
-                let indices: Vec<_> = indices.iter().map(|&index| index as usize).collect();
+                let mut indices: Vec<_> = indices.iter().map(|&index| index as usize).collect();
+                indices.sort_unstable();
                 crate::gltf_animation::import_selected_primitive_clips(source, mesh, primitive, skin, &indices)
             }
         }
@@ -312,7 +333,7 @@ mod tests {
         let changed = settings.fingerprint(b"changed", &[]).unwrap();
         let mut ledger = ImportLedger::default();
         assert!(!ledger.matches(id, first));
-        ledger.record_success(id, first);
+        ledger.record_success(id, first).unwrap();
         assert!(ledger.matches(id, first));
         assert!(!ledger.matches(id, changed));
         let mut restored = ImportLedger::from_json(&ledger.to_json().unwrap()).unwrap();

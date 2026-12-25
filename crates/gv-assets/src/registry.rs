@@ -34,6 +34,7 @@ fn reserved_component(part: &str) -> bool {
 
 fn portable_path(path: &Path) -> Result<String, String> {
     let mut parts = Vec::new();
+    parts.try_reserve_exact(path.components().count()).map_err(|_| "Unable to allocate asset path components")?;
     for component in path.components() {
         let Component::Normal(part) = component else { return Err("Expected a project-relative asset path".into()) };
         let part = part.to_str().ok_or("Asset paths must be UTF-8")?;
@@ -50,7 +51,19 @@ fn portable_path(path: &Path) -> Result<String, String> {
     if parts.is_empty() {
         return Err("Empty asset path".into());
     }
-    Ok(parts.join("/"))
+    let length = parts
+        .iter()
+        .try_fold(parts.len() - 1, |length, part| length.checked_add(part.len()))
+        .ok_or("Asset path length overflow")?;
+    let mut portable = String::new();
+    portable.try_reserve_exact(length).map_err(|_| "Unable to allocate portable asset path")?;
+    for (index, part) in parts.into_iter().enumerate() {
+        if index > 0 {
+            portable.push('/');
+        }
+        portable.push_str(part);
+    }
+    Ok(portable)
 }
 
 fn parse_path(path: &str) -> Result<PathBuf, String> {
@@ -60,6 +73,21 @@ fn parse_path(path: &str) -> Result<PathBuf, String> {
     let path = PathBuf::from(path);
     portable_path(&path)?;
     Ok(path)
+}
+
+fn folded_path(path: &str) -> Result<String, String> {
+    let mut folded = String::new();
+    folded.try_reserve_exact(path.len()).map_err(|_| "Unable to allocate folded asset path")?;
+    folded.extend(path.chars().map(
+        |character| {
+            if character.is_ascii() {
+                character.to_ascii_lowercase()
+            } else {
+                character
+            }
+        },
+    ));
+    Ok(folded)
 }
 
 impl AssetServer {
@@ -84,7 +112,9 @@ impl AssetServer {
     /// Files are moved by the caller. Asset IDs and dependency references stay stable.
     pub fn relocate_many(&mut self, moves: &[(AssetId, PathBuf)]) -> Result<(), String> {
         let mut ids = HashSet::new();
-        let mut planned = Vec::with_capacity(moves.len());
+        ids.try_reserve(moves.len()).map_err(|_| "Unable to allocate asset relocation ID set")?;
+        let mut planned = Vec::new();
+        planned.try_reserve_exact(moves.len()).map_err(|_| "Unable to allocate asset relocation plan")?;
         for (id, path) in moves {
             if !ids.insert(*id) || !self.records.contains_key(id) {
                 return Err("Duplicate or unknown asset ID".into());
@@ -93,15 +123,18 @@ impl AssetServer {
             planned.push((*id, path));
         }
         let mut paths = HashSet::new();
+        paths
+            .try_reserve(self.records.len().checked_add(planned.len()).ok_or("Asset path count overflow")?)
+            .map_err(|_| "Unable to allocate asset relocation path set")?;
         for record in self.records.values().filter(|record| !ids.contains(&record.id)) {
             if let Ok(path) = portable_path(&record.path) {
-                if !paths.insert(path.to_ascii_lowercase()) {
+                if !paths.insert(folded_path(&path)?) {
                     return Err("Asset paths differ only by ASCII case".into());
                 }
             }
         }
         for (_, path) in &planned {
-            if !paths.insert(portable_path(path)?.to_ascii_lowercase()) {
+            if !paths.insert(folded_path(&portable_path(path)?)?) {
                 return Err("Asset path is already registered".into());
             }
         }
@@ -125,16 +158,27 @@ impl AssetServer {
         if self.records.len() > MAX_ENTRIES {
             return Err("Asset registry exceeds entry limit".into());
         }
-        let mut entries = self
-            .records
-            .values()
-            .map(|record| Ok(Entry { id: record.id, path: portable_path(&record.path)? }))
-            .collect::<Result<Vec<_>, String>>()?;
-        let mut paths = HashSet::new();
-        if entries.iter().any(|entry| !paths.insert(entry.path.to_ascii_lowercase())) {
-            return Err("Asset paths differ only by ASCII case".into());
+        let mut entries = Vec::new();
+        entries.try_reserve_exact(self.records.len()).map_err(|_| "Unable to allocate asset registry entries")?;
+        for record in self.records.values() {
+            entries.push(Entry { id: record.id, path: portable_path(&record.path)? });
         }
-        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        let mut paths = HashSet::new();
+        paths.try_reserve(entries.len()).map_err(|_| "Unable to allocate asset registry path set")?;
+        let mut estimated_bytes = 64usize;
+        for entry in &entries {
+            if !paths.insert(folded_path(&entry.path)?) {
+                return Err("Asset paths differ only by ASCII case".into());
+            }
+            estimated_bytes = estimated_bytes
+                .checked_add(96)
+                .and_then(|bytes| bytes.checked_add(entry.path.len()))
+                .ok_or("Asset registry size overflow")?;
+            if estimated_bytes > MAX_BYTES {
+                return Err("Asset registry exceeds size limit".into());
+            }
+        }
+        entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
         let json = serde_json::to_string_pretty(&Registry { version: 1, entries }).map_err(|e| e.to_string())?;
         if json.len() > MAX_BYTES {
             return Err("Asset registry exceeds size limit".into());
@@ -154,13 +198,14 @@ impl AssetServer {
         }
         let mut server = Self::default();
         let mut ids = HashSet::new();
+        ids.try_reserve(registry.entries.len()).map_err(|_| "Unable to allocate asset registry ID set")?;
         let mut paths = HashSet::new();
+        paths.try_reserve(registry.entries.len()).map_err(|_| "Unable to allocate asset registry path set")?;
+        server.records.try_reserve(registry.entries.len()).map_err(|_| "Unable to allocate asset registry records")?;
+        server.by_path.try_reserve(registry.entries.len()).map_err(|_| "Unable to allocate asset registry paths")?;
         for entry in registry.entries {
             let path = parse_path(&entry.path)?;
-            if !ids.insert(entry.id)
-                || !paths.insert(entry.path.to_ascii_lowercase())
-                || server.by_path.contains_key(&path)
-            {
+            if !ids.insert(entry.id) || !paths.insert(folded_path(&entry.path)?) || server.by_path.contains_key(&path) {
                 return Err("Duplicate asset ID or path".into());
             }
             let metadata = fs::metadata(&path).ok();

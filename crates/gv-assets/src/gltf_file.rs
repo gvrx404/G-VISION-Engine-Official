@@ -43,13 +43,18 @@ pub fn read_mesh_source(path: &Path) -> Result<Vec<u8>, String> {
 
 fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .map_err(|e| e.to_string())?
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() > limit {
-        return Err("File exceeds the mesh import size limit".into());
+    let mut reader = std::fs::File::open(path).map_err(|e| e.to_string())?.take(limit as u64 + 1);
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        let read = reader.read(&mut chunk).map_err(|e| e.to_string())?;
+        if read == 0 {
+            break;
+        }
+        if bytes.len().checked_add(read).is_none_or(|size| size > limit) {
+            return Err("File exceeds the mesh import size limit".into());
+        }
+        bytes.try_reserve(read).map_err(|_| "Unable to allocate glTF source bytes")?;
+        bytes.extend_from_slice(&chunk[..read]);
     }
     Ok(bytes)
 }
@@ -98,7 +103,7 @@ pub fn gltf_dependencies(path: &Path) -> Result<Vec<std::path::PathBuf>, String>
         .unwrap_or_else(|| Path::new("."))
         .canonicalize()
         .map_err(|e| e.to_string())?;
-    let mut paths = std::collections::BTreeSet::new();
+    let mut paths = Vec::new();
     let buffers = document.buffers().filter_map(|b| match b.source() {
         gltf::buffer::Source::Uri(uri) => Some(uri),
         _ => None,
@@ -108,9 +113,12 @@ pub fn gltf_dependencies(path: &Path) -> Result<Vec<std::path::PathBuf>, String>
         _ => None,
     });
     for uri in buffers.chain(images).filter(|uri| !uri.starts_with("data:")) {
-        paths.insert(sidecar_path(&directory, uri)?);
+        paths.try_reserve(1).map_err(|_| "Unable to allocate glTF dependency paths")?;
+        paths.push(sidecar_path(&directory, uri)?);
     }
-    Ok(paths.into_iter().collect())
+    paths.sort_unstable();
+    paths.dedup();
+    Ok(paths)
 }
 
 impl crate::AssetServer {

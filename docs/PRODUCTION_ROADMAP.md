@@ -90,19 +90,26 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 ## Assets / Import pipeline
 
 - [ ] Asset identity registry
+- [x] Fallible asset registry staging
 - [ ] Asset source metadata
 - [ ] Importer plugin interface
 - [x] Static GLB and embedded glTF import
 - [x] glTF external buffer import
+- [x] Fallible glTF dependency path staging
+- [x] Fallible bounded glTF source reads
+- [x] Fallible skinned primitive listing
+- [x] Fallible motion database frame staging
 - [ ] glTF animation import
 - [ ] Texture format import (in progress)
 - [x] External glTF base-color image packaging
 - [ ] Audio source import
 - [ ] Material source import (in progress)
 - [ ] Skeleton source import
+- [x] Bounded dependency manifest serialization
 - [ ] Import dependency graph
-- [ ] Import settings persistence
+- [x] Import settings persistence
 - [x] Deterministic import hashes
+- [x] Fallible deterministic sidecar fingerprint staging
 - [ ] Incremental reimport (in progress)
 - [ ] Import job cancellation
 - [ ] Import diagnostics (in progress)
@@ -116,9 +123,10 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Import regression fixtures
 - [ ] Import performance tests
 - [ ] Import batch processing
-- [ ] Versioned static mesh cooking
-- [ ] Checksummed cooked mesh verification
-- [ ] Cooked mesh loading in Studio
+- [x] Versioned static mesh cooking
+- [x] Exact checked cooked mesh size preflight
+- [x] Checksummed cooked mesh verification
+- [x] Cooked mesh loading in Studio
 - [x] Deterministic and fallible incremental static mesh publication ledger
 
 ## Assets / Runtime
@@ -127,9 +135,13 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [x] Async asset requests
 - [x] Asset request cancellation
 - [ ] Asset dependency loading (in progress)
+- [x] Fallible async dependency batch staging
 - [ ] Asset reference counting
 - [ ] Asset unload scheduling
 - [ ] Asset memory budgets (in progress)
+- [x] Fallible cache batch and LRU eviction staging
+- [x] Single-allocation dependency root acquisition
+- [x] Fallible staged asset change scans
 - [x] Asset cache LRU eviction and budget trim benchmark
 - [x] Budget-aware hot reload admission
 - [x] Asset priority queues
@@ -1209,6 +1221,9 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Autosave recovery
 - [ ] Scene tab management
 - [ ] Scene validation panel
+- [x] Bounded and fallible scene document parsing
+- [x] Single-buffer scene document serialization
+- [x] Validate opened project scene presence and size
 - [ ] Scene editing tests
 - [x] Prune inactive decoded mesh and collision cache entries
 - [x] Shrink oversized Studio scene scratch buffers after reductions
@@ -1302,6 +1317,7 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [x] Streaming latency metrics
 - [x] Streaming stall detection
 - [x] Batched retired-payload bookkeeping for world stream unloads
+- [x] Bounded world background change staging
 - [ ] Streaming debug map (in progress)
 - [ ] Cell version migration
 - [ ] Streaming save coordination

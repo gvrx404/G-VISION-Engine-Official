@@ -2,6 +2,9 @@
 use crate::AssetId;
 use std::collections::{HashMap, HashSet};
 
+const MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
+const MAX_MANIFEST_ENTRIES: usize = 100_000;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum DependencyError {
     Missing(AssetId),
@@ -64,22 +67,53 @@ impl DependencyGraph {
     }
     /// Serialize in stable ID order for cooked asset manifests.
     pub fn manifest_json(&self) -> Result<String, String> {
-        let mut entries: Vec<_> =
-            self.dependencies.iter().map(|(&id, deps)| ManifestEntry { id, dependencies: deps.clone() }).collect();
+        if self.dependencies.len() > MAX_MANIFEST_ENTRIES {
+            return Err("Dependency manifest exceeds entry limit".into());
+        }
+        if self.dependencies.values().flatten().any(|id| !self.dependencies.contains_key(id)) {
+            return Err("Dependency manifest contains a missing asset ID".into());
+        }
+        let mut entries = Vec::new();
+        entries.try_reserve_exact(self.dependencies.len()).map_err(|e| e.to_string())?;
+        let mut estimated_bytes = 64usize;
+        for (&id, deps) in &self.dependencies {
+            // UUIDs occupy 36 bytes in JSON. This bound includes pretty-print
+            // punctuation and indentation, so oversized graphs fail preflight.
+            let entry_bytes = deps
+                .len()
+                .checked_mul(48)
+                .and_then(|bytes| bytes.checked_add(128))
+                .ok_or_else(|| "Dependency manifest size overflow".to_owned())?;
+            estimated_bytes = estimated_bytes
+                .checked_add(entry_bytes)
+                .ok_or_else(|| "Dependency manifest size overflow".to_owned())?;
+            if estimated_bytes > MAX_MANIFEST_BYTES {
+                return Err("Dependency manifest exceeds size limit".into());
+            }
+            let mut dependencies = Vec::new();
+            dependencies.try_reserve_exact(deps.len()).map_err(|e| e.to_string())?;
+            dependencies.extend_from_slice(deps);
+            entries.push(ManifestEntry { id, dependencies });
+        }
         entries.sort_unstable_by_key(|entry| entry.id);
-        serde_json::to_string_pretty(&Manifest { version: 1, entries }).map_err(|e| e.to_string())
+        let json = serde_json::to_string_pretty(&Manifest { version: 1, entries }).map_err(|e| e.to_string())?;
+        if json.len() > MAX_MANIFEST_BYTES {
+            return Err("Dependency manifest exceeds size limit".into());
+        }
+        Ok(json)
     }
 
     /// Read a bounded manifest. Cycles are checked when a root is requested.
     pub fn from_manifest_json(json: &str) -> Result<Self, String> {
-        if json.len() > 16 * 1024 * 1024 {
+        if json.len() > MAX_MANIFEST_BYTES {
             return Err("Dependency manifest exceeds size limit".into());
         }
         let manifest: Manifest = serde_json::from_str(json).map_err(|e| e.to_string())?;
-        if manifest.version != 1 || manifest.entries.len() > 100_000 {
+        if manifest.version != 1 || manifest.entries.len() > MAX_MANIFEST_ENTRIES {
             return Err("Unsupported dependency manifest".into());
         }
         let mut graph = Self::default();
+        graph.dependencies.try_reserve(manifest.entries.len()).map_err(|e| e.to_string())?;
         for entry in manifest.entries {
             if graph.dependencies.contains_key(&entry.id) {
                 return Err("Duplicate asset ID".into());
@@ -337,13 +371,13 @@ impl DependencyLoader {
             return Err("A dependency load is already active".into());
         }
         let order = graph.load_order_many(roots).map_err(|e| format!("{e:?}"))?;
-        let queue: std::collections::VecDeque<_> = order
-            .into_iter()
-            .map(|id| {
-                let name = name(id).filter(|n| crate::stream_pack::valid_name(n)).ok_or("Invalid pack entry name")?;
-                Ok((id, name))
-            })
-            .collect::<Result<_, &str>>()?;
+        let mut queue = std::collections::VecDeque::new();
+        queue.try_reserve(order.len()).map_err(|_| "Unable to allocate dependency load queue")?;
+        for id in order {
+            let name = name(id).filter(|n| crate::stream_pack::valid_name(n)).ok_or("Invalid pack entry name")?;
+            queue.push_back((id, name));
+        }
+        self.loaded.try_reserve(queue.len()).map_err(|_| "Unable to allocate dependency load result map")?;
         self.queue = queue;
         self.loaded.clear();
         self.limit = limit;
