@@ -2355,6 +2355,11 @@
   },
   "commits": [
     {
+      "hash": "12bf466",
+      "subject": "Fix world partition build and report collision memory",
+      "date": "2026-12-25T15:25:44+05:30"
+    },
+    {
       "hash": "c17a0a9",
       "subject": "Harden streaming memory and collision updates",
       "date": "2026-12-25T15:16:36+05:30"
@@ -2388,11 +2393,6 @@
       "hash": "cf6e752",
       "subject": "Bound streamed mesh upload and scene memory",
       "date": "2026-12-24T18:35:20+05:30"
-    },
-    {
-      "hash": "2c12d26",
-      "subject": "Bound scene cache memory and report evictions",
-      "date": "2026-12-24T17:31:03+05:30"
     }
   ],
   "groups": [
@@ -7637,5 +7637,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "c17a0a9"
+  "head": "12bf466"
 }
