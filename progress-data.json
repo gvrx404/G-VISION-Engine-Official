@@ -1969,7 +1969,7 @@
           "evidencePresent": true
         },
         {
-          "name": "Fallible navigation residency cache growth",
+          "name": "Fallible navigation event and rejection buffers",
           "status": "done",
           "paths": [
             "crates/gv-world/src/partition_navigation.rs",
@@ -2644,6 +2644,167 @@
       "name": "Production",
       "items": [
         {
+          "name": "Fallible asset registry staging",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/registry.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Validate opened project scene presence and size",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/studio_project.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Bounded and fallible scene document parsing",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/bin/gv-studio.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Single-buffer scene document serialization",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/bin/gv-studio.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Fallible cache batch and LRU eviction staging",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/cache.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Single-allocation dependency root acquisition",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/cache.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Fallible staged asset change scans",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/lib.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Fallible async dependency batch staging",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/dependencies.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Bounded dependency manifest serialization",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/dependencies.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Fallible deterministic sidecar fingerprint staging",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/gltf_settings.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Fallible deterministic glTF dependency path staging",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/gltf_file.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Fallible bounded glTF source reads",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/gltf_file.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Fallible skinned primitive listing",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/gltf_animation.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Fallible motion database frame staging",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/gltf_animation.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Bounded world background change staging",
+          "status": "done",
+          "paths": [
+            "crates/gv-world/src/background.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Persisted versioned glTF import settings",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/gltf_settings.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Cooked mesh loading in Studio",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/studio_mesh.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Checksummed cooked mesh validation",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/mesh_asset.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Exact checked cooked mesh size preflight",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/mesh_asset.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Versioned static mesh cooking",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/mesh_asset.rs",
+            "crates/gv-assets/src/bin/gv-cook.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
           "name": "Asset cooking",
           "status": "done",
           "paths": [
@@ -2689,7 +2850,7 @@
           "evidencePresent": true
         },
         {
-          "name": "Fallible deterministic import ledger serialization",
+          "name": "Fallible import ledger load, update and serialization",
           "status": "done",
           "paths": [
             "crates/gv-assets/src/gltf_settings.rs"
@@ -2700,10 +2861,10 @@
     }
   ],
   "roadmap": {
-    "total": 1483,
-    "done": 381,
+    "total": 1519,
+    "done": 421,
     "partial": 85,
-    "productionTotal": 1249,
+    "productionTotal": 1265,
     "areas": [
       {
         "name": "Rendering",
@@ -2714,8 +2875,8 @@
       },
       {
         "name": "World",
-        "total": 129,
-        "done": 52,
+        "total": 130,
+        "done": 53,
         "partial": 22,
         "groups": 5
       },
@@ -2749,15 +2910,15 @@
       },
       {
         "name": "Assets",
-        "total": 82,
-        "done": 16,
+        "total": 94,
+        "done": 32,
         "partial": 8,
         "groups": 3
       },
       {
         "name": "Studio",
-        "total": 66,
-        "done": 26,
+        "total": 69,
+        "done": 29,
         "partial": 5,
         "groups": 2
       },
@@ -2824,6 +2985,11 @@
   },
   "commits": [
     {
+      "hash": "474d723",
+      "subject": "Harden asset and scene staging",
+      "date": "2026-12-26T05:13:52+05:30"
+    },
+    {
       "hash": "d9010fe",
       "subject": "Add cooked mesh residency controls",
       "date": "2026-12-26T04:12:45+05:30"
@@ -2857,11 +3023,6 @@
       "hash": "92e969a",
       "subject": "Harden streamed world and render graph memory paths",
       "date": "2026-12-25T22:16:55+05:30"
-    },
-    {
-      "hash": "768c0c5",
-      "subject": "Harden terrain and renderer memory paths",
-      "date": "2026-12-25T21:16:31+05:30"
     }
   ],
   "groups": [
@@ -3913,6 +4074,10 @@
         },
         {
           "name": "Batched retired-payload bookkeeping for world stream unloads",
+          "status": "done"
+        },
+        {
+          "name": "Bounded world background change staging",
           "status": "done"
         },
         {
@@ -5014,6 +5179,10 @@
           "status": "planned"
         },
         {
+          "name": "Fallible asset registry staging",
+          "status": "done"
+        },
+        {
           "name": "Asset source metadata",
           "status": "planned"
         },
@@ -5027,6 +5196,22 @@
         },
         {
           "name": "glTF external buffer import",
+          "status": "done"
+        },
+        {
+          "name": "Fallible glTF dependency path staging",
+          "status": "done"
+        },
+        {
+          "name": "Fallible bounded glTF source reads",
+          "status": "done"
+        },
+        {
+          "name": "Fallible skinned primitive listing",
+          "status": "done"
+        },
+        {
+          "name": "Fallible motion database frame staging",
           "status": "done"
         },
         {
@@ -5054,15 +5239,23 @@
           "status": "planned"
         },
         {
+          "name": "Bounded dependency manifest serialization",
+          "status": "done"
+        },
+        {
           "name": "Import dependency graph",
           "status": "planned"
         },
         {
           "name": "Import settings persistence",
-          "status": "planned"
+          "status": "done"
         },
         {
           "name": "Deterministic import hashes",
+          "status": "done"
+        },
+        {
+          "name": "Fallible deterministic sidecar fingerprint staging",
           "status": "done"
         },
         {
@@ -5119,15 +5312,19 @@
         },
         {
           "name": "Versioned static mesh cooking",
-          "status": "planned"
+          "status": "done"
+        },
+        {
+          "name": "Exact checked cooked mesh size preflight",
+          "status": "done"
         },
         {
           "name": "Checksummed cooked mesh verification",
-          "status": "planned"
+          "status": "done"
         },
         {
           "name": "Cooked mesh loading in Studio",
-          "status": "planned"
+          "status": "done"
         },
         {
           "name": "Deterministic and fallible incremental static mesh publication ledger",
@@ -5156,6 +5353,10 @@
           "status": "partial"
         },
         {
+          "name": "Fallible async dependency batch staging",
+          "status": "done"
+        },
+        {
           "name": "Asset reference counting",
           "status": "planned"
         },
@@ -5166,6 +5367,18 @@
         {
           "name": "Asset memory budgets",
           "status": "partial"
+        },
+        {
+          "name": "Fallible cache batch and LRU eviction staging",
+          "status": "done"
+        },
+        {
+          "name": "Single-allocation dependency root acquisition",
+          "status": "done"
+        },
+        {
+          "name": "Fallible staged asset change scans",
+          "status": "done"
         },
         {
           "name": "Asset cache LRU eviction and budget trim benchmark",
@@ -5348,6 +5561,18 @@
         {
           "name": "Scene validation panel",
           "status": "planned"
+        },
+        {
+          "name": "Bounded and fallible scene document parsing",
+          "status": "done"
+        },
+        {
+          "name": "Single-buffer scene document serialization",
+          "status": "done"
+        },
+        {
+          "name": "Validate opened project scene presence and size",
+          "status": "done"
         },
         {
           "name": "Scene editing tests",
@@ -8146,5 +8371,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "d9010fe"
+  "head": "474d723"
 }
