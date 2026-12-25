@@ -1325,13 +1325,21 @@ impl PartitionScene {
         self.asset_names.retain(|_, name| Arc::strong_count(name) > 1);
     }
 
+    fn clear_active_asset_scratch(&mut self) {
+        if self.active_asset_scratch.capacity() > 256
+            && self.active_asset_scratch.len().saturating_mul(4) < self.active_asset_scratch.capacity()
+        {
+            self.active_asset_scratch.shrink_to_fit();
+        }
+        self.active_asset_scratch.clear();
+    }
+
     fn bind_stream(&mut self, id: u64) {
         if self.stream_id == Some(id) {
             return;
         }
         self.stream_id = Some(id);
         self.asset_names = HashMap::new();
-        self.active_asset_scratch.clear();
         self.cache = HashMap::new();
         self.mesh_cache_cpu_bytes = 0;
         self.mesh_cache_clock = 0;
@@ -1526,7 +1534,7 @@ impl PartitionScene {
             instances.push((entity, transform, name, stream.asset(&asset.0).is_some()));
         }
         instances.sort_unstable_by_key(|(entity, _, _, _)| entity.0);
-        self.active_asset_scratch.clear();
+        self.clear_active_asset_scratch();
         self.active_asset_scratch
             .extend(instances.iter().filter(|(_, _, _, resident)| *resident).map(|(_, _, name, _)| Arc::clone(name)));
         self.decode_tasks.retain(|name, _| self.active_asset_scratch.contains(name.as_str()));

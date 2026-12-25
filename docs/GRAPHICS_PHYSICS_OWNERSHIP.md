@@ -26,9 +26,13 @@ are scaled. One collision mesh is limited to 2,000,000 vertices and 6,000,000
 indices; large worlds should use streamed collision chunks.
 `TriangleMesh::memory_bytes` and `StaticMeshScene::mesh_memory_bytes` report
 retained geometry capacities. `StaticMeshScene::spatial_index_memory_bytes`
-reports broad-phase node payloads, and `memory_bytes` combines them; allocator
-bookkeeping is excluded. The reference `PhysicsWorld` and `PhysicsSnapshot`
-also report their retained body-vector capacities.
+reports the flat broad-phase node buffer capacity, and `memory_bytes` combines
+these payload estimates; map and allocator bookkeeping are excluded. The
+reference `PhysicsWorld` and `PhysicsSnapshot` also report retained body-vector
+capacities. `BoxWorld::memory_bytes` includes body storage and its reusable
+body and broad-phase scratch buffers. `PartitionCollision::memory_bytes` adds
+the static scene estimate and region-key payloads; async job outputs are not
+included.
 Studio retains lazily cooked collision BVHs under a 256 MiB cache budget.
 Oversized BVHs remain queryable but are rebuilt for later queries.
 

@@ -93,6 +93,15 @@ fn sweep_static(position: Vec3, half: Vec3, displacement: Vec3, target: BoxBody)
 }
 
 impl BoxWorld {
+    /// Retained body and broad-phase scratch capacities, excluding allocator metadata.
+    pub fn memory_bytes(&self) -> usize {
+        self.bodies
+            .capacity()
+            .saturating_add(self.scratch_bodies.capacity())
+            .saturating_mul(std::mem::size_of::<BoxBody>())
+            .saturating_add(self.intervals.capacity().saturating_mul(std::mem::size_of::<(f32, f32, usize)>()))
+    }
+
     pub fn new(mut bodies: Vec<BoxBody>, floor: Option<f32>) -> Option<Self> {
         if floor.is_some_and(|y| !y.is_finite())
             || bodies.iter().any(|b| {
@@ -327,6 +336,8 @@ impl BoxWorld {
             }
         }
         if next.iter().any(|b| !b.velocity.is_finite()) {
+            self.scratch_bodies = next;
+            self.intervals = intervals;
             return false;
         }
         // Advance to the earliest impact across the whole world. Recompute
@@ -342,6 +353,8 @@ impl BoxWorld {
                 (b.position.x.min(end) - b.half.x, b.position.x.max(end) + b.half.x, i)
             }));
             if intervals.iter().any(|(a, b, _)| !a.is_finite() || !b.is_finite()) {
+                self.scratch_bodies = next;
+                self.intervals = intervals;
                 return false;
             }
             intervals.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
@@ -384,6 +397,8 @@ impl BoxWorld {
             events += 1;
             // Leave the original world untouched if the impact budget is exhausted.
             if events >= event_limit && remaining > 0. {
+                self.scratch_bodies = next;
+                self.intervals = intervals;
                 return false;
             }
         }
@@ -444,6 +459,8 @@ impl BoxWorld {
             }
         }
         if next.iter().any(|b| !b.position.is_finite() || !b.velocity.is_finite()) {
+            self.scratch_bodies = next;
+            self.intervals = intervals;
             return false;
         }
         std::mem::swap(&mut self.bodies, &mut next);
@@ -502,12 +519,45 @@ mod tests {
     }
 
     #[test]
+    fn rejected_tick_retains_reusable_scratch_capacity() {
+        let mut world = BoxWorld::new(
+            vec![BoxBody {
+                position: Vec3::new(f32::MAX, 0., 0.),
+                velocity: Vec3::X * f32::MAX,
+                half: Vec3::ONE,
+                inverse_mass: 1.,
+            }],
+            None,
+        )
+        .unwrap();
+        let body_before = world.bodies()[0];
+
+        assert!(!world.step(0.05));
+        assert_eq!(world.bodies()[0].position, body_before.position);
+        assert_eq!(world.bodies()[0].velocity, body_before.velocity);
+        let retained = world.memory_bytes();
+        assert!(retained >= 2 * std::mem::size_of::<BoxBody>() + std::mem::size_of::<(f32, f32, usize)>());
+
+        assert!(!world.step(0.05));
+        assert_eq!(world.memory_bytes(), retained);
+        assert_eq!(world.bodies()[0].position, body_before.position);
+        assert_eq!(world.bodies()[0].velocity, body_before.velocity);
+    }
+
+    #[test]
     fn fixed_steps_reuse_scratch_without_changing_snapshot_behavior() {
         let mut world = BoxWorld::new(vec![body(2., 1.), body(0., 0.)], Some(-2.)).unwrap();
         assert!(world.step(0.01));
         assert!(world.step(0.01));
         let body_capacity = world.scratch_bodies.capacity();
         let interval_capacity = world.intervals.capacity();
+        let expected_memory = world
+            .bodies
+            .capacity()
+            .saturating_add(body_capacity)
+            .saturating_mul(std::mem::size_of::<BoxBody>())
+            .saturating_add(interval_capacity.saturating_mul(std::mem::size_of::<(f32, f32, usize)>()));
+        assert_eq!(world.memory_bytes(), expected_memory);
         let checkpoint = world.snapshot();
         assert!(world.step(0.01));
         assert!(world.step(0.01));

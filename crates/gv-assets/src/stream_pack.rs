@@ -7,6 +7,34 @@ use std::{
 
 const BLOCK_BYTES: usize = 64 * 1024;
 
+struct LimitedWriter<'a, W> {
+    inner: &'a mut W,
+    remaining: u64,
+    written: u64,
+    exceeded: bool,
+}
+
+impl<W: Write> Write for LimitedWriter<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.is_empty() {
+            return Ok(0);
+        }
+        if self.remaining == 0 {
+            self.exceeded = true;
+            return Ok(0);
+        }
+        let count = bytes.len().min(usize::try_from(self.remaining).unwrap_or(usize::MAX));
+        let written = self.inner.write(&bytes[..count])?;
+        self.remaining -= written as u64;
+        self.written += written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 /// Write a pack one entry at a time. Names must be sorted and unique.
 /// Writing starts at the current position; trailing destination bytes are not truncated.
 pub fn write_generated<W, F, B>(writer: &mut W, names: &[String], mut generate: F) -> io::Result<()>
@@ -33,17 +61,23 @@ where
     for (name, position) in names.iter().zip(positions) {
         let raw = generate(name)?;
         let raw = raw.as_ref();
+        let raw_bytes = u64::try_from(raw.len()).map_err(|_| invalid())?;
         let payload_offset = offset;
         let payload_start = start.checked_add(payload_offset).ok_or_else(invalid)?;
         writer.seek(SeekFrom::Start(payload_start))?;
-        let compressed_end = {
-            let mut encoder = ZlibEncoder::new(&mut *writer, Compression::default());
-            encoder.write_all(raw)?;
-            encoder.finish()?.stream_position()?
+        let (compression_result, compressed_bytes, exceeded_limit) = {
+            let mut limited = LimitedWriter { inner: &mut *writer, remaining: raw_bytes, written: 0, exceeded: false };
+            let result = {
+                let mut encoder = ZlibEncoder::new(&mut limited, Compression::default());
+                encoder.write_all(raw).and_then(|()| encoder.finish().map(|_| ()))
+            };
+            (result, limited.written, limited.exceeded)
         };
-        let compressed_bytes = compressed_end.checked_sub(payload_start).ok_or_else(invalid)?;
-        let raw_bytes = u64::try_from(raw.len()).map_err(|_| invalid())?;
-        let use_compressed = compressed_bytes < raw_bytes;
+        let use_compressed = match compression_result {
+            Ok(()) => compressed_bytes < raw_bytes,
+            Err(_) if exceeded_limit => false,
+            Err(error) => return Err(error),
+        };
         let stored_bytes = if use_compressed {
             compressed_bytes
         } else {
@@ -51,10 +85,7 @@ where
             writer.write_all(raw)?;
             raw_bytes
         };
-        // Keep any unused compressed tail as padding so the next entry never
-        // overwrites bytes left behind when the raw form is larger.
-        let reserved_bytes = if use_compressed { stored_bytes } else { compressed_bytes.max(stored_bytes) };
-        offset = offset.checked_add(reserved_bytes).ok_or_else(invalid)?;
+        offset = offset.checked_add(stored_bytes).ok_or_else(invalid)?;
         writer.seek(SeekFrom::Start(position))?;
         // Pack offsets are relative to the beginning of the pack.
         writer.write_all(&[u8::from(use_compressed)])?;

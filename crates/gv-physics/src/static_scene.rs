@@ -30,29 +30,36 @@ pub struct SceneContact {
     pub contact: SphereContact,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 enum Node {
     Leaf { bounds: Bounds, id: u64 },
-    Branch { bounds: Bounds, left: Box<Node>, right: Box<Node> },
+    Branch { bounds: Bounds, left: usize, right: usize },
 }
 
 impl Node {
-    fn memory_bytes(&self) -> usize {
-        std::mem::size_of::<Self>().saturating_add(match self {
-            Self::Leaf { .. } => 0,
-            Self::Branch { left, right, .. } => left.memory_bytes().saturating_add(right.memory_bytes()),
-        })
+    fn build_index(items: &mut [(u64, Bounds)]) -> (Vec<Self>, Option<usize>) {
+        if items.is_empty() {
+            return (Vec::new(), None);
+        }
+        let capacity = items.len().saturating_mul(2).saturating_sub(1);
+        let mut nodes = Vec::new();
+        nodes.reserve_exact(capacity);
+        let root = Self::build(items, &mut nodes);
+        debug_assert_eq!(nodes.len(), capacity);
+        (nodes, Some(root))
     }
 
-    fn bounds(&self) -> Bounds {
-        match self {
-            Self::Leaf { bounds, .. } | Self::Branch { bounds, .. } => *bounds,
+    fn bounds(nodes: &[Self], index: usize) -> Bounds {
+        match nodes[index] {
+            Self::Leaf { bounds, .. } | Self::Branch { bounds, .. } => bounds,
         }
     }
 
-    fn build(items: &mut [(u64, Bounds)]) -> Self {
+    fn build(items: &mut [(u64, Bounds)], nodes: &mut Vec<Self>) -> usize {
         if items.len() == 1 {
-            return Self::Leaf { id: items[0].0, bounds: items[0].1 };
+            let index = nodes.len();
+            nodes.push(Self::Leaf { id: items[0].0, bounds: items[0].1 });
+            return index;
         }
         let mut min = DVec3::splat(f64::INFINITY);
         let mut max = DVec3::splat(f64::NEG_INFINITY);
@@ -79,12 +86,19 @@ impl Node {
         };
         let mid = items.len() / 2;
         items.select_nth_unstable_by(mid, |a, b| a.1.center[axis].total_cmp(&b.1.center[axis]).then(a.0.cmp(&b.0)));
-        let (left, right) = items.split_at_mut(mid);
-        Self::Branch { bounds, left: Box::new(Self::build(left)), right: Box::new(Self::build(right)) }
+        let (left_items, right_items) = items.split_at_mut(mid);
+        let left = Self::build(left_items, nodes);
+        let right = Self::build(right_items, nodes);
+        let index = nodes.len();
+        nodes.push(Self::Branch { bounds, left, right });
+        index
     }
 
     fn overlaps_segment(&self, start: DVec3, end: DVec3, radius: f64) -> bool {
-        let bounds = self.bounds();
+        let bounds = *self;
+        let bounds = match bounds {
+            Self::Leaf { bounds, .. } | Self::Branch { bounds, .. } => bounds,
+        };
         let offset = bounds.center.as_dvec3() - start;
         let half = bounds.half.as_dvec3() + DVec3::splat(radius);
         let delta = end - start;
@@ -107,74 +121,84 @@ impl Node {
         true
     }
 
-    fn overlapping(&self, bounds: Bounds, output: &mut Vec<u64>) {
-        let node = self.bounds();
+    fn overlapping(nodes: &[Self], index: usize, bounds: Bounds, output: &mut Vec<u64>) {
+        let node = Self::bounds(nodes, index);
         let distance = (node.center.as_dvec3() - bounds.center.as_dvec3()).abs();
         let extent = node.half.as_dvec3() + bounds.half.as_dvec3();
         if distance.cmpgt(extent).any() {
             return;
         }
-        match self {
-            Self::Leaf { id, .. } => output.push(*id),
+        match nodes[index] {
+            Self::Leaf { id, .. } => output.push(id),
             Self::Branch { left, right, .. } => {
-                left.overlapping(bounds, output);
-                right.overlapping(bounds, output);
+                Self::overlapping(nodes, left, bounds, output);
+                Self::overlapping(nodes, right, bounds, output);
             }
         }
     }
 
-    fn distance_squared(&self, point: DVec3) -> f64 {
-        let bounds = self.bounds();
+    fn distance_squared(nodes: &[Self], index: usize, point: DVec3) -> f64 {
+        let bounds = Self::bounds(nodes, index);
         let outside = ((point - bounds.center.as_dvec3()).abs() - bounds.half.as_dvec3()).max(DVec3::ZERO);
         outside.length_squared()
     }
 
     // Visit the nearer child first and tighten the bound after each hit.
-    fn visit_nearest(&self, point: DVec3, limit: &mut f32, visit: &mut impl FnMut(u64, &mut f32)) {
-        if self.distance_squared(point) > f64::from(*limit).powi(2) {
+    fn visit_nearest(
+        nodes: &[Self],
+        index: usize,
+        point: DVec3,
+        limit: &mut f32,
+        visit: &mut impl FnMut(u64, &mut f32),
+    ) {
+        if Self::distance_squared(nodes, index, point) > f64::from(*limit).powi(2) {
             return;
         }
-        match self {
-            Self::Leaf { id, .. } => visit(*id, limit),
+        match nodes[index] {
+            Self::Leaf { id, .. } => visit(id, limit),
             Self::Branch { left, right, .. } => {
-                let (near, far) = if left.distance_squared(point) <= right.distance_squared(point) {
-                    (left, right)
-                } else {
-                    (right, left)
-                };
-                near.visit_nearest(point, limit, visit);
-                far.visit_nearest(point, limit, visit);
+                let (near, far) =
+                    if Self::distance_squared(nodes, left, point) <= Self::distance_squared(nodes, right, point) {
+                        (left, right)
+                    } else {
+                        (right, left)
+                    };
+                Self::visit_nearest(nodes, near, point, limit, visit);
+                Self::visit_nearest(nodes, far, point, limit, visit);
             }
         }
     }
 
     fn visit_ray_nearest(
-        &self,
+        nodes: &[Self],
+        index: usize,
         start: DVec3,
         direction: DVec3,
         limit: &mut f32,
         visit: &mut impl FnMut(u64, &mut f32),
     ) {
         let end = start + direction * f64::from(*limit);
-        if !self.overlaps_segment(start, end, 0.) {
+        if !nodes[index].overlaps_segment(start, end, 0.) {
             return;
         }
-        match self {
-            Self::Leaf { id, .. } => visit(*id, limit),
+        match nodes[index] {
+            Self::Leaf { id, .. } => visit(id, limit),
             Self::Branch { left, right, .. } => {
-                let (near, far) = if left.distance_squared(start) <= right.distance_squared(start) {
-                    (left, right)
-                } else {
-                    (right, left)
-                };
-                near.visit_ray_nearest(start, direction, limit, visit);
-                far.visit_ray_nearest(start, direction, limit, visit);
+                let (near, far) =
+                    if Self::distance_squared(nodes, left, start) <= Self::distance_squared(nodes, right, start) {
+                        (left, right)
+                    } else {
+                        (right, left)
+                    };
+                Self::visit_ray_nearest(nodes, near, start, direction, limit, visit);
+                Self::visit_ray_nearest(nodes, far, start, direction, limit, visit);
             }
         }
     }
 
     fn visit_sweep_nearest(
-        &self,
+        nodes: &[Self],
+        index: usize,
         start: DVec3,
         end: DVec3,
         radius: f64,
@@ -182,32 +206,33 @@ impl Node {
         visit: &mut impl FnMut(u64, &mut f32),
     ) {
         let limited_end = start + (end - start) * f64::from(*fraction);
-        if !self.overlaps_segment(start, limited_end, radius) {
+        if !nodes[index].overlaps_segment(start, limited_end, radius) {
             return;
         }
-        match self {
-            Self::Leaf { id, .. } => visit(*id, fraction),
+        match nodes[index] {
+            Self::Leaf { id, .. } => visit(id, fraction),
             Self::Branch { left, right, .. } => {
-                let (near, far) = if left.distance_squared(start) <= right.distance_squared(start) {
-                    (left, right)
-                } else {
-                    (right, left)
-                };
-                near.visit_sweep_nearest(start, end, radius, fraction, visit);
-                far.visit_sweep_nearest(start, end, radius, fraction, visit);
+                let (near, far) =
+                    if Self::distance_squared(nodes, left, start) <= Self::distance_squared(nodes, right, start) {
+                        (left, right)
+                    } else {
+                        (right, left)
+                    };
+                Self::visit_sweep_nearest(nodes, near, start, end, radius, fraction, visit);
+                Self::visit_sweep_nearest(nodes, far, start, end, radius, fraction, visit);
             }
         }
     }
 
-    fn visit(&self, start: DVec3, end: DVec3, radius: f64, visit: &mut impl FnMut(u64)) {
-        if !self.overlaps_segment(start, end, radius) {
+    fn visit(nodes: &[Self], index: usize, start: DVec3, end: DVec3, radius: f64, visit: &mut impl FnMut(u64)) {
+        if !nodes[index].overlaps_segment(start, end, radius) {
             return;
         }
-        match self {
-            Self::Leaf { id, .. } => visit(*id),
+        match nodes[index] {
+            Self::Leaf { id, .. } => visit(id),
             Self::Branch { left, right, .. } => {
-                left.visit(start, end, radius, visit);
-                right.visit(start, end, radius, visit);
+                Self::visit(nodes, left, start, end, radius, visit);
+                Self::visit(nodes, right, start, end, radius, visit);
             }
         }
     }
@@ -227,7 +252,8 @@ pub struct SceneUpdateStats {
 #[derive(Debug, Default)]
 pub struct StaticMeshScene {
     meshes: BTreeMap<u64, TriangleMesh>,
-    root: Option<Node>,
+    nodes: Vec<Node>,
+    root: Option<usize>,
     revision: u64,
 }
 
@@ -240,8 +266,8 @@ impl StaticMeshScene {
             }
         }
         let mut items: Vec<_> = map.iter().map(|(&id, mesh)| (id, mesh.bounds())).collect();
-        let root = (!items.is_empty()).then(|| Node::build(&mut items));
-        Ok(Self { meshes: map, root, revision: 0 })
+        let (nodes, root) = Node::build_index(&mut items);
+        Ok(Self { meshes: map, nodes, root, revision: 0 })
     }
 
     pub fn revision(&self) -> u64 {
@@ -253,12 +279,12 @@ impl StaticMeshScene {
         self.meshes.values().fold(0usize, |bytes, mesh| bytes.saturating_add(mesh.memory_bytes()))
     }
 
-    /// Broad-phase node payload bytes, excluding Box allocator bookkeeping.
+    /// Retained capacity of the flat broad-phase node buffer.
     pub fn spatial_index_memory_bytes(&self) -> usize {
-        self.root.as_ref().map_or(0, Node::memory_bytes)
+        self.nodes.capacity().saturating_mul(std::mem::size_of::<Node>())
     }
 
-    /// Retained triangle meshes and broad-phase node payload bytes.
+    /// Retained triangle meshes and broad-phase node buffer capacity.
     pub fn memory_bytes(&self) -> usize {
         self.mesh_memory_bytes().saturating_add(self.spatial_index_memory_bytes())
     }
@@ -309,7 +335,7 @@ impl StaticMeshScene {
         }
         if rebuild {
             let mut items: Vec<_> = self.meshes.iter().map(|(&id, mesh)| (id, mesh.bounds())).collect();
-            self.root = (!items.is_empty()).then(|| Node::build(&mut items));
+            (self.nodes, self.root) = Node::build_index(&mut items);
         }
         self.revision = revision;
         Ok(SceneUpdateStats { inserted, replaced, removed: removals.len(), index_rebuilt: rebuild })
@@ -323,8 +349,8 @@ impl StaticMeshScene {
         if !bounds.center.is_finite() || !bounds.half.is_finite() || bounds.half.min_element() < 0. {
             return false;
         }
-        if let Some(root) = &self.root {
-            root.overlapping(bounds, output);
+        if let Some(root) = self.root {
+            Node::overlapping(&self.nodes, root, bounds, output);
             output.sort_unstable();
         }
         true
@@ -353,7 +379,7 @@ impl StaticMeshScene {
         }
         let mut best: Option<SceneClosestPoint> = None;
         let mut limit = max_distance;
-        self.root.as_ref()?.visit_nearest(position.as_dvec3(), &mut limit, &mut |id, limit| {
+        Node::visit_nearest(&self.nodes, self.root?, position.as_dvec3(), &mut limit, &mut |id, limit| {
             if !include(id) {
                 return;
             }
@@ -411,7 +437,7 @@ impl StaticMeshScene {
         let start = ray.origin.as_dvec3();
         let mut best: Option<SceneRayHit> = None;
         let mut limit = ray.max_distance;
-        self.root.as_ref()?.visit_ray_nearest(start, direction, &mut limit, &mut |id, limit| {
+        Node::visit_ray_nearest(&self.nodes, self.root?, start, direction, &mut limit, &mut |id, limit| {
             if !include(id) {
                 return;
             }
@@ -538,7 +564,9 @@ impl StaticMeshScene {
         }
         let mut best = None::<SceneSweepHit>;
         let mut fraction = 1.;
-        self.root.as_ref()?.visit_sweep_nearest(
+        Node::visit_sweep_nearest(
+            &self.nodes,
+            self.root?,
             start.as_dvec3(),
             end.as_dvec3(),
             f64::from(radius),
@@ -576,7 +604,7 @@ impl StaticMeshScene {
             return None;
         }
         let mut best = None::<SceneContact>;
-        self.root.as_ref()?.visit(center.as_dvec3(), center.as_dvec3(), f64::from(radius), &mut |id| {
+        Node::visit(&self.nodes, self.root?, center.as_dvec3(), center.as_dvec3(), f64::from(radius), &mut |id| {
             if !include(id) {
                 return;
             }
@@ -807,14 +835,14 @@ mod tests {
     #[test]
     fn same_bounds_replacement_reuses_scene_index() {
         let mut scene = StaticMeshScene::new([(1, floor(0.)), (2, floor(10.))]).unwrap();
-        let child_address = |scene: &StaticMeshScene| match scene.root.as_ref().unwrap() {
-            Node::Branch { left, .. } => &**left as *const Node,
+        let left_child = |scene: &StaticMeshScene| match scene.nodes[scene.root.unwrap()] {
+            Node::Branch { left, .. } => left,
             _ => panic!("expected branch"),
         };
-        let original = child_address(&scene);
+        let original = left_child(&scene);
         let stats = scene.update_with_stats(vec![(1, floor(0.))], &[]).unwrap();
         assert_eq!(stats, SceneUpdateStats { replaced: 1, ..Default::default() });
-        assert_eq!(child_address(&scene), original);
+        assert_eq!(left_child(&scene), original);
         assert_eq!(scene.revision(), 1);
         let stats = scene.update_with_stats(vec![(1, floor(5.))], &[]).unwrap();
         assert!(stats.index_rebuilt);

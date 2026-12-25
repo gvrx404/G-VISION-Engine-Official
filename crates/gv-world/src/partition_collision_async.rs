@@ -41,6 +41,7 @@ pub struct AsyncPartitionCollision {
     revisions: BTreeMap<Key, u64>,
     queued: BTreeSet<Key>,
     running: BTreeSet<(Key, u64)>,
+    submit_order: Vec<Key>,
     revision: u64,
     cursor: Option<Key>,
     capacity: usize,
@@ -60,6 +61,7 @@ impl AsyncPartitionCollision {
             revisions: BTreeMap::new(),
             queued: BTreeSet::new(),
             running: BTreeSet::new(),
+            submit_order: Vec::new(),
             revision: 0,
             cursor: None,
             capacity,
@@ -180,34 +182,35 @@ impl AsyncPartitionCollision {
         }
         self.collision.scene.update(upserts, &empty).expect("unique collision completions");
         let limit = submit_budget.min(self.capacity.saturating_sub(self.running.len()));
-        let queue: Vec<_> = if limit == 0 {
-            Vec::new()
-        } else if let Some(camera) = camera {
-            let (cx, cz) = key(camera);
-            let mut candidates: Vec<_> = self.queued.iter().copied().collect();
-            let rank = |&(x, z): &Key| {
-                let dx = i128::from(x) - i128::from(cx);
-                let dz = i128::from(z) - i128::from(cz);
-                (dx * dx + dz * dz, self.revisions.get(&(x, z)).copied().unwrap_or(0))
-            };
-            if candidates.len() > limit {
-                candidates.select_nth_unstable_by_key(limit, rank);
-                candidates.truncate(limit);
+        self.submit_order.clear();
+        if limit > 0 {
+            if let Some(camera) = camera {
+                let (cx, cz) = key(camera);
+                self.submit_order.extend(self.queued.iter().copied());
+                let rank = |&(x, z): &Key| {
+                    let dx = i128::from(x) - i128::from(cx);
+                    let dz = i128::from(z) - i128::from(cz);
+                    (dx * dx + dz * dz, self.revisions.get(&(x, z)).copied().unwrap_or(0))
+                };
+                if self.submit_order.len() > limit {
+                    self.submit_order.select_nth_unstable_by_key(limit, rank);
+                    self.submit_order.truncate(limit);
+                }
+                self.submit_order.sort_unstable_by_key(rank);
+            } else if let Some(cursor) = self.cursor {
+                use std::ops::Bound::{Excluded, Included, Unbounded};
+                self.submit_order.extend(
+                    self.queued
+                        .range((Excluded(cursor), Unbounded))
+                        .chain(self.queued.range((Unbounded, Included(cursor))))
+                        .copied()
+                        .take(limit),
+                );
+            } else {
+                self.submit_order.extend(self.queued.iter().copied().take(limit));
             }
-            candidates.sort_unstable_by_key(rank);
-            candidates
-        } else if let Some(cursor) = self.cursor {
-            use std::ops::Bound::{Excluded, Included, Unbounded};
-            self.queued
-                .range((Excluded(cursor), Unbounded))
-                .chain(self.queued.range((Unbounded, Included(cursor))))
-                .copied()
-                .take(limit)
-                .collect()
-        } else {
-            self.queued.iter().copied().take(limit).collect()
-        };
-        for id @ (x, z) in queue {
+        }
+        for id @ (x, z) in self.submit_order.iter().copied() {
             if self.running.len() >= self.capacity {
                 break;
             }
@@ -244,6 +247,7 @@ impl AsyncPartitionCollision {
             self.queued.remove(&id);
             report.submitted += 1;
         }
+        self.submit_order.clear();
         report.queued = self.queued.len();
         report.outstanding = self.running.len();
         report
@@ -296,10 +300,13 @@ mod tests {
         let distant = RegionId(IVec2Compat { x: -10, y: 0 });
         let prioritized = TerrainChanges { activated: vec![distant, id], ..Default::default() };
         assert_eq!(collision.update_near(&terrain, &prioritized, &[], 1, 0, id).submitted, 1);
+        let submit_order_capacity = collision.submit_order.capacity();
+        assert!(submit_order_capacity >= 2);
         assert!(collision.running.iter().any(|(key, _)| *key == super::key(id)));
         assert!(!collision.collision().ready(id));
         let released = TerrainChanges { released: vec![id], ..Default::default() };
         collision.update(&terrain, &released, &[], 0, 0);
+        assert_eq!(collision.submit_order.capacity(), submit_order_capacity);
         let mut stale = 0;
         while !collision.running.is_empty() && Instant::now() < deadline {
             stale += collision.update(&terrain, &TerrainChanges::default(), &[], 0, 1).stale;
@@ -325,6 +332,7 @@ mod tests {
         assert!(collision.rebase(DVec3::splat(f64::NAN)).is_err());
         assert_eq!(collision.collision().origin(), DVec3::ZERO);
         collision.rebase(DVec3::X * 10.).unwrap();
+        assert_eq!(collision.submit_order.capacity(), submit_order_capacity);
         assert!(!collision.collision().ready(id));
         let mut stale_after_rebase = 0;
         while !collision.collision().ready(id) && Instant::now() < deadline {

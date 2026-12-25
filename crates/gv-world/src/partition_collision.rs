@@ -75,6 +75,7 @@ pub struct PartitionCollision {
     installed: BTreeSet<(i32, i32)>,
     meshes: BTreeSet<(i32, i32)>,
     pending: BTreeSet<(i32, i32)>,
+    pending_order: Vec<(i32, i32)>,
     cursor: Option<(i32, i32)>,
 }
 
@@ -124,9 +125,11 @@ fn cook(region: &TerrainRegion, origin: DVec3) -> Result<Option<TriangleMesh>, &
         return Ok(None);
     }
     let offset = mesh.anchor - origin;
-    let vertices: Vec<Vec3> =
-        mesh.vertices.into_iter().map(|p| (DVec3::from_array(p.map(f64::from)) + offset).as_vec3()).collect();
-    TriangleMesh::new(&vertices, &mesh.indices).map(Some)
+    TriangleMesh::from_iter(
+        mesh.vertices.into_iter().map(|p| (DVec3::from_array(p.map(f64::from)) + offset).as_vec3()),
+        &mesh.indices,
+    )
+    .map(Some)
 }
 
 impl PartitionCollision {
@@ -137,6 +140,7 @@ impl PartitionCollision {
             installed: BTreeSet::new(),
             meshes: BTreeSet::new(),
             pending: BTreeSet::new(),
+            pending_order: Vec::new(),
             cursor: None,
         })
     }
@@ -158,6 +162,18 @@ impl PartitionCollision {
 
     pub fn scene(&self) -> &StaticMeshScene {
         &self.scene
+    }
+
+    /// Static mesh and broad-phase storage plus region-key payloads. BTreeSet
+    /// node overhead, allocator bookkeeping and pending job output are excluded.
+    pub fn memory_bytes(&self) -> usize {
+        let key_bytes = std::mem::size_of::<(i32, i32)>();
+        self.scene
+            .memory_bytes()
+            .saturating_add(self.installed.len().saturating_mul(key_bytes))
+            .saturating_add(self.meshes.len().saturating_mul(key_bytes))
+            .saturating_add(self.pending.len().saturating_mul(key_bytes))
+            .saturating_add(self.pending_order.capacity().saturating_mul(key_bytes))
     }
 
     /// Check a swept sphere against ready collision. Returns None for invalid
@@ -409,16 +425,17 @@ impl PartitionCollision {
         }
         self.scene.update(Vec::new(), &removals).expect("tracked collision meshes");
         self.pending.extend(changes.activated.iter().chain(edited).copied().map(key));
-        let mut queue: Vec<_> = self.pending.iter().copied().collect();
+        self.pending_order.clear();
+        self.pending_order.extend(self.pending.iter().copied());
         if let Some(cursor) = self.cursor {
-            let split = queue.partition_point(|id| *id <= cursor);
-            queue.rotate_left(split);
+            let split = self.pending_order.partition_point(|id| *id <= cursor);
+            self.pending_order.rotate_left(split);
         }
         let mut report = CollisionUpdates::default();
         let mut upserts = Vec::new();
         let mut empty_removals = Vec::new();
         let started = Instant::now();
-        for id @ (x, z) in queue.into_iter().take(budget) {
+        for id @ (x, z) in self.pending_order.iter().copied().take(budget) {
             if time_budget.is_some_and(|limit| started.elapsed() >= limit) {
                 break;
             }
@@ -452,6 +469,7 @@ impl PartitionCollision {
             report.installed += 1;
         }
         self.scene.update(upserts, &empty_removals).expect("unique collision updates");
+        self.pending_order.clear();
         report.pending = self.pending.len();
         report
     }
@@ -499,14 +517,19 @@ mod tests {
         let origin = DVec3::new(200_000., 1., -4.);
         let mut collision = PartitionCollision::new(origin).unwrap();
         assert_eq!(collision.update(&terrain, &changes, &[], 0).pending, 1);
+        let pending_order_capacity = collision.pending_order.capacity();
+        assert!(pending_order_capacity >= 1);
+        assert!(collision.memory_bytes() >= pending_order_capacity * std::mem::size_of::<(i32, i32)>());
         assert_eq!(
             collision
                 .update_with_time_budget(&terrain, &TerrainChanges::default(), &[], 1, Some(Duration::ZERO))
                 .pending,
             1
         );
+        assert_eq!(collision.pending_order.capacity(), pending_order_capacity);
         assert!(!collision.ready(id));
         assert_eq!(collision.update(&terrain, &TerrainChanges::default(), &[], 1).installed, 1);
+        assert_eq!(collision.pending_order.capacity(), pending_order_capacity);
         assert!(collision.ready(id));
         let ray_hit = collision.raycast(DVec3::new(200_001., 5., -3.), -DVec3::Y, 4., &mut Default::default()).unwrap();
         assert_eq!(ray_hit.region, id);

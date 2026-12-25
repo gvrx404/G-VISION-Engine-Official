@@ -1307,10 +1307,15 @@ mod tests {
             PartitionStream::new(partition, std::env::temp_dir().join("unused-gv-pack"), 1, 1, 12, 4).unwrap();
         stream.priority = vec!["near".into(), "far".into(), "farther".into()];
         for name in &stream.priority {
-            stream.resident.insert(name.clone(), Arc::new(vec![0; 4]));
+            let capacity = if name == "far" { 8 } else { 4 };
+            let mut payload = Vec::with_capacity(capacity);
+            payload.resize(4, 0);
+            stream.resident.insert(name.clone(), Arc::new(payload));
         }
         stream.resident_bytes = 12;
         stream.resident_capacity_bytes = stream.resident.values().map(|payload| payload.capacity()).sum();
+        let expected_resident_capacity = stream.resident["near"].capacity();
+        let expected_retained_capacity = stream.resident["far"].capacity();
         let shared = stream.shared_asset("far").unwrap();
         assert!(Arc::ptr_eq(&shared, &stream.shared_asset("far").unwrap()));
         assert!(stream.set_resident_budget(3).is_none());
@@ -1323,9 +1328,9 @@ mod tests {
         assert_eq!(stream.retained_evicted_bytes(), 4);
         let memory = stream.payload_memory();
         assert_eq!(memory.resident, 4);
-        assert_eq!(memory.resident_capacity, 4);
+        assert_eq!(memory.resident_capacity, expected_resident_capacity);
         assert_eq!(memory.retained_evicted, 4);
-        assert_eq!(memory.retained_evicted_capacity, 8);
+        assert_eq!(memory.retained_evicted_capacity, expected_retained_capacity);
         assert_eq!(memory.resident_limit, 4);
         assert_eq!(
             memory.accounted_upper_bound(),
