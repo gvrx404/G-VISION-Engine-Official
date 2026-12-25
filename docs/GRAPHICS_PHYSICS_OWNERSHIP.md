@@ -48,11 +48,15 @@ terrain region buffers, collision estimate and pending region keys on demand.
 It walks the resident collections, so callers should sample it for diagnostics
 instead of calculating it on every frame. Terrain edit fingerprints hash the
 validated resident fields directly without encoding a temporary byte payload.
-Non-transactional height, material and hole sample batches prevalidate their
-affected regions and fallibly reserve changed-region scratch before mutation,
-then update only touched resident values rather than cloning full terrain
-tiles. Border edits deduplicate their affected region keys before refreshing
-content fingerprints.
+Height, material and hole sample batches prevalidate affected regions and
+fallibly reserve change storage before mutation, then update touched resident
+values instead of cloning full terrain tiles. Undoable height strokes retain
+sparse sample deltas, and undo/redo swaps those samples in place. Brush
+generation writes directly into its bounded output buffer. Border edits
+deduplicate region keys before refreshing content fingerprints. Terrain
+transactions and undo history expose retained-capacity memory estimates.
+Snapshot restoration swaps validated owned terrain payloads into the resident
+region directly, avoiding a temporary clone of the previous tile.
 Studio retains lazily cooked collision BVHs under a 256 MiB cache budget.
 Oversized BVHs remain queryable but are rebuilt for later queries.
 

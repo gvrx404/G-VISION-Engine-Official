@@ -14,7 +14,10 @@ fn changed_light_range<T: PartialEq>(previous: &[T], next: &[T]) -> Option<std::
     Some(first..last + 1)
 }
 
-fn pack_lights(lights: &[PointLight], shadow_indices: &[usize], records: &mut Vec<[f32; 8]>) {
+fn pack_lights(lights: &[PointLight], shadow_indices: &[usize], records: &mut Vec<[f32; 8]>) -> Result<(), GpuError> {
+    records
+        .try_reserve(lights.len().saturating_sub(records.len()))
+        .map_err(|_| GpuError::Frame("cluster light record allocation failed"))?;
     records.clear();
     records.extend(
         lights.iter().map(|l| {
@@ -26,6 +29,7 @@ fn pack_lights(lights: &[PointLight], shadow_indices: &[usize], records: &mut Ve
             record[7] = (slot + 1) as f32;
         }
     }
+    Ok(())
 }
 
 pub(crate) struct ClusteredLights {
@@ -87,16 +91,22 @@ impl ClusteredLights {
         });
         let light_buffer = buffer("cluster lights", light_count as u64 * 32);
         let mut records = Vec::new();
-        pack_lights(&lights, &[], &mut records);
+        pack_lights(&lights, &[], &mut records)?;
         if !records.is_empty() {
             gpu.queue.write_buffer(&light_buffer, 0, bytemuck::cast_slice(&records));
         }
-        let bounds = lights.iter().map(|l| ClusterLight { position: l.position, radius: l.radius }).collect();
+        let mut bounds = Vec::new();
+        bounds.try_reserve_exact(lights.len()).map_err(|_| GpuError::Frame("cluster bounds allocation failed"))?;
+        bounds.extend(lights.iter().map(|l| ClusterLight { position: l.position, radius: l.radius }));
+        let mut record_scratch = Vec::new();
+        record_scratch
+            .try_reserve_exact(lights.len())
+            .map_err(|_| GpuError::Frame("cluster light record allocation failed"))?;
         Ok(Self {
             config,
             lights,
             records,
-            record_scratch: Vec::new(),
+            record_scratch,
             bounds,
             params,
             light_buffer,
@@ -157,24 +167,39 @@ impl ClusteredLights {
         &self.lights
     }
 
-    pub(crate) fn update_lights(&mut self, gpu: &GpuContext, lights: &[PointLight], slots: &[usize]) {
-        let mut bounds_changed = false;
+    pub(crate) fn update_lights(
+        &mut self,
+        gpu: &GpuContext,
+        lights: &[PointLight],
+        slots: &[usize],
+    ) -> Result<(), GpuError> {
+        if lights.len() != self.lights.len() {
+            return Err(GpuError::Frame("cluster light count changed"));
+        }
+        let bounds_changed = self
+            .bounds
+            .iter()
+            .zip(lights)
+            .any(|(bound, light)| bound.position != light.position || bound.radius != light.radius);
+        self.upload_records(gpu, Some(lights), slots)?;
         for (bound, light) in self.bounds.iter_mut().zip(lights) {
-            if bound.position != light.position || bound.radius != light.radius {
-                *bound = ClusterLight { position: light.position, radius: light.radius };
-                bounds_changed = true;
-            }
+            *bound = ClusterLight { position: light.position, radius: light.radius };
         }
         self.lights.copy_from_slice(lights);
         // Radiance and shadow slot changes do not alter cluster membership.
         if bounds_changed {
             self.camera_key = None;
         }
-        self.upload_records(gpu, slots);
+        Ok(())
     }
 
-    fn upload_records(&mut self, gpu: &GpuContext, slots: &[usize]) {
-        pack_lights(&self.lights, slots, &mut self.record_scratch);
+    fn upload_records(
+        &mut self,
+        gpu: &GpuContext,
+        lights: Option<&[PointLight]>,
+        slots: &[usize],
+    ) -> Result<(), GpuError> {
+        pack_lights(lights.unwrap_or(&self.lights), slots, &mut self.record_scratch)?;
         if let Some(range) = changed_light_range(&self.records, &self.record_scratch) {
             gpu.queue.write_buffer(
                 &self.light_buffer,
@@ -183,10 +208,11 @@ impl ClusteredLights {
             );
         }
         std::mem::swap(&mut self.records, &mut self.record_scratch);
+        Ok(())
     }
 
-    pub(crate) fn set_shadow_slots(&mut self, gpu: &GpuContext, indices: &[usize]) {
-        self.upload_records(gpu, indices);
+    pub(crate) fn set_shadow_slots(&mut self, gpu: &GpuContext, indices: &[usize]) -> Result<(), GpuError> {
+        self.upload_records(gpu, None, indices)
     }
 
     pub(crate) fn update(&mut self, gpu: &GpuContext, camera: Camera) -> Result<(), GpuError> {
@@ -233,13 +259,13 @@ mod tests {
         let lights = [light; 5];
         let mut old = Vec::new();
         let mut new = Vec::new();
-        pack_lights(&lights, &[1, 3], &mut old);
-        pack_lights(&lights, &[1, 4], &mut new);
+        pack_lights(&lights, &[1, 3], &mut old).unwrap();
+        pack_lights(&lights, &[1, 4], &mut new).unwrap();
         assert_eq!(old[1][7], 1.);
         assert_eq!(new[4][7], 2.);
         assert_eq!(changed_light_range(&old, &new), Some(3..5));
         let pointer = old.as_ptr();
-        pack_lights(&lights, &[1, 4], &mut old);
+        pack_lights(&lights, &[1, 4], &mut old).unwrap();
         assert_eq!(old.as_ptr(), pointer);
         assert_eq!(changed_light_range(&new, &old), None);
     }

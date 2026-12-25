@@ -129,8 +129,17 @@ pub fn import_gltf_with_cancellation(source: &[u8], mut is_cancelled: impl FnMut
     }
 
     let scene = document.default_scene().or_else(|| document.scenes().next()).ok_or("glTF has no scene")?;
-    let mut pending: Vec<_> = scene.nodes().map(|node| (node, Mat4::IDENTITY)).collect();
+    let scene_nodes = scene.nodes();
+    let mut pending = Vec::new();
+    pending.try_reserve(scene_nodes.size_hint().0).map_err(|_| "Unable to allocate glTF scene traversal stack")?;
+    for node in scene_nodes {
+        if pending.len() == pending.capacity() {
+            pending.try_reserve(1).map_err(|_| "Unable to grow glTF scene traversal stack")?;
+        }
+        pending.push((node, Mat4::IDENTITY));
+    }
     let mut seen = std::collections::HashSet::new();
+    seen.try_reserve(document.nodes().size_hint().0).map_err(|_| "Unable to allocate glTF scene node set")?;
     let mut mesh = Mesh {
         vertices: Vec::new(),
         indices: Vec::new(),
@@ -150,7 +159,12 @@ pub fn import_gltf_with_cancellation(source: &[u8], mut is_cancelled: impl FnMut
         if !transform.is_finite() {
             return Err("glTF scene has an invalid transform".into());
         }
-        pending.extend(node.children().map(|child| (child, transform)));
+        for child in node.children() {
+            if pending.len() == pending.capacity() {
+                pending.try_reserve(1).map_err(|_| "Unable to grow glTF scene traversal stack")?;
+            }
+            pending.push((child, transform));
+        }
         if let Some(source_mesh) = node.mesh() {
             if node.skin().is_some() {
                 return Err("Skinned glTF meshes require animation import".into());
@@ -563,7 +577,7 @@ fn append_primitive(
     let mut local_indices: Vec<u32> = if primitive.indices().is_some() {
         collect_checked(reader.read_indices().ok_or("Unreadable glTF indices")?.into_u32(), is_cancelled)?
     } else {
-        (0..count as u32).collect()
+        collect_checked(0..count as u32, is_cancelled)?
     };
     if positions.len() != count
         || normals.as_ref().is_some_and(|values| values.len() != count)
@@ -588,7 +602,8 @@ fn append_primitive(
     }
     let uv_values = [tex_coord, mr_tex_coord, emissive_tex_coord, normal_tex_coord, occlusion_tex_coord]
         .map(|set| uv_sets.get(&set));
-    let mut vertices = Vec::with_capacity(count);
+    let mut vertices = Vec::new();
+    vertices.try_reserve_exact(count).map_err(|_| "Unable to allocate glTF vertex data")?;
     for (i, position) in positions.enumerate() {
         if i.is_multiple_of(1024) && is_cancelled() {
             return Err("glTF import cancelled".into());
@@ -659,6 +674,8 @@ fn append_primitive(
             vertex.normal = vertex.normal.try_normalize().unwrap_or(Vec3::Y);
         }
     }
+    mesh.vertices.try_reserve(vertices.len()).map_err(|_| "Unable to grow glTF mesh vertices")?;
+    mesh.indices.try_reserve(local_indices.len()).map_err(|_| "Unable to grow glTF mesh indices")?;
     let offset = mesh.vertices.len() as u32;
     mesh.vertices.extend(vertices);
     mesh.indices.extend(local_indices.into_iter().map(|index| index + offset));
@@ -684,7 +701,8 @@ fn triangulate_with_cancellation(
     if mode == Mode::Triangles {
         return if is_cancelled() { Err("glTF import cancelled".into()) } else { Ok(indices) };
     }
-    let mut triangles = Vec::with_capacity(capacity);
+    let mut triangles = Vec::new();
+    triangles.try_reserve_exact(capacity).map_err(|_| "Unable to allocate glTF triangle data")?;
     for i in 2..indices.len() {
         if i.is_multiple_of(1024) && is_cancelled() {
             return Err("glTF import cancelled".into());
@@ -705,10 +723,14 @@ fn collect_checked<T>(
     is_cancelled: &mut impl FnMut() -> bool,
 ) -> Result<Vec<T>, String> {
     let values = values.into_iter();
-    let mut collected = Vec::with_capacity(values.size_hint().0);
+    let mut collected = Vec::new();
+    collected.try_reserve(values.size_hint().0).map_err(|_| "Unable to allocate glTF accessor data")?;
     for (index, value) in values.enumerate() {
         if index.is_multiple_of(1024) && is_cancelled() {
             return Err("glTF import cancelled".into());
+        }
+        if collected.len() == collected.capacity() {
+            collected.try_reserve(1).map_err(|_| "Unable to grow glTF accessor data")?;
         }
         collected.push(value);
     }

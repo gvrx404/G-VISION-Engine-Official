@@ -28,6 +28,9 @@ impl TerrainHistory {
         if transaction.is_empty() {
             return Ok(());
         }
+        if self.undo.try_reserve(1).is_err() {
+            return Err(transaction);
+        }
         for entry in self.redo.drain(..) {
             self.samples -= entry.sample_count();
         }
@@ -43,7 +46,9 @@ impl TerrainHistory {
     /// Discard both branches and release their sample storage.
     pub fn clear(&mut self) {
         self.undo.clear();
+        self.undo.shrink_to_fit();
         self.redo.clear();
+        self.redo.shrink_to_fit();
         self.samples = 0;
     }
 
@@ -61,14 +66,21 @@ impl TerrainHistory {
 
     /// Encode both branches in their existing stack order.
     pub fn encode(&self) -> Option<Vec<u8>> {
-        let mut bytes = b"GVHS".to_vec();
+        let mut len = 16usize;
+        u32::try_from(self.undo.len()).ok()?;
+        u32::try_from(self.redo.len()).ok()?;
+        for entry in self.undo.iter().chain(&self.redo) {
+            len = len.checked_add(4)?.checked_add(entry.encoded_len()?)?;
+        }
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(len).ok()?;
+        bytes.extend_from_slice(b"GVHS");
         bytes.extend_from_slice(&1u32.to_le_bytes());
         bytes.extend_from_slice(&u32::try_from(self.undo.len()).ok()?.to_le_bytes());
         bytes.extend_from_slice(&u32::try_from(self.redo.len()).ok()?.to_le_bytes());
         for entry in self.undo.iter().chain(&self.redo) {
-            let data = entry.encode()?;
-            bytes.extend_from_slice(&u32::try_from(data.len()).ok()?.to_le_bytes());
-            bytes.extend_from_slice(&data);
+            bytes.extend_from_slice(&u32::try_from(entry.encoded_len()?).ok()?.to_le_bytes());
+            entry.encode_into(&mut bytes)?;
         }
         Some(bytes)
     }
@@ -96,6 +108,8 @@ impl TerrainHistory {
             return None;
         }
         let mut history = Self::new(max_samples, max_transactions)?;
+        history.undo.try_reserve(undo_count).ok()?;
+        history.redo.try_reserve(redo_count).ok()?;
         for i in 0..count {
             let len = take_u32(&mut bytes)? as usize;
             let (entry, tail) = bytes.split_at_checked(len)?;
@@ -123,6 +137,20 @@ impl TerrainHistory {
         self.samples
     }
 
+    /// Retained undo, redo and transaction payload capacities, excluding allocator metadata.
+    pub fn memory_bytes(&self) -> usize {
+        self.undo
+            .capacity()
+            .saturating_mul(std::mem::size_of::<HeightTransaction>())
+            .saturating_add(self.redo.capacity().saturating_mul(std::mem::size_of::<HeightTransaction>()))
+            .saturating_add(
+                self.undo
+                    .iter()
+                    .chain(&self.redo)
+                    .fold(0usize, |total, entry| total.saturating_add(entry.memory_bytes())),
+            )
+    }
+
     /// Change storage limits. Discard oldest undo entries first, then the
     /// farthest redo entries if needed. Invalid limits preserve the history.
     pub fn set_limits(&mut self, max_samples: usize, max_transactions: usize) -> Option<usize> {
@@ -132,21 +160,36 @@ impl TerrainHistory {
         self.max_samples = max_samples;
         self.max_transactions = max_transactions;
         let mut discarded = 0;
-        while self.samples > max_samples || self.undo.len() + self.redo.len() > max_transactions {
-            let entry = if let Some(oldest) = self.undo.pop_front() {
-                oldest
-            } else {
-                // Redo is a stack, so its first entry is the farthest future.
-                self.redo.remove(0)
-            };
-            self.samples -= entry.sample_count();
-            discarded += 1;
+        while self.samples > max_samples || self.undo.len().saturating_add(self.redo.len()) > max_transactions {
+            if let Some(oldest) = self.undo.pop_front() {
+                self.samples -= oldest.sample_count();
+                discarded += 1;
+                continue;
+            }
+            // Redo is a stack, so discard its farthest-future prefix in one
+            // drain instead of shifting the remaining entries repeatedly.
+            let mut remove = 0;
+            while remove < self.redo.len()
+                && (self.samples > max_samples
+                    || self.undo.len().saturating_add(self.redo.len() - remove) > max_transactions)
+            {
+                self.samples -= self.redo[remove].sample_count();
+                remove += 1;
+            }
+            if remove == 0 {
+                break;
+            }
+            self.redo.drain(..remove);
+            discarded += remove;
         }
+        self.undo.shrink_to_fit();
+        self.redo.shrink_to_fit();
         Some(discarded)
     }
 
     pub fn undo(&mut self, world: &mut StreamedCollisionWorld) -> Result<bool, &'static str> {
         let Some(transaction) = self.undo.back() else { return Ok(false) };
+        self.redo.try_reserve(1).map_err(|_| "terrain history allocation failed")?;
         let (_, inverse) = world.swap_height_transaction(transaction)?;
         self.undo.pop_back();
         self.redo.push(inverse);
@@ -155,6 +198,7 @@ impl TerrainHistory {
 
     pub fn redo(&mut self, world: &mut StreamedCollisionWorld) -> Result<bool, &'static str> {
         let Some(transaction) = self.redo.last() else { return Ok(false) };
+        self.undo.try_reserve(1).map_err(|_| "terrain history allocation failed")?;
         let (_, inverse) = world.swap_height_transaction(transaction)?;
         self.redo.pop();
         self.undo.push_back(inverse);

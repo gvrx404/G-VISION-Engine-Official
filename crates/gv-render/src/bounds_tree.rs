@@ -90,18 +90,33 @@ fn sphere_overlaps(center: Vec3, radius: f32, bounds: (Vec3, Vec3)) -> bool {
 impl BoundsTree {
     /// Build a median-split hierarchy. Invalid bounds reject the whole build.
     pub fn new(bounds: &[(Vec3, Vec3)]) -> Option<Self> {
+        let mut owned = Vec::new();
+        owned.try_reserve_exact(bounds.len()).ok()?;
+        owned.extend_from_slice(bounds);
+        Self::from_owned(owned)
+    }
+
+    /// Build a median-split hierarchy from owned bounds without copying the
+    /// payload into a second vector.
+    pub fn from_owned(bounds: Vec<(Vec3, Vec3)>) -> Option<Self> {
         if bounds.iter().any(|(a, b)| !a.is_finite() || !b.is_finite() || !a.cmple(*b).all()) {
             return None;
         }
-        let mut tree = Self {
-            nodes: Vec::new(),
-            indices: (0..bounds.len()).collect(),
-            bounds: bounds.to_vec(),
-            parents: Vec::new(),
-            leaves: vec![0; bounds.len()],
-        };
-        if !bounds.is_empty() {
-            tree.build(0..bounds.len());
+        let bound_count = bounds.len();
+        let mut indices = Vec::new();
+        indices.try_reserve_exact(bound_count).ok()?;
+        indices.extend(0..bound_count);
+        let leaf_count = bound_count.div_ceil(8);
+        let node_count = if leaf_count == 0 { 0 } else { leaf_count.checked_mul(2)?.checked_sub(1)? };
+        let mut nodes = Vec::new();
+        nodes.try_reserve_exact(node_count).ok()?;
+        let mut leaves = Vec::new();
+        leaves.try_reserve_exact(bound_count).ok()?;
+        leaves.resize(bound_count, 0);
+        let mut tree = Self { nodes, indices, bounds, parents: Vec::new(), leaves };
+        if bound_count != 0 {
+            tree.build(0..bound_count);
+            tree.parents.try_reserve_exact(tree.nodes.len()).ok()?;
             tree.parents.resize(tree.nodes.len(), None);
             for (index, node) in tree.nodes.iter().enumerate() {
                 if let Some(children) = node.children {

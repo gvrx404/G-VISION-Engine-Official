@@ -224,7 +224,7 @@ impl BlendSpace2D {
             clip.sample_into(skeleton, phase * clip.duration(), Playback::Clamp, &mut scratch.poses[slot])?;
         }
         let poses = &scratch.poses;
-        result.reserve(skeleton.joints().len());
+        result.try_reserve(skeleton.joints().len().saturating_sub(result.len())).map_err(|_| AnimationError::Clip)?;
         for joint in 0..skeleton.joints().len() {
             let reference = (0..3).find(|&i| weights[i] > 0.).ok_or(AnimationError::Weight)?;
             let reference = poses[reference][joint].rotation;

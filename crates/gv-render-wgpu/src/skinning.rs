@@ -34,12 +34,14 @@ struct Joint {
 }
 
 fn pack_palette_into(matrices: &[Mat4], packed: &mut Vec<Joint>) -> Result<(), GpuError> {
+    if packed.try_reserve(matrices.len().saturating_sub(packed.len())).is_err() {
+        return Err(GpuError::Frame("skin palette allocation failed"));
+    }
     packed.clear();
     let result = (|| {
         if matrices.is_empty() {
             return Err(GpuError::Frame("empty skin palette"));
         }
-        packed.reserve(matrices.len());
         for &matrix in matrices {
             let linear = Mat3::from_mat4(matrix);
             let determinant = linear.determinant();
@@ -107,7 +109,8 @@ impl GpuSkinning {
         {
             return Err(GpuError::Frame("skin buffers exceed device limits"));
         }
-        let mut source = Vec::with_capacity(vertices.len());
+        let mut source = Vec::new();
+        source.try_reserve_exact(vertices.len()).map_err(|_| GpuError::Frame("skin source allocation failed"))?;
         for &vertex in vertices {
             let normal = Vec3::from_slice(&vertex.normal[..3]);
             let sum: f32 = vertex.weights.iter().sum();
@@ -135,7 +138,9 @@ impl GpuSkinning {
             contents: bytemuck::cast_slice(&packed),
             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
         });
-        let joint_map: Vec<u32> = (0..matrices.len()).map(|i| i as u32).collect();
+        let mut joint_map = Vec::new();
+        joint_map.try_reserve_exact(matrices.len()).map_err(|_| GpuError::Frame("skin joint map allocation failed"))?;
+        joint_map.extend((0..matrices.len()).map(|i| i as u32));
         let joint_map_buffer = device.create_buffer_init(&util::BufferInitDescriptor {
             label: Some("skin joint map"),
             contents: bytemuck::cast_slice(&joint_map),

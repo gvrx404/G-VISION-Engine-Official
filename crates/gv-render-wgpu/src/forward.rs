@@ -2185,7 +2185,7 @@ impl ForwardRenderer {
             None
         };
         if let Some(mut clusters) = clusters {
-            clusters.set_shadow_slots(&self.gpu, &self.point_shadows.indices);
+            clusters.set_shadow_slots(&self.gpu, &self.point_shadows.indices)?;
             self.mesh_sun = clusters.bind(
                 &self.gpu,
                 &self.mesh,
@@ -2745,7 +2745,7 @@ impl ForwardRenderer {
             )?
         };
         let mut clusters = ClusteredLights::new(&self.gpu, config, lights)?;
-        clusters.set_shadow_slots(&self.gpu, &points.indices);
+        clusters.set_shadow_slots(&self.gpu, &points.indices)?;
         let binding = clusters.bind(
             &self.gpu,
             &self.mesh,
@@ -2788,7 +2788,7 @@ impl ForwardRenderer {
             self.point_shadows.update_lights(&self.gpu, previous, lights)?;
         }
         self.temporal_aa.scene_changed();
-        self.clustered_lights.update_lights(&self.gpu, lights, &self.point_shadows.indices);
+        self.clustered_lights.update_lights(&self.gpu, lights, &self.point_shadows.indices)?;
         Ok(())
     }
 
@@ -2810,7 +2810,7 @@ impl ForwardRenderer {
             &self.mesh_shadow,
         )?;
         self.temporal_aa.scene_changed();
-        self.clustered_lights.set_shadow_slots(&self.gpu, &points.indices);
+        self.clustered_lights.set_shadow_slots(&self.gpu, &points.indices)?;
         let binding = self.clustered_lights.bind(
             &self.gpu,
             &self.mesh,
@@ -3503,61 +3503,59 @@ impl ForwardRenderer {
         }
         let mut material_bindings: std::collections::HashMap<[usize; 6], MeshBatchDraw> =
             std::collections::HashMap::new();
-        let draws = draws
-            .into_iter()
-            .enumerate()
-            .map(|(draw_index, draw)| {
-                let mut bounds = (glam::Vec3::splat(f32::INFINITY), glam::Vec3::splat(f32::NEG_INFINITY));
-                let mut vertex_range = std::ops::Range { start: usize::MAX, end: 0 };
-                let index_range = draw.indices.start as usize..draw.indices.end as usize;
-                let transparent = draw.alpha_mode == AlphaMode::Blend;
-                let cached = self.mesh_buffers.as_ref().and_then(|batch| {
-                    let old_draw = batch.draws.get(draw_index)?;
-                    if batch.skin_target.is_some()
-                        || old_draw.indices != draw.indices
-                        || old_draw.vertex_range.end > unchanged_vertices
-                        || batch.index_data.get(index_range.clone())? != &indices[index_range.clone()]
-                    {
-                        return None;
-                    }
-                    Some((old_draw.bounds, old_draw.vertex_range.clone()))
-                });
-                if let Some((old_bounds, old_range)) = cached {
-                    bounds = old_bounds;
-                    vertex_range = old_range;
-                } else {
-                    for &index in &indices[index_range] {
-                        vertex_range.start = vertex_range.start.min(index as usize);
-                        vertex_range.end = vertex_range.end.max(index as usize + 1);
-                        let point = glam::Vec3::from_array(vertices[index as usize].position);
-                        bounds.0 = bounds.0.min(point);
-                        bounds.1 = bounds.1.max(point);
-                    }
+        let mut prepared_draws = Vec::new();
+        prepared_draws.try_reserve_exact(draws.len()).map_err(|_| GpuError::Frame("mesh draw allocation failed"))?;
+        for (draw_index, draw) in draws.into_iter().enumerate() {
+            let mut bounds = (glam::Vec3::splat(f32::INFINITY), glam::Vec3::splat(f32::NEG_INFINITY));
+            let mut vertex_range = std::ops::Range { start: usize::MAX, end: 0 };
+            let index_range = draw.indices.start as usize..draw.indices.end as usize;
+            let transparent = draw.alpha_mode == AlphaMode::Blend;
+            let cached = self.mesh_buffers.as_ref().and_then(|batch| {
+                let old_draw = batch.draws.get(draw_index)?;
+                if batch.skin_target.is_some()
+                    || old_draw.indices != draw.indices
+                    || old_draw.vertex_range.end > unchanged_vertices
+                    || batch.index_data.get(index_range.clone())? != &indices[index_range.clone()]
+                {
+                    return None;
                 }
-                let key = [
-                    &draw.base_color,
-                    &draw.metallic_roughness,
-                    &draw.emissive,
-                    &draw.normal_map,
-                    &draw.ambient_occlusion,
-                ]
-                .map(|texture| texture.as_ref().map_or(0, |t| std::sync::Arc::as_ptr(&t.identity) as usize));
-                let key = [key[0], key[1], key[2], key[3], key[4], usize::from(transparent)];
-                let mut batch = if let Some(template) = material_bindings.get(&key) {
-                    let mut batch = template.clone();
-                    batch.indices = draw.indices;
-                    batch
-                } else {
-                    let batch = self.material_draw(draw)?;
-                    material_bindings.insert(key, batch.clone());
-                    batch
-                };
-                batch.bounds = bounds;
-                batch.vertex_range = vertex_range;
-                batch.transparent = transparent;
-                Ok(batch)
-            })
-            .collect::<Result<Vec<_>, GpuError>>()?;
+                Some((old_draw.bounds, old_draw.vertex_range.clone()))
+            });
+            if let Some((old_bounds, old_range)) = cached {
+                bounds = old_bounds;
+                vertex_range = old_range;
+            } else {
+                for &index in &indices[index_range] {
+                    vertex_range.start = vertex_range.start.min(index as usize);
+                    vertex_range.end = vertex_range.end.max(index as usize + 1);
+                    let point = glam::Vec3::from_array(vertices[index as usize].position);
+                    bounds.0 = bounds.0.min(point);
+                    bounds.1 = bounds.1.max(point);
+                }
+            }
+            let key =
+                [&draw.base_color, &draw.metallic_roughness, &draw.emissive, &draw.normal_map, &draw.ambient_occlusion]
+                    .map(|texture| texture.as_ref().map_or(0, |t| std::sync::Arc::as_ptr(&t.identity) as usize));
+            let key = [key[0], key[1], key[2], key[3], key[4], usize::from(transparent)];
+            let mut batch = if let Some(template) = material_bindings.get(&key) {
+                let mut batch = template.clone();
+                batch.indices = draw.indices;
+                batch
+            } else {
+                let batch = self.material_draw(draw)?;
+                material_bindings.insert(key, batch.clone());
+                batch
+            };
+            batch.bounds = bounds;
+            batch.vertex_range = vertex_range;
+            batch.transparent = transparent;
+            prepared_draws.push(batch);
+        }
+        let draws = prepared_draws;
+        let mut bounds = Vec::new();
+        bounds.try_reserve_exact(draws.len()).map_err(|_| GpuError::Frame("mesh bounds allocation failed"))?;
+        bounds.extend(draws.iter().map(|draw| draw.bounds));
+        let bounds_tree = gv_render::bounds_tree::BoundsTree::from_owned(bounds);
         self.temporal_aa.scene_changed();
         // GPU skinning may have modified any vertex in the buffer. The CPU
         // snapshot's unchanged prefix no longer describes its contents.
@@ -3581,8 +3579,20 @@ impl ForwardRenderer {
                 .take_while(|(a, b)| bytemuck::bytes_of(*a) == bytemuck::bytes_of(*b))
                 .count()
         });
+        let mut new_index_data = Vec::new();
+        if let Some(batch) = self.mesh_buffers.as_mut() {
+            batch
+                .index_data
+                .try_reserve(indices.len().saturating_sub(batch.index_data.len()))
+                .map_err(|_| GpuError::Frame("mesh index snapshot allocation failed"))?;
+        } else {
+            new_index_data
+                .try_reserve_exact(indices.len())
+                .map_err(|_| GpuError::Frame("mesh index snapshot allocation failed"))?;
+        }
         let old = self.mesh_buffers.take();
-        let (old_vertex, old_previous, old_index, old_indices, old_vertex_count, mut current_positions) = match old {
+        let (old_vertex, old_previous, old_index, mut old_indices, old_vertex_count, mut current_positions) = match old
+        {
             Some(batch) => (
                 Some(batch.vertices),
                 Some(batch.previous_positions),
@@ -3591,7 +3601,7 @@ impl ForwardRenderer {
                 batch.vertex_count,
                 batch.current_positions,
             ),
-            None => (None, None, None, Vec::new(), 0, Vec::new()),
+            None => (None, None, None, new_index_data, 0, Vec::new()),
         };
         current_positions.clear();
         current_positions.extend(vertices.iter().map(|vertex| vertex.position));
@@ -3679,8 +3689,8 @@ impl ForwardRenderer {
                     std::mem::size_of_val(indices),
                 )
             };
-        let bounds_tree =
-            gv_render::bounds_tree::BoundsTree::new(&draws.iter().map(|draw| draw.bounds).collect::<Vec<_>>());
+        old_indices.clear();
+        old_indices.extend_from_slice(indices);
         self.mesh_buffers = Some(MeshBatch {
             vertices: vertex,
             previous_positions,
@@ -3688,7 +3698,7 @@ impl ForwardRenderer {
             current_positions,
             motion_pending: false,
             motion_ranges: Vec::new(),
-            index_data: indices.to_vec(),
+            index_data: old_indices,
             indices: index,
             draws,
             bounds_tree,

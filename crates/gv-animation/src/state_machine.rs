@@ -252,7 +252,7 @@ impl AnimationMachine {
         if target == self.current {
             return Ok(());
         }
-        self.states[target].clip.sample(skeleton, 0., self.states[target].playback)?;
+        self.states[target].clip.validate_skeleton(skeleton)?;
         let source = if duration == 0. {
             None
         } else if self.transition.is_some() {

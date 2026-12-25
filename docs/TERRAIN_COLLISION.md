@@ -131,9 +131,12 @@ until the next rebuild finishes. Missing snapshots return false and corrupt
 snapshots return an error.
 
 The store uses one writer per directory and replaces files after writing and
-syncing a temporary file. Disk operations are synchronous. Schedule them away
-from latency-sensitive frame work. Keep the revision stable for the same source
-assets and change it when those assets change.
+syncing a temporary file. It reconstructs its byte-budget counter when opened,
+then updates the counter after successful saves and removals. Snapshot reads
+reserve only the validated file size and reject size changes while reading.
+Disk operations are synchronous. Schedule them away from latency-sensitive
+frame work. Keep the revision stable for the same source assets and change it
+when those assets change.
 
 For automatic restoration on activation, call `update_with_store` with the
 revision-scoped store and a restore budget. The frame's `restores` report

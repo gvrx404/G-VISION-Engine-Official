@@ -11,6 +11,7 @@ pub struct TerrainEditStore {
     directory: PathBuf,
     max_samples: usize,
     max_total_bytes: u64,
+    used_bytes: u64,
 }
 
 struct TempFile(PathBuf);
@@ -47,7 +48,9 @@ impl TerrainEditStore {
         }
         let directory = root.as_ref().join(folder);
         fs::create_dir_all(&directory)?;
-        Ok(Self { directory, max_samples, max_total_bytes })
+        let mut store = Self { directory, max_samples, max_total_bytes, used_bytes: 0 };
+        store.used_bytes = store.usage()?;
+        Ok(store)
     }
 
     fn path(&self, id: RegionId) -> PathBuf {
@@ -118,7 +121,7 @@ impl TerrainEditStore {
         let path = self.path(region.id);
         let old = Self::size(&path)?.unwrap_or(0);
         let total = self
-            .usage()?
+            .used_bytes
             .checked_sub(old)
             .and_then(|n| n.checked_add(size))
             .ok_or_else(|| invalid("terrain store size overflow"))?;
@@ -136,7 +139,9 @@ impl TerrainEditStore {
             .and_then(|()| file.sync_all());
         drop(file);
         result?;
-        fs::rename(&guard.0, path)
+        fs::rename(&guard.0, path)?;
+        self.used_bytes = total;
+        Ok(())
     }
 
     pub fn load(&self, id: RegionId) -> io::Result<Option<TerrainRegion>> {
@@ -150,9 +155,14 @@ impl TerrainEditStore {
         if size > limit {
             return Err(invalid("terrain sample limit exceeded"));
         }
+        let len = usize::try_from(size).map_err(|_| invalid("terrain snapshot size overflow"))?;
         let mut bytes = Vec::new();
-        fs::File::open(path)?.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > limit || bytes.len() < 12 || &bytes[..4] != b"GVE1" {
+        bytes.try_reserve_exact(len).map_err(io::Error::other)?;
+        bytes.resize(len, 0);
+        let mut file = fs::File::open(path)?;
+        file.read_exact(&mut bytes)?;
+        let mut extra = [0u8; 1];
+        if file.read(&mut extra)? != 0 || bytes.len() < 12 || &bytes[..4] != b"GVE1" {
             return Err(invalid("invalid terrain snapshot header"));
         }
         let expected = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
@@ -167,10 +177,11 @@ impl TerrainEditStore {
 
     pub fn remove(&mut self, id: RegionId) -> io::Result<bool> {
         let path = self.path(id);
-        if Self::size(&path)?.is_none() {
+        let Some(size) = Self::size(&path)? else {
             return Ok(false);
-        }
+        };
         fs::remove_file(path)?;
+        self.used_bytes = self.used_bytes.saturating_sub(size);
         Ok(true)
     }
 }

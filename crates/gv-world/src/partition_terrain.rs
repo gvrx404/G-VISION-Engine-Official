@@ -121,72 +121,116 @@ impl HeightTransaction {
     /// Combine already-applied transactions in chronological order. Overlapping
     /// samples must form a continuous chain. Net-zero edits are omitted.
     pub fn merge<'a>(transactions: impl IntoIterator<Item = &'a Self>) -> Result<Self, &'static str> {
-        let mut regions = BTreeMap::<(i32, i32), BTreeMap<usize, (f32, f32)>>::new();
-        let mut side = 0;
+        let mut ordered = Vec::new();
         for transaction in transactions {
+            ordered.try_reserve(1).map_err(|_| "terrain transaction allocation failed")?;
+            ordered.push(transaction);
+        }
+        let mut side = 0;
+        let mut sample_count = 0usize;
+        for transaction in &ordered {
             if transaction.side != 0 {
                 if side != 0 && side != transaction.side {
                     return Err("terrain transaction region sizes differ");
                 }
                 side = transaction.side;
             }
+            sample_count = transaction
+                .regions
+                .iter()
+                .try_fold(sample_count, |count, (_, deltas)| count.checked_add(deltas.len()))
+                .ok_or("terrain transaction allocation failed")?;
+        }
+        let mut samples = Vec::<(i32, i32, usize, usize, f32, f32)>::new();
+        samples.try_reserve_exact(sample_count).map_err(|_| "terrain transaction allocation failed")?;
+        for (order, transaction) in ordered.iter().enumerate() {
             for (id, deltas) in &transaction.regions {
-                let samples = regions.entry((id.0.x, id.0.y)).or_default();
                 for delta in deltas {
-                    match samples.entry(delta.index) {
-                        std::collections::btree_map::Entry::Vacant(entry) => {
-                            entry.insert((delta.replacement, delta.expected));
-                        }
-                        std::collections::btree_map::Entry::Occupied(mut entry) => {
-                            let (_, current) = entry.get_mut();
-                            if *current != delta.replacement {
-                                return Err("terrain transactions do not form a continuous chain");
-                            }
-                            *current = delta.expected;
-                        }
-                    }
+                    samples.push((id.0.x, id.0.y, delta.index, order, delta.replacement, delta.expected));
                 }
             }
         }
+        samples.sort_unstable_by_key(|&(x, y, index, order, _, _)| (x, y, index, order));
+        let region_count = samples
+            .windows(2)
+            .filter(|pair| (pair[0].0, pair[0].1) != (pair[1].0, pair[1].1))
+            .count()
+            .saturating_add(usize::from(!samples.is_empty()));
         let mut merged = Self { side, ..Self::default() };
-        for ((x, y), samples) in regions {
-            let deltas: Vec<_> = samples
-                .into_iter()
-                .filter_map(|(index, (replacement, expected))| {
-                    (replacement != expected).then_some(HeightDelta { index, replacement, expected })
-                })
-                .collect();
-            if !deltas.is_empty() {
-                merged.regions.push((RegionId(gv_terrain::IVec2Compat { x, y }), deltas));
+        merged.regions.try_reserve_exact(region_count).map_err(|_| "terrain transaction allocation failed")?;
+        let mut region_start = 0;
+        while region_start < samples.len() {
+            let key = (samples[region_start].0, samples[region_start].1);
+            let mut region_end = region_start + 1;
+            while region_end < samples.len() && (samples[region_end].0, samples[region_end].1) == key {
+                region_end += 1;
             }
+            let mut deltas = Vec::new();
+            deltas.try_reserve_exact(region_end - region_start).map_err(|_| "terrain transaction allocation failed")?;
+            let mut sample_start = region_start;
+            while sample_start < region_end {
+                let index = samples[sample_start].2;
+                let replacement = samples[sample_start].4;
+                let mut expected = samples[sample_start].5;
+                let mut sample_end = sample_start + 1;
+                while sample_end < region_end && samples[sample_end].2 == index {
+                    if expected != samples[sample_end].4 {
+                        return Err("terrain transactions do not form a continuous chain");
+                    }
+                    expected = samples[sample_end].5;
+                    sample_end += 1;
+                }
+                if replacement != expected {
+                    deltas.push(HeightDelta { index, replacement, expected });
+                }
+                sample_start = sample_end;
+            }
+            if !deltas.is_empty() {
+                merged.regions.push((RegionId(gv_terrain::IVec2Compat { x: key.0, y: key.1 }), deltas));
+            }
+            region_start = region_end;
         }
         Ok(merged)
     }
 
     /// Encode a height transaction for an editor journal.
     pub fn encode(&self) -> Option<Vec<u8>> {
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(self.encoded_len()?).ok()?;
+        self.encode_into(&mut bytes)?;
+        Some(bytes)
+    }
+
+    pub(crate) fn encoded_len(&self) -> Option<usize> {
         if !(2..=1025).contains(&self.side) {
             return None;
         }
-        let mut regions: Vec<_> = self.regions.iter().collect();
-        regions.sort_unstable_by_key(|(id, _)| (id.0.x, id.0.y));
-        let mut bytes = b"GVHT".to_vec();
+        let mut len = 16usize;
+        u32::try_from(self.regions.len()).ok()?;
+        for (_, deltas) in &self.regions {
+            u32::try_from(deltas.len()).ok()?;
+            len = len.checked_add(12)?.checked_add(deltas.len().checked_mul(12)?)?;
+        }
+        Some(len)
+    }
+
+    pub(crate) fn encode_into(&self, bytes: &mut Vec<u8>) -> Option<()> {
+        u32::try_from(self.regions.len()).ok()?;
+        bytes.extend_from_slice(b"GVHT");
         bytes.extend_from_slice(&1u32.to_le_bytes());
         bytes.extend_from_slice(&self.side.to_le_bytes());
-        bytes.extend_from_slice(&u32::try_from(regions.len()).ok()?.to_le_bytes());
-        for (id, deltas) in regions {
+        bytes.extend_from_slice(&u32::try_from(self.regions.len()).ok()?.to_le_bytes());
+        for (id, deltas) in &self.regions {
             bytes.extend_from_slice(&id.0.x.to_le_bytes());
             bytes.extend_from_slice(&id.0.y.to_le_bytes());
             bytes.extend_from_slice(&u32::try_from(deltas.len()).ok()?.to_le_bytes());
-            let mut ordered: Vec<_> = deltas.iter().collect();
-            ordered.sort_unstable_by_key(|delta| delta.index);
-            for delta in ordered {
+            for delta in deltas {
                 bytes.extend_from_slice(&u32::try_from(delta.index).ok()?.to_le_bytes());
                 bytes.extend_from_slice(&delta.replacement.to_le_bytes());
                 bytes.extend_from_slice(&delta.expected.to_le_bytes());
             }
         }
-        Some(bytes)
+        Some(())
     }
 
     /// Decode with explicit sample and region-size limits. Reject duplicate,
@@ -213,6 +257,7 @@ impl HeightTransaction {
             return None;
         }
         let mut transaction = Self { side, ..Self::default() };
+        transaction.regions.try_reserve_exact(region_count).ok()?;
         let mut total = 0usize;
         let mut previous_region = None;
         for _ in 0..region_count {
@@ -226,7 +271,8 @@ impl HeightTransaction {
             if count == 0 || total > max_samples || count > bytes.len() / 12 {
                 return None;
             }
-            let mut deltas = Vec::with_capacity(count);
+            let mut deltas = Vec::new();
+            deltas.try_reserve_exact(count).ok()?;
             let mut previous_index = None;
             for _ in 0..count {
                 let index = take_u32(&mut bytes)? as usize;
@@ -254,7 +300,16 @@ impl HeightTransaction {
 
     /// Number of stored samples, including copies on shared borders.
     pub fn sample_count(&self) -> usize {
-        self.regions.iter().map(|(_, deltas)| deltas.len()).sum()
+        self.regions.iter().fold(0usize, |total, (_, deltas)| total.saturating_add(deltas.len()))
+    }
+
+    /// Retained region and height-delta vector capacities, excluding allocator metadata.
+    pub fn memory_bytes(&self) -> usize {
+        self.regions.capacity().saturating_mul(std::mem::size_of::<(RegionId, Vec<HeightDelta>)>()).saturating_add(
+            self.regions.iter().fold(0usize, |total, (_, deltas)| {
+                total.saturating_add(deltas.capacity().saturating_mul(std::mem::size_of::<HeightDelta>()))
+            }),
+        )
     }
 
     pub fn regions(&self) -> impl Iterator<Item = RegionId> + '_ {
@@ -314,16 +369,15 @@ impl PartitionTerrain {
     fn refresh_changed_fingerprints(
         &mut self,
         candidates: impl IntoIterator<Item = RegionId>,
+        mut changed: Vec<RegionId>,
     ) -> Result<Vec<RegionId>, &'static str> {
         let candidates = candidates.into_iter();
-        let mut changed = Vec::new();
         let (lower, _) = candidates.size_hint();
-        changed.try_reserve_exact(lower).map_err(|_| "terrain fingerprint allocation failed")?;
+        if lower > changed.capacity() {
+            return Err("terrain fingerprint allocation failed");
+        }
         for id in candidates {
             if self.refresh_fingerprint(id)? {
-                if changed.len() == changed.capacity() {
-                    changed.try_reserve(1).map_err(|_| "terrain fingerprint allocation failed")?;
-                }
                 changed.push(id);
             }
         }
@@ -349,31 +403,6 @@ impl PartitionTerrain {
         self.content_revision = self.content_revision.checked_add(1).expect("terrain content revision exhausted");
     }
 
-    /// Publish staged regions only after all identities and payloads validate.
-    fn commit_regions(&mut self, regions: Vec<TerrainRegion>) -> Result<Vec<RegionId>, &'static str> {
-        let mut commits = Vec::new();
-        commits.try_reserve_exact(regions.len()).map_err(|_| "terrain commit allocation failed")?;
-        for region in regions {
-            let name = self.ids.get(&region.id).ok_or("terrain region is not resident")?.clone();
-            if !self.active.contains_key(&name) || region.resolution != UVec2::splat(self.side) {
-                return Err("terrain region identity changed");
-            }
-            let fingerprint = terrain_fingerprint(&region).ok_or("invalid terrain region")?;
-            commits.push((region.id, name, region, fingerprint));
-        }
-        let mut changed = Vec::new();
-        changed.try_reserve_exact(commits.len()).map_err(|_| "terrain commit allocation failed")?;
-        for (id, name, region, fingerprint) in commits {
-            self.fingerprints.insert(name.clone(), fingerprint);
-            self.active.insert(name, region);
-            changed.push(id);
-        }
-        if !changed.is_empty() {
-            self.advance_content_revision();
-        }
-        Ok(changed)
-    }
-
     /// Apply an edit atomically to a resident region. Invalid dimensions,
     /// identifiers or non-finite heights leave the original unchanged.
     /// Edits are resident-only and are lost when the asset is unloaded.
@@ -388,6 +417,29 @@ impl PartitionTerrain {
         let changed = self.fingerprints.get(&name).copied() != Some(fingerprint);
         self.fingerprints.insert(name.clone(), fingerprint);
         self.active.insert(name, region);
+        if changed {
+            self.advance_content_revision();
+        }
+        Ok(())
+    }
+
+    /// Replace a resident region from an owned snapshot without cloning the
+    /// previous terrain payload. The incoming region is validated before swap.
+    #[cfg(feature = "async-collision")]
+    pub(crate) fn replace_region(&mut self, id: RegionId, region: TerrainRegion) -> Result<(), &'static str> {
+        if region.id != id || region.resolution != UVec2::splat(self.side) {
+            return Err("terrain region identity changed");
+        }
+        let fingerprint = terrain_fingerprint(&region).ok_or("invalid terrain region")?;
+        let name = self.ids.get(&id).ok_or("terrain region is not resident")?;
+        let current = self.active.get_mut(name).ok_or("terrain region is not resident")?;
+        let stored_fingerprint = self.fingerprints.get_mut(name).ok_or("terrain region fingerprint is not resident")?;
+        let changed = *stored_fingerprint != fingerprint;
+        if changed && self.content_revision.checked_add(1).is_none() {
+            return Err("terrain content revision exhausted");
+        }
+        *current = region;
+        *stored_fingerprint = fingerprint;
         if changed {
             self.advance_content_revision();
         }
@@ -457,9 +509,10 @@ impl PartitionTerrain {
             }
         }
         let mut changed = HashSet::new();
-        changed
-            .try_reserve(samples.len().saturating_mul(4).min(self.active.len()))
-            .map_err(|_| "terrain edit allocation failed")?;
+        let max_changed = samples.len().saturating_mul(4).min(self.active.len());
+        changed.try_reserve(max_changed).map_err(|_| "terrain edit allocation failed")?;
+        let mut changed_regions = Vec::new();
+        changed_regions.try_reserve_exact(max_changed).map_err(|_| "terrain edit allocation failed")?;
         for &(x, z, weights) in samples {
             let (rx, rz) = (x.div_euclid(span), z.div_euclid(span));
             let (lx, lz) = (x.rem_euclid(span), z.rem_euclid(span));
@@ -482,6 +535,7 @@ impl PartitionTerrain {
         }
         let mut changed = self.refresh_changed_fingerprints(
             changed.into_iter().map(|(x, z)| RegionId(gv_terrain::IVec2Compat { x, y: z })),
+            changed_regions,
         )?;
         changed.sort_unstable_by_key(|id| (id.0.x, id.0.y));
         if !changed.is_empty() {
@@ -503,7 +557,10 @@ impl PartitionTerrain {
             }
         }
         let mut changed = HashSet::new();
-        changed.try_reserve(cells.len().min(self.active.len())).map_err(|_| "terrain edit allocation failed")?;
+        let max_changed = cells.len().min(self.active.len());
+        changed.try_reserve(max_changed).map_err(|_| "terrain edit allocation failed")?;
+        let mut changed_regions = Vec::new();
+        changed_regions.try_reserve_exact(max_changed).map_err(|_| "terrain edit allocation failed")?;
         for &(x, z, hole) in cells {
             let id = RegionId(gv_terrain::IVec2Compat {
                 x: i32::try_from(x.div_euclid(span)).expect("validated terrain coordinate"),
@@ -518,6 +575,7 @@ impl PartitionTerrain {
         }
         let mut changed = self.refresh_changed_fingerprints(
             changed.into_iter().map(|(x, z)| RegionId(gv_terrain::IVec2Compat { x, y: z })),
+            changed_regions,
         )?;
         changed.sort_unstable_by_key(|id| (id.0.x, id.0.y));
         if !changed.is_empty() {
@@ -583,8 +641,11 @@ impl PartitionTerrain {
         }
         use gv_terrain::IVec2Compat;
         let span = i64::from(self.side - 1);
-        let mut staged = BTreeMap::<(i32, i32), TerrainRegion>::new();
-        for &(x, z, height) in samples {
+        let mut pending = Vec::<(i32, i32, usize, usize, f32, f32)>::new();
+        pending
+            .try_reserve_exact(samples.len().checked_mul(4).ok_or("terrain edit allocation failed")?)
+            .map_err(|_| "terrain edit allocation failed")?;
+        for (order, &(x, z, height)) in samples.iter().enumerate() {
             if !height.is_finite() {
                 return Err("invalid terrain height");
             }
@@ -599,38 +660,77 @@ impl PartitionTerrain {
                             .map_err(|_| "terrain coordinate out of range")?,
                     );
                     let id = RegionId(IVec2Compat { x: key.0, y: key.1 });
-                    if let std::collections::btree_map::Entry::Vacant(entry) = staged.entry(key) {
-                        entry.insert(self.region(id).ok_or("shared terrain region is not resident")?.clone());
-                    }
-                    let region = staged.get_mut(&key).unwrap();
+                    self.region(id).ok_or("shared terrain region is not resident")?;
                     let ix = (lx + dx * span) as usize;
                     let iz = (lz + dz * span) as usize;
-                    region.heights[iz * self.side as usize + ix] = height;
+                    pending.push((key.0, key.1, iz * self.side as usize + ix, order, 0., height));
                 }
             }
         }
-        let mut changes = Vec::new();
-        let mut transaction = HeightTransaction { side: self.side, ..HeightTransaction::default() };
-        for (_, region) in staged {
-            let original = self.region(region.id).ok_or("terrain region is not resident")?;
-            if original.heights == region.heights {
-                continue;
+        pending.sort_unstable_by_key(|&(x, y, index, order, _, _)| (x, y, index, order));
+        let mut read = 0;
+        let mut write = 0;
+        while read < pending.len() {
+            let (x, y, index, _, _, _) = pending[read];
+            let mut end = read + 1;
+            while end < pending.len() && pending[end].0 == x && pending[end].1 == y && pending[end].2 == index {
+                end += 1;
             }
-            if capture {
-                let deltas = original
-                    .heights
-                    .iter()
-                    .zip(&region.heights)
-                    .enumerate()
-                    .filter_map(|(index, (&before, &after))| {
-                        (before != after).then_some(HeightDelta { index, replacement: before, expected: after })
-                    })
-                    .collect();
-                transaction.regions.push((region.id, deltas));
+            let after = pending[end - 1].5;
+            let id = RegionId(IVec2Compat { x, y });
+            let before = *self
+                .region(id)
+                .and_then(|region| region.heights.get(index))
+                .ok_or("shared terrain region is not resident")?;
+            if before != after {
+                let name = self.ids.get(&id).ok_or("terrain region is not resident")?;
+                if !self.fingerprints.contains_key(name) {
+                    return Err("terrain region fingerprint is not resident");
+                }
+                pending[write] = (x, y, index, 0, before, after);
+                write += 1;
             }
-            changes.push(region);
+            read = end;
         }
-        let changed = self.commit_regions(changes)?;
+        pending.truncate(write);
+        let region_count = pending
+            .windows(2)
+            .filter(|pair| (pair[0].0, pair[0].1) != (pair[1].0, pair[1].1))
+            .count()
+            .saturating_add(usize::from(!pending.is_empty()));
+        let mut transaction = HeightTransaction { side: self.side, ..HeightTransaction::default() };
+        transaction.regions.try_reserve_exact(region_count).map_err(|_| "terrain edit allocation failed")?;
+        let mut changed = Vec::new();
+        changed.try_reserve_exact(region_count).map_err(|_| "terrain edit allocation failed")?;
+        let mut start = 0;
+        while start < pending.len() {
+            let key = (pending[start].0, pending[start].1);
+            let mut end = start + 1;
+            while end < pending.len() && (pending[end].0, pending[end].1) == key {
+                end += 1;
+            }
+            let mut deltas = Vec::new();
+            deltas.try_reserve_exact(end - start).map_err(|_| "terrain edit allocation failed")?;
+            for &(_, _, index, _, before, after) in &pending[start..end] {
+                deltas.push(HeightDelta { index, replacement: before, expected: after });
+            }
+            transaction.regions.push((RegionId(IVec2Compat { x: key.0, y: key.1 }), deltas));
+            changed.push(RegionId(IVec2Compat { x: key.0, y: key.1 }));
+            start = end;
+        }
+        if !changed.is_empty() && self.content_revision.checked_add(1).is_none() {
+            return Err("terrain content revision exhausted");
+        }
+        for &(x, y, index, _, _, after) in &pending {
+            self.region_mut(RegionId(IVec2Compat { x, y })).expect("validated resident terrain region").heights
+                [index] = after;
+        }
+        for &id in &changed {
+            self.refresh_fingerprint(id).expect("validated resident terrain region fingerprint");
+        }
+        if !changed.is_empty() {
+            self.advance_content_revision();
+        }
         Ok((changed, transaction))
     }
 
@@ -660,9 +760,10 @@ impl PartitionTerrain {
             }
         }
         let mut changed = HashSet::new();
-        changed
-            .try_reserve(samples.len().saturating_mul(4).min(self.active.len()))
-            .map_err(|_| "terrain edit allocation failed")?;
+        let max_changed = samples.len().saturating_mul(4).min(self.active.len());
+        changed.try_reserve(max_changed).map_err(|_| "terrain edit allocation failed")?;
+        let mut changed_regions = Vec::new();
+        changed_regions.try_reserve_exact(max_changed).map_err(|_| "terrain edit allocation failed")?;
         for &(x, z, height) in samples {
             let (rx, rz) = (x.div_euclid(span), z.div_euclid(span));
             let (lx, lz) = (x.rem_euclid(span), z.rem_euclid(span));
@@ -685,6 +786,7 @@ impl PartitionTerrain {
         }
         let mut changed = self.refresh_changed_fingerprints(
             changed.into_iter().map(|(x, z)| RegionId(gv_terrain::IVec2Compat { x, y: z })),
+            changed_regions,
         )?;
         changed.sort_unstable_by_key(|id| (id.0.x, id.0.y));
         if !changed.is_empty() {
@@ -707,26 +809,55 @@ impl PartitionTerrain {
             if deltas.iter().any(|delta| region.heights.get(delta.index) != Some(&delta.expected)) {
                 return Err("terrain height transaction conflicts with current heights");
             }
+            if deltas.iter().any(|delta| !delta.replacement.is_finite() || !delta.expected.is_finite()) {
+                return Err("invalid terrain height transaction");
+            }
+            let name = self.ids.get(id).ok_or("terrain region is not resident")?;
+            if !self.fingerprints.contains_key(name) {
+                return Err("terrain region fingerprint is not resident");
+            }
         }
         let mut inverse = HeightTransaction { side: self.side, ..HeightTransaction::default() };
         let mut changed = Vec::new();
+        inverse
+            .regions
+            .try_reserve_exact(transaction.regions.len())
+            .map_err(|_| "terrain transaction allocation failed")?;
+        changed.try_reserve_exact(transaction.regions.len()).map_err(|_| "terrain transaction allocation failed")?;
         for (id, deltas) in &transaction.regions {
-            self.edit_region(*id, |region| {
-                for delta in deltas {
-                    region.heights[delta.index] = delta.replacement;
+            let mut reversed = Vec::new();
+            reversed.try_reserve_exact(deltas.len()).map_err(|_| "terrain transaction allocation failed")?;
+            for delta in deltas {
+                if delta.replacement != delta.expected {
+                    reversed.push(HeightDelta {
+                        index: delta.index,
+                        replacement: delta.expected,
+                        expected: delta.replacement,
+                    });
                 }
-            })
-            .expect("validated resident terrain transaction");
-            let reversed = deltas
-                .iter()
-                .map(|delta| HeightDelta {
-                    index: delta.index,
-                    replacement: delta.expected,
-                    expected: delta.replacement,
-                })
-                .collect();
+            }
+            if reversed.is_empty() {
+                continue;
+            }
             inverse.regions.push((*id, reversed));
             changed.push(*id);
+        }
+        if !changed.is_empty() && self.content_revision.checked_add(1).is_none() {
+            return Err("terrain content revision exhausted");
+        }
+        for (id, deltas) in &transaction.regions {
+            let region = self.region_mut(*id).expect("validated resident terrain transaction");
+            for delta in deltas {
+                if delta.replacement != delta.expected {
+                    region.heights[delta.index] = delta.replacement;
+                }
+            }
+        }
+        for &id in &changed {
+            self.refresh_fingerprint(id).expect("validated resident terrain transaction");
+        }
+        if !changed.is_empty() {
+            self.advance_content_revision();
         }
         Ok((changed, inverse))
     }
@@ -755,41 +886,73 @@ impl PartitionTerrain {
         if lift == 0. {
             return Ok(Vec::new());
         }
-        let footprint = Self::brush_footprint(center, radius, falloff)?;
-        let mut samples = Vec::with_capacity(footprint.len());
-        for (x, z, weight) in footprint {
+        let mut samples = Vec::new();
+        samples
+            .try_reserve_exact(Self::brush_maximum_samples(radius)?)
+            .map_err(|_| "terrain brush allocation failed")?;
+        Self::visit_brush_footprint(center, radius, falloff, |x, z, weight| {
             let height = self.height_sample(x, z)? + lift * weight;
             if !height.is_finite() {
                 return Err("invalid terrain height");
             }
             samples.push((x, z, height));
-        }
+            Ok(())
+        })?;
         Ok(samples)
     }
 
-    /// Compute brush coordinates and weights without reading terrain data.
-    fn brush_footprint(
-        center: (i64, i64),
-        radius: u32,
-        falloff: BrushFalloff,
-    ) -> Result<Vec<(i64, i64, f32)>, &'static str> {
+    fn brush_maximum_samples(radius: u32) -> Result<usize, &'static str> {
         if radius > 128 {
             return Err("invalid terrain brush");
         }
         let radius = i64::from(radius);
-        let mut samples = Vec::new();
+        let radius_squared = radius * radius;
+        let mut samples = 0usize;
         for dz in -radius..=radius {
-            for dx in -radius..=radius {
-                let distance = ((dx * dx + dz * dz) as f32).sqrt();
-                if distance > radius as f32 {
-                    continue;
-                }
-                let x = center.0.checked_add(dx).ok_or("terrain coordinate out of range")?;
-                let z = center.1.checked_add(dz).ok_or("terrain coordinate out of range")?;
-                samples.push((x, z, falloff.weight(distance, radius as u32)));
+            let remaining = radius_squared - dz * dz;
+            let mut row_radius = (remaining as f64).sqrt() as i64;
+            while (row_radius + 1) * (row_radius + 1) <= remaining {
+                row_radius += 1;
             }
+            while row_radius * row_radius > remaining {
+                row_radius -= 1;
+            }
+            samples = samples
+                .checked_add(usize::try_from(row_radius * 2 + 1).map_err(|_| "terrain brush allocation failed")?)
+                .ok_or("terrain brush allocation failed")?;
         }
         Ok(samples)
+    }
+
+    /// Visit circular brush coordinates and weights without a footprint buffer.
+    fn visit_brush_footprint(
+        center: (i64, i64),
+        radius: u32,
+        falloff: BrushFalloff,
+        mut visit: impl FnMut(i64, i64, f32) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        if radius > 128 {
+            return Err("invalid terrain brush");
+        }
+        let radius = i64::from(radius);
+        let radius_squared = radius * radius;
+        for dz in -radius..=radius {
+            let remaining = radius_squared - dz * dz;
+            let mut row_radius = (remaining as f64).sqrt() as i64;
+            while (row_radius + 1) * (row_radius + 1) <= remaining {
+                row_radius += 1;
+            }
+            while row_radius * row_radius > remaining {
+                row_radius -= 1;
+            }
+            for dx in -row_radius..=row_radius {
+                let distance = ((dx * dx + dz * dz) as f32).sqrt();
+                let x = center.0.checked_add(dx).ok_or("terrain coordinate out of range")?;
+                let z = center.1.checked_add(dz).ok_or("terrain coordinate out of range")?;
+                visit(x, z, falloff.weight(distance, radius as u32))?;
+            }
+        }
+        Ok(())
     }
 
     fn height_sample(&self, x: i64, z: i64) -> Result<f32, &'static str> {
@@ -816,9 +979,11 @@ impl PartitionTerrain {
         if strength == 0. {
             return Ok(Vec::new());
         }
-        let footprint = Self::brush_footprint(center, radius, falloff)?;
-        let mut samples = Vec::with_capacity(footprint.len());
-        for (x, z, radial_weight) in footprint {
+        let mut samples = Vec::new();
+        samples
+            .try_reserve_exact(Self::brush_maximum_samples(radius)?)
+            .map_err(|_| "terrain brush allocation failed")?;
+        Self::visit_brush_footprint(center, radius, falloff, |x, z, radial_weight| {
             let left = x.checked_sub(1).ok_or("terrain coordinate out of range")?;
             let right = x.checked_add(1).ok_or("terrain coordinate out of range")?;
             let down = z.checked_sub(1).ok_or("terrain coordinate out of range")?;
@@ -833,7 +998,8 @@ impl PartitionTerrain {
                 return Err("invalid terrain height");
             }
             samples.push((x, z, height));
-        }
+            Ok(())
+        })?;
         Ok(samples)
     }
 
@@ -877,10 +1043,12 @@ impl PartitionTerrain {
         if strength == 0. {
             return Ok(Vec::new());
         }
-        let footprint = Self::brush_footprint(center, radius, falloff)?;
         let span = i64::from(self.side - 1);
-        let mut samples = Vec::with_capacity(footprint.len());
-        for (x, z, radial_weight) in footprint {
+        let mut samples = Vec::new();
+        samples
+            .try_reserve_exact(Self::brush_maximum_samples(radius)?)
+            .map_err(|_| "terrain brush allocation failed")?;
+        Self::visit_brush_footprint(center, radius, falloff, |x, z, radial_weight| {
             let rx = i32::try_from(x.div_euclid(span)).map_err(|_| "terrain coordinate out of range")?;
             let rz = i32::try_from(z.div_euclid(span)).map_err(|_| "terrain coordinate out of range")?;
             let region = self
@@ -889,7 +1057,8 @@ impl PartitionTerrain {
             let index = z.rem_euclid(span) as usize * self.side as usize + x.rem_euclid(span) as usize;
             let weight = strength * radial_weight;
             samples.push((x, z, blend_layer(region.control[index], layer, weight)));
-        }
+            Ok(())
+        })?;
         Ok(samples)
     }
 
@@ -908,10 +1077,12 @@ impl PartitionTerrain {
         if strength == 0. {
             return Ok(Vec::new());
         }
-        let footprint = Self::brush_footprint(center, radius, falloff)?;
         let span = i64::from(self.side - 1);
-        let mut samples = Vec::with_capacity(footprint.len());
-        for (x, z, radial_weight) in footprint {
+        let mut samples = Vec::new();
+        samples
+            .try_reserve_exact(Self::brush_maximum_samples(radius)?)
+            .map_err(|_| "terrain brush allocation failed")?;
+        Self::visit_brush_footprint(center, radius, falloff, |x, z, radial_weight| {
             let rx = i32::try_from(x.div_euclid(span)).map_err(|_| "terrain coordinate out of range")?;
             let rz = i32::try_from(z.div_euclid(span)).map_err(|_| "terrain coordinate out of range")?;
             let region = self
@@ -925,7 +1096,8 @@ impl PartitionTerrain {
                 return Err("invalid terrain height");
             }
             samples.push((x, z, height));
-        }
+            Ok(())
+        })?;
         Ok(samples)
     }
 

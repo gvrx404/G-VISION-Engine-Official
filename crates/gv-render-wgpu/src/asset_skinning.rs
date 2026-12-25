@@ -339,10 +339,18 @@ impl ImportedSkinning {
         let binding = layout
             .reduce_binding(&self.skeleton, &self.binding)
             .map_err(|_| GpuError::Frame("incompatible skin LOD"))?;
-        let source_to_reduced = (0..self.skeleton.joints().len())
-            .map(|i| layout.skin_index(i).ok_or(GpuError::Frame("unmapped skin LOD joint")))
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut bounds = vec![None::<(Vec3, Vec3)>; layout.source_indices().len()];
+        let mut source_to_reduced = Vec::new();
+        source_to_reduced
+            .try_reserve_exact(self.skeleton.joints().len())
+            .map_err(|_| GpuError::Frame("skin LOD remap allocation failed"))?;
+        for i in 0..self.skeleton.joints().len() {
+            source_to_reduced.push(layout.skin_index(i).ok_or(GpuError::Frame("unmapped skin LOD joint"))?);
+        }
+        let mut bounds = Vec::new();
+        bounds
+            .try_reserve_exact(layout.source_indices().len())
+            .map_err(|_| GpuError::Frame("skin LOD bounds allocation failed"))?;
+        bounds.resize(layout.source_indices().len(), None::<(Vec3, Vec3)>);
         for (source, &target) in source_to_reduced.iter().enumerate() {
             if let Some((min, max)) = self.joint_bounds[source] {
                 bounds[target] = Some(bounds[target].map_or((min, max), |(lo, hi)| (lo.min(min), hi.max(max))));
@@ -541,7 +549,9 @@ impl ImportedSkinning {
 // Each influenced vertex lies inside its joint's rest-space box. A weighted
 // skinning result lies inside the AABB enclosing the transformed boxes.
 fn joint_bounds(vertices: &[SkinVertex], count: usize) -> Result<Vec<Option<(Vec3, Vec3)>>, GpuError> {
-    let mut bounds = vec![None::<(Vec3, Vec3)>; count];
+    let mut bounds = Vec::new();
+    bounds.try_reserve_exact(count).map_err(|_| GpuError::Frame("skin bounds allocation failed"))?;
+    bounds.resize(count, None::<(Vec3, Vec3)>);
     for vertex in vertices {
         let point = Vec3::from_slice(&vertex.position[..3]);
         if !point.is_finite() || vertex.weights.iter().any(|w| !w.is_finite() || *w < 0.) {
@@ -594,17 +604,17 @@ fn skin_vertices(
     if mesh.vertices.len() != influences.len() {
         return Err(GpuError::Frame("skin influence count differs from vertex count"));
     }
-    Ok(mesh
-        .vertices
-        .iter()
-        .zip(influences)
-        .map(|(v, skin)| SkinVertex {
+    let mut vertices = Vec::new();
+    vertices.try_reserve_exact(mesh.vertices.len()).map_err(|_| GpuError::Frame("skin source allocation failed"))?;
+    for (v, skin) in mesh.vertices.iter().zip(influences) {
+        vertices.push(SkinVertex {
             position: v.position.extend(1.).to_array(),
             normal: v.normal.extend(0.).to_array(),
             joints: skin.joints.map(u32::from),
             weights: skin.weights,
-        })
-        .collect())
+        });
+    }
+    Ok(vertices)
 }
 
 #[cfg(test)]

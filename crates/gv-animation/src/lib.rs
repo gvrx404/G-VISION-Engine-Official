@@ -94,6 +94,7 @@ pub fn blend_poses_into(
     if !valid_weight(weight) || mask.is_some_and(|m| m.iter().any(|&w| !valid_weight(w))) {
         return Err(AnimationError::Weight);
     }
+    output.try_reserve(a.len().saturating_sub(output.len())).map_err(|_| AnimationError::Clip)?;
     let result: Result<(), AnimationError> = a
         .iter()
         .zip(b)
@@ -161,6 +162,7 @@ pub fn additive_pose_into(
     if !valid_weight(weight) || mask.is_some_and(|m| m.iter().any(|&w| !valid_weight(w))) {
         return Err(AnimationError::Weight);
     }
+    output.try_reserve(base.len().saturating_sub(output.len())).map_err(|_| AnimationError::Clip)?;
     let result: Result<(), AnimationError> = base
         .iter()
         .zip(reference)
@@ -246,12 +248,16 @@ impl Skeleton {
 
     /// Write model-space matrices into a reusable buffer. Errors clear the buffer.
     pub fn model_matrices_into(&self, pose: &[Transform], matrices: &mut Vec<Mat4>) -> Result<(), AnimationError> {
+        if pose.len() != self.joints.len() {
+            matrices.clear();
+            return Err(AnimationError::JointCount);
+        }
+        if matrices.try_reserve(pose.len().saturating_sub(matrices.len())).is_err() {
+            matrices.clear();
+            return Err(AnimationError::Clip);
+        }
         matrices.clear();
         let result = (|| {
-            if pose.len() != self.joints.len() {
-                return Err(AnimationError::JointCount);
-            }
-            matrices.reserve(pose.len());
             for (joint, &local) in self.joints.iter().zip(pose) {
                 if !local.valid() {
                     return Err(AnimationError::Transform);
@@ -298,8 +304,14 @@ impl SkinPalette {
     /// Replace the palette using its existing allocations. Errors clear both
     /// buffers, so an invalid pose cannot leave a stale palette active.
     pub fn update(&mut self, matrices: &[Mat4]) -> Result<(), AnimationError> {
+        if self.matrices.try_reserve(matrices.len().saturating_sub(self.matrices.len())).is_err() {
+            self.matrices.clear();
+            self.normals.clear();
+            return Err(AnimationError::Clip);
+        }
         if let Err(error) = Self::normals_into(matrices, &mut self.normals) {
             self.matrices.clear();
+            self.normals.clear();
             return Err(error);
         }
         self.matrices.clear();
@@ -308,11 +320,15 @@ impl SkinPalette {
     }
 
     fn normals_into(matrices: &[Mat4], normals: &mut Vec<Mat3>) -> Result<(), AnimationError> {
-        normals.clear();
         if matrices.is_empty() {
+            normals.clear();
             return Err(AnimationError::JointCount);
         }
-        normals.reserve(matrices.len());
+        if normals.try_reserve(matrices.len().saturating_sub(normals.len())).is_err() {
+            normals.clear();
+            return Err(AnimationError::Clip);
+        }
+        normals.clear();
         for &matrix in matrices {
             let linear = Mat3::from_mat4(matrix);
             let determinant = linear.determinant();
@@ -501,6 +517,8 @@ impl SkinBinding {
         if models.iter().any(|matrix| !matrix.is_finite()) {
             return Err(AnimationError::Bind);
         }
+        output.try_reserve(models.len().saturating_sub(output.len())).map_err(|_| AnimationError::Clip)?;
+        output.clear();
         output.extend_from_slice(models);
         self.apply_inverse_bind(output)
     }
@@ -764,9 +782,7 @@ impl AnimationClip {
         playback: Playback,
         pose: &mut Vec<Transform>,
     ) -> Result<(), AnimationError> {
-        if self.tracks.len() != skeleton.joints.len() {
-            return Err(AnimationError::JointCount);
-        }
+        self.validate_skeleton(skeleton)?;
         if !time.is_finite() {
             return Err(AnimationError::Clip);
         }
@@ -774,11 +790,20 @@ impl AnimationClip {
             Playback::Clamp => time.clamp(0., self.duration),
             Playback::Loop => time.rem_euclid(self.duration),
         };
+        pose.try_reserve(self.tracks.len().saturating_sub(pose.len())).map_err(|_| AnimationError::Clip)?;
         pose.clear();
         for joint in 0..self.tracks.len() {
             pose.push(self.sample_joint_at(skeleton, joint, time)?);
         }
         Ok(())
+    }
+
+    pub(crate) fn validate_skeleton(&self, skeleton: &Skeleton) -> Result<(), AnimationError> {
+        if self.tracks.len() == skeleton.joints.len() {
+            Ok(())
+        } else {
+            Err(AnimationError::JointCount)
+        }
     }
 
     /// Sample one joint in local space using the same interpolation as a pose.

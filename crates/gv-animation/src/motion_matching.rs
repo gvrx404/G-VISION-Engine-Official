@@ -378,6 +378,9 @@ impl MotionIndex<'_> {
         if limit == 0 {
             return Ok(());
         }
+        output
+            .try_reserve(limit.min(self.database.frames.len()).saturating_sub(output.len()))
+            .map_err(|_| AnimationError::Clip)?;
         #[allow(clippy::too_many_arguments)]
         fn visit(
             node: &SearchNode,
@@ -458,8 +461,8 @@ impl MotionIndex<'_> {
         output: &mut Vec<Option<MotionMatch>>,
         excluded: impl Fn(usize, usize) -> bool,
     ) -> Result<MotionSearchStats, AnimationError> {
+        output.try_reserve(queries.len().saturating_sub(output.len())).map_err(|_| AnimationError::Clip)?;
         output.clear();
-        output.reserve(queries.len());
         let mut total = MotionSearchStats::default();
         for (query_index, (query, weights)) in queries.iter().enumerate() {
             let result = self.search_with_stats(query, *weights, |frame| excluded(query_index, frame));

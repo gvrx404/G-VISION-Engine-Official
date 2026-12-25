@@ -116,7 +116,10 @@ impl PhysicsWorld {
     /// Restore only snapshots with finite state, nonnegative inverse masses and unique IDs.
     /// Invalid snapshots leave the world unchanged.
     pub fn try_restore(&mut self, snapshot: &PhysicsSnapshot) -> bool {
-        let mut ids = std::collections::HashSet::with_capacity(snapshot.bodies.len());
+        let mut ids = std::collections::HashSet::new();
+        if ids.try_reserve(snapshot.bodies.len()).is_err() {
+            return false;
+        }
         if snapshot.bodies.iter().any(|body| {
             !body.position.is_finite()
                 || !body.velocity.is_finite()
@@ -124,6 +127,9 @@ impl PhysicsWorld {
                 || body.inverse_mass < 0.
                 || !ids.insert(body.id)
         }) {
+            return false;
+        }
+        if self.bodies.try_reserve(snapshot.bodies.len().saturating_sub(self.bodies.len())).is_err() {
             return false;
         }
         self.tick = snapshot.tick;

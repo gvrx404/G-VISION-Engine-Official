@@ -4,6 +4,8 @@ Use `AnimationClip::sample_into` with a reusable `Vec<Transform>` to retain pose
 
 `AnimationMachine::pose_into` also accepts reusable `PoseScratch` storage for crossfades. `blend_poses_into` blends into a caller-owned output buffer.
 
+`AnimationScheduler::schedule_into` selects due characters under a per-frame count limit and rotates the selection cursor. Batch interval changes and failed-evaluation retries validate completely before mutation; scheduler checkpoints restore registered entries in place.
+
 `gv_animation::ik::two_bone` solves a directly connected three-joint chain toward a model-space target and pole point. It returns a local pose, supports a [0, 1] blend weight and clamps unreachable targets. The chain and its ancestors require uniform scale.
 
 `gv_animation::ik::look_at` rotates a joint's local axis toward a model-space point. It supports weighted aiming and requires uniform scale on the joint and its ancestors. A target at the joint position is rejected.
@@ -39,6 +41,8 @@ Clips support clamped and looping time, linear translation and scale interpolati
 `gv_assets::gltf_skeleton::import_skin` imports a selected glTF skin from GLB or embedded glTF. It folds non-joint ancestors into local transforms, sorts joints by hierarchy and returns the source-slot remap. Inverse bind matrices follow the same remap. Reflections and shear in joint transforms are rejected.
 
 `import_primitive_skin` imports and normalizes up to four influences per source vertex, remapping joint slots to the imported skeleton. It rejects extra influence sets and invalid weights.
+
+The mesh and skeleton import paths reserve bounded vertex, index, influence, and joint storage fallibly. Allocation failure returns an import error; hierarchy cycle checks use a bounded parent walk without allocating a visited set for every joint.
 
 `SkinPalette` provides a CPU reference for four-weight linear blend skinning. It prepares inverse-transpose normal matrices once per pose and normalizes the blended normal.
 

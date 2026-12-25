@@ -8,7 +8,29 @@ use crate::{
 };
 use glam::DVec3;
 use gv_terrain::{IVec2Compat, RegionId, TerrainRegion};
-use std::{collections::BTreeSet, io};
+use std::{
+    collections::BTreeSet,
+    io,
+    ops::Bound::{Excluded, Included, Unbounded},
+};
+
+type RegionKey = (i32, i32);
+
+/// Return the next key after the cursor, wrapping once when a cursor exists.
+fn next_rotating_key(
+    keys: &BTreeSet<RegionKey>,
+    cursor: Option<RegionKey>,
+    wrapped: bool,
+    last: Option<RegionKey>,
+) -> Option<RegionKey> {
+    match (cursor, wrapped, last) {
+        (Some(cursor), false, last) => keys.range((Excluded(last.unwrap_or(cursor)), Unbounded)).next().copied(),
+        (Some(cursor), true, Some(last)) => keys.range((Excluded(last), Included(cursor))).next().copied(),
+        (Some(cursor), true, None) => keys.range((Unbounded, Included(cursor))).next().copied(),
+        (None, _, Some(last)) => keys.range((Excluded(last), Unbounded)).next().copied(),
+        (None, _, None) => keys.first().copied(),
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct StreamedCollisionBudgets {
@@ -414,18 +436,27 @@ impl StreamedCollisionWorld {
     /// Save at most `budget` dirty regions. Failed saves remain dirty and
     /// selection rotates so one failing region cannot starve the others.
     pub fn save_dirty(&mut self, store: &mut TerrainEditStore, budget: usize) -> Vec<(RegionId, io::Error)> {
-        let mut queue: Vec<_> = self.dirty.iter().copied().collect();
-        if let Some(cursor) = self.save_cursor {
-            let split = queue.partition_point(|key| *key <= cursor);
-            queue.rotate_left(split);
-        }
         let mut failures = Vec::new();
-        for key @ (x, y) in queue.into_iter().take(budget) {
+        let cursor = self.save_cursor;
+        let mut wrapped = cursor.is_none();
+        let mut last = cursor;
+        let mut attempted = 0;
+        while attempted < budget {
+            let Some(key @ (x, y)) = next_rotating_key(&self.dirty, cursor, wrapped, last) else {
+                if !wrapped {
+                    wrapped = true;
+                    last = None;
+                    continue;
+                }
+                break;
+            };
             self.save_cursor = Some(key);
             let id = RegionId(IVec2Compat { x, y });
             if let Err(error) = self.save_region(id, store) {
                 failures.push((id, error));
             }
+            last = Some(key);
+            attempted += 1;
         }
         failures
     }
@@ -433,8 +464,13 @@ impl StreamedCollisionWorld {
     /// Restore a saved region if present. Collision is invalidated on success.
     pub fn restore_region(&mut self, id: RegionId, store: &TerrainEditStore) -> std::io::Result<bool> {
         let Some(region) = store.load(id)? else { return Ok(false) };
-        self.edit_region(id, |current| *current = region)
+        if self.restore_pending.contains(&(id.0.x, id.0.y)) {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock, "terrain restore is pending"));
+        }
+        self.terrain
+            .replace_region(id, region)
             .map_err(|message| std::io::Error::new(std::io::ErrorKind::InvalidData, message))?;
+        self.collision.update(&self.terrain, &TerrainChanges::default(), &[id], 0, 0);
         self.dirty.remove(&(id.0.x, id.0.y));
         Ok(true)
     }
@@ -502,7 +538,7 @@ impl StreamedCollisionWorld {
         store: Option<(&TerrainEditStore, usize)>,
     ) -> Option<StreamedCollisionFrame> {
         let assets = self.stream.update(roots, budgets.asset_submit, budgets.asset_complete)?;
-        let terrain = self.terrain.sync(&self.stream, budgets.terrain_decode);
+        let mut terrain = self.terrain.sync(&self.stream, budgets.terrain_decode);
         let mut unsaved_releases = Vec::new();
         for id in &terrain.released {
             self.restore_pending.remove(&(id.0.x, id.0.y));
@@ -520,18 +556,25 @@ impl StreamedCollisionWorld {
             }
         }
         if let Some((store, budget)) = store {
-            let mut queue: Vec<_> = self.restore_pending.iter().copied().collect();
-            if let Some(cursor) = self.restore_cursor {
-                let split = queue.partition_point(|key| *key <= cursor);
-                queue.rotate_left(split);
-            }
-            for key @ (x, y) in queue.into_iter().take(budget) {
+            let cursor = self.restore_cursor;
+            let mut wrapped = cursor.is_none();
+            let mut last = cursor;
+            let mut attempted = 0;
+            while attempted < budget {
+                let Some(key @ (x, y)) = next_rotating_key(&self.restore_pending, cursor, wrapped, last) else {
+                    if !wrapped {
+                        wrapped = true;
+                        last = None;
+                        continue;
+                    }
+                    break;
+                };
                 self.restore_cursor = Some(key);
                 let id = RegionId(IVec2Compat { x, y });
                 let result = store.load(id).and_then(|snapshot| {
                     if let Some(region) = snapshot {
                         self.terrain
-                            .edit_region(id, |current| *current = region)
+                            .replace_region(id, region)
                             .map_err(|message| io::Error::new(io::ErrorKind::InvalidData, message))?;
                         restores.restored += 1;
                     }
@@ -544,17 +587,20 @@ impl StreamedCollisionWorld {
                     }
                     Err(error) => restores.failures.push((id, error)),
                 }
+                last = Some(key);
+                attempted += 1;
             }
         }
         restores.pending = self.restore_pending.len();
-        let collision_changes = TerrainChanges { activated, released: terrain.released.clone(), ..Default::default() };
-        let mut changed: Vec<_> = edited
+        let mut collision_changes =
+            TerrainChanges { activated, released: std::mem::take(&mut terrain.released), ..Default::default() };
+        let changed: BTreeSet<_> = edited
             .iter()
             .copied()
             .filter(|id| self.terrain.region(*id).is_some() && !self.restore_pending.contains(&(id.0.x, id.0.y)))
+            .map(|id| (id.0.x, id.0.y))
             .collect();
-        changed.sort_by_key(|id| (id.0.x, id.0.y));
-        changed.dedup();
+        let changed: Vec<_> = changed.into_iter().map(|(x, y)| RegionId(IVec2Compat { x, y })).collect();
         let collision = match camera {
             Some(camera) => self.collision.update_near(
                 &self.terrain,
@@ -572,6 +618,7 @@ impl StreamedCollisionWorld {
                 budgets.collision_complete,
             ),
         };
+        terrain.released = std::mem::take(&mut collision_changes.released);
         Some(StreamedCollisionFrame {
             assets,
             terrain,

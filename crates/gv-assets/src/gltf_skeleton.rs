@@ -2,7 +2,7 @@
 use crate::gltf_mesh::validate_accessor;
 use glam::{Mat4, Vec3};
 use gv_animation::{Joint, Skeleton, SkinBinding, Transform};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Clone)]
 pub struct ImportedSkeleton {
@@ -395,7 +395,8 @@ pub fn import_primitive_skin(
     let reader = primitive.reader(|buffer| buffers.get(buffer.index()).map(Vec::as_slice));
     let joints = reader.read_joints(0).ok_or("Unreadable glTF joints")?.into_u16();
     let weights = reader.read_weights(0).ok_or("Unreadable glTF weights")?.into_f32();
-    let mut influences = Vec::with_capacity(count);
+    let mut influences = Vec::new();
+    influences.try_reserve_exact(count).map_err(|_| "Unable to allocate glTF skin influences")?;
     for (joints, weights) in joints.zip(weights) {
         let mut mapped = [0; 4];
         for (dst, slot) in mapped.iter_mut().zip(joints) {
@@ -419,16 +420,38 @@ pub fn import_primitive_skin(
 pub fn import_skin(source: &[u8], skin_index: usize) -> Result<ImportedSkeleton, String> {
     let (document, buffers) = crate::gltf_file::load_document(source)?;
     let skin = document.skins().nth(skin_index).ok_or("Unknown glTF skin")?;
-    let nodes: Vec<_> = skin.joints().map(|n| n.index()).collect();
-    if nodes.is_empty() || nodes.len() > 4096 {
+    let joint_nodes = skin.joints();
+    let mut nodes = Vec::new();
+    nodes.try_reserve_exact(4096).map_err(|_| "Unable to allocate glTF joints")?;
+    for joint in joint_nodes {
+        if nodes.len() == 4096 {
+            return Err("Invalid glTF joint count".into());
+        }
+        nodes.push(joint.index());
+    }
+    if nodes.is_empty() {
         return Err("Invalid glTF joint count".into());
     }
-    let slots: HashMap<_, _> = nodes.iter().enumerate().map(|(slot, &node)| (node, slot)).collect();
+    let mut slots = HashMap::new();
+    slots.try_reserve(nodes.len()).map_err(|_| "Unable to allocate glTF joint lookup")?;
+    for (slot, &node) in nodes.iter().enumerate() {
+        slots.insert(node, slot);
+    }
     if slots.len() != nodes.len() {
         return Err("Duplicate glTF skin joint".into());
     }
-    let all_nodes: Vec<_> = document.nodes().collect();
-    let mut parents = vec![None; all_nodes.len()];
+    let source_nodes = document.nodes();
+    let mut all_nodes = Vec::new();
+    all_nodes.try_reserve(source_nodes.size_hint().0).map_err(|_| "Unable to allocate glTF node table")?;
+    for node in source_nodes {
+        if all_nodes.len() == all_nodes.capacity() {
+            all_nodes.try_reserve(1).map_err(|_| "Unable to grow glTF node table")?;
+        }
+        all_nodes.push(node);
+    }
+    let mut parents = Vec::new();
+    parents.try_reserve_exact(all_nodes.len()).map_err(|_| "Unable to allocate glTF parent table")?;
+    parents.resize(all_nodes.len(), None);
     for node in &all_nodes {
         for child in node.children() {
             if parents[child.index()].replace(node.index()).is_some() {
@@ -436,14 +459,16 @@ pub fn import_skin(source: &[u8], skin_index: usize) -> Result<ImportedSkeleton,
             }
         }
     }
-    let mut locals = Vec::with_capacity(nodes.len());
+    let mut locals = Vec::new();
+    locals.try_reserve_exact(nodes.len()).map_err(|_| "Unable to allocate glTF joint transforms")?;
     for &node in &nodes {
         let mut matrix = Mat4::from_cols_array_2d(&all_nodes[node].transform().matrix());
         let mut parent = parents[node];
-        let mut visited = HashSet::from([node]);
         let mut joint_parent = None;
+        let mut steps = 0;
         while let Some(index) = parent {
-            if !visited.insert(index) {
+            steps += 1;
+            if steps > all_nodes.len() {
                 return Err("glTF node cycle".into());
             }
             if let Some(&slot) = slots.get(&index) {
@@ -472,17 +497,27 @@ pub fn import_skin(source: &[u8], skin_index: usize) -> Result<ImportedSkeleton,
             return Err("Invalid glTF inverse bind accessor".into());
         }
         validate_accessor(accessor, 64, &buffers)?;
-        skin.reader(|buffer| Some(buffers[buffer.index()].as_slice()))
+        let matrices = skin
+            .reader(|buffer| Some(buffers[buffer.index()].as_slice()))
             .read_inverse_bind_matrices()
-            .ok_or("Missing inverse bind data")?
-            .map(|m| Mat4::from_cols_array_2d(&m))
-            .collect::<Vec<_>>()
+            .ok_or("Missing inverse bind data")?;
+        let mut inverse = Vec::new();
+        inverse.try_reserve_exact(nodes.len()).map_err(|_| "Unable to allocate inverse bind matrices")?;
+        inverse.extend(matrices.map(|matrix| Mat4::from_cols_array_2d(&matrix)));
+        inverse
     } else {
-        vec![Mat4::IDENTITY; nodes.len()]
+        let mut inverse = Vec::new();
+        inverse.try_reserve_exact(nodes.len()).map_err(|_| "Unable to allocate inverse bind matrices")?;
+        inverse.resize(nodes.len(), Mat4::IDENTITY);
+        inverse
     };
-    let mut remap = vec![usize::MAX; nodes.len()];
-    let mut joints = Vec::with_capacity(nodes.len());
-    let mut ordered_inverse = Vec::with_capacity(nodes.len());
+    let mut remap = Vec::new();
+    remap.try_reserve_exact(nodes.len()).map_err(|_| "Unable to allocate glTF joint remap")?;
+    remap.resize(nodes.len(), usize::MAX);
+    let mut joints = Vec::new();
+    joints.try_reserve_exact(nodes.len()).map_err(|_| "Unable to allocate imported skeleton")?;
+    let mut ordered_inverse = Vec::new();
+    ordered_inverse.try_reserve_exact(nodes.len()).map_err(|_| "Unable to allocate inverse bind matrices")?;
     while joints.len() < nodes.len() {
         let before = joints.len();
         for (slot, &(parent, rest)) in locals.iter().enumerate() {

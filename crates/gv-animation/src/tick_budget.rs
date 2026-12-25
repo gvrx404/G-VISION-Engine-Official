@@ -158,7 +158,8 @@ impl AnimationSchedulerState {
         if bytes[8] == 0 && cursor != 0 {
             return Err(AnimationError::Clip);
         }
-        let mut characters = Vec::with_capacity(count);
+        let mut characters = Vec::new();
+        characters.try_reserve_exact(count).map_err(|_| AnimationError::Clip)?;
         for entry in bytes[17..].as_chunks::<25>().0 {
             if entry[24] > 1 {
                 return Err(AnimationError::Clip);
@@ -195,12 +196,13 @@ impl AnimationScheduler {
         {
             return Err(AnimationError::Clip);
         }
-        let characters = state
-            .characters
-            .iter()
-            .map(|&(id, budget)| Ok((id, TickBudget::from_state(budget)?)))
-            .collect::<Result<_, AnimationError>>()?;
-        self.characters = characters;
+        for &(_, budget) in &state.characters {
+            TickBudget::from_state(budget)?;
+        }
+        for &(id, budget) in &state.characters {
+            *self.characters.get_mut(&id).expect("validated scheduler character") =
+                TickBudget { interval: budget.interval, pending: budget.pending, first: budget.first };
+        }
         self.cursor = state.cursor;
         Ok(())
     }
@@ -229,11 +231,17 @@ impl AnimationScheduler {
     /// Apply animation LOD intervals together. Unknown or duplicate IDs and
     /// invalid intervals leave all characters unchanged. Pending time is retained.
     pub fn set_intervals(&mut self, intervals: &[(u64, f64)]) -> Result<(), AnimationError> {
-        let mut seen = std::collections::HashSet::with_capacity(intervals.len());
+        let mut seen = Vec::new();
+        seen.try_reserve_exact(intervals.len()).map_err(|_| AnimationError::Clip)?;
         for &(id, interval) in intervals {
-            if !interval.is_finite() || interval < 0. || !self.characters.contains_key(&id) || !seen.insert(id) {
+            if !interval.is_finite() || interval < 0. || !self.characters.contains_key(&id) {
                 return Err(AnimationError::Clip);
             }
+            seen.push(id);
+        }
+        seen.sort_unstable();
+        if seen.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(AnimationError::Clip);
         }
         for &(id, interval) in intervals {
             self.characters.get_mut(&id).expect("validated character").interval = interval;
@@ -266,12 +274,18 @@ impl AnimationScheduler {
     /// Return failed evaluation times together. Duplicate or unknown IDs,
     /// invalid elapsed times and overflow leave the scheduler unchanged.
     pub fn retry_many(&mut self, failures: &[(u64, f64)]) -> Result<(), AnimationError> {
-        let mut seen = std::collections::HashSet::with_capacity(failures.len());
+        let mut seen = Vec::new();
+        seen.try_reserve_exact(failures.len()).map_err(|_| AnimationError::Clip)?;
         for &(id, elapsed) in failures {
             let budget = self.characters.get(&id).ok_or(AnimationError::Clip)?;
-            if !seen.insert(id) || !elapsed.is_finite() || elapsed < 0. || !(budget.pending + elapsed).is_finite() {
+            if !elapsed.is_finite() || elapsed < 0. || !(budget.pending + elapsed).is_finite() {
                 return Err(AnimationError::Clip);
             }
+            seen.push(id);
+        }
+        seen.sort_unstable();
+        if seen.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(AnimationError::Clip);
         }
         for &(id, elapsed) in failures {
             let budget = self.characters.get_mut(&id).expect("validated character");
@@ -300,6 +314,8 @@ impl AnimationScheduler {
         failed: &mut Vec<u64>,
         mut evaluate: impl FnMut(u64, f64) -> bool,
     ) -> Result<(), AnimationError> {
+        let maximum = limit.min(self.characters.len());
+        failed.try_reserve(maximum.saturating_sub(failed.len())).map_err(|_| AnimationError::Clip)?;
         self.schedule_into(delta, limit, scheduled)?;
         failed.clear();
         for &(id, elapsed) in scheduled.iter() {
@@ -321,6 +337,8 @@ impl AnimationScheduler {
         if !delta.is_finite() || delta < 0. || self.characters.values().any(|b| !(b.pending + delta).is_finite()) {
             return Err(AnimationError::Clip);
         }
+        let maximum = limit.min(self.characters.len());
+        output.try_reserve(maximum.saturating_sub(output.len())).map_err(|_| AnimationError::Clip)?;
         output.clear();
         for budget in self.characters.values_mut() {
             budget.pending += delta;

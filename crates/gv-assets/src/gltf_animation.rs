@@ -228,7 +228,7 @@ struct Channels {
     cubic: CubicComponents,
 }
 
-type AnimationValues = (Vec<(f32, Vec4)>, Option<Vec<CubicKey>>);
+type AnimationValues = (Option<Vec<(f32, Vec4)>>, Option<Vec<CubicKey>>);
 
 fn unpack_values(times: &[f32], values: Vec<Vec4>, cubic: bool) -> Result<AnimationValues, String> {
     if values.iter().any(|v| !v.is_finite()) {
@@ -243,12 +243,12 @@ fn unpack_values(times: &[f32], values: Vec<Vec4>, cubic: bool) -> Result<Animat
             .zip(values.as_chunks::<3>().0)
             .map(|(&time, v)| CubicKey { time, incoming: v[0], value: v[1], outgoing: v[2] })
             .collect();
-        Ok((keys.iter().map(|k| (k.time, k.value)).collect(), Some(keys)))
+        Ok((None, Some(keys)))
     } else {
         if values.len() != times.len() {
             return Err("Invalid animation values".into());
         }
-        Ok((times.iter().copied().zip(values).collect(), None))
+        Ok((Some(times.iter().copied().zip(values).collect()), None))
     }
 }
 
@@ -474,16 +474,25 @@ fn import_clip_loaded(
         match reader.read_outputs().ok_or("Unreadable animation output")? {
             ReadOutputs::Translations(values) | ReadOutputs::Scales(values) => {
                 let is_translation = matches!(channel.target().property(), gltf::animation::Property::Translation);
-                let dest = if is_translation { &mut track.translation } else { &mut track.scale };
-                if dest.is_some() {
+                let duplicate = if is_translation {
+                    track.translation.is_some() || track.cubic.translation.is_some()
+                } else {
+                    track.scale.is_some() || track.cubic.scale.is_some()
+                };
+                if duplicate {
                     return Err("Duplicate animation channel".into());
                 }
                 let values = values.map(|v| Vec3::from_array(v).extend(0.)).collect();
                 let (values, curve) = unpack_values(&times, values, cubic)?;
-                if values.iter().any(|(_, v)| !is_translation && v.truncate().min_element() <= 0.) {
+                if values.as_ref().is_some_and(|values| {
+                    values.iter().any(|(_, value)| !is_translation && value.truncate().min_element() <= 0.)
+                }) || curve.as_ref().is_some_and(|keys| {
+                    !is_translation && keys.iter().any(|key| key.value.truncate().min_element() <= 0.)
+                }) {
                     return Err("Invalid animation vector values".into());
                 }
-                *dest = Some(values.into_iter().map(|(t, v)| (t, v.truncate())).collect());
+                let dest = if is_translation { &mut track.translation } else { &mut track.scale };
+                *dest = values.map(|values| values.into_iter().map(|(t, v)| (t, v.truncate())).collect());
                 if is_translation {
                     track.cubic.translation = curve;
                 } else {
@@ -491,16 +500,21 @@ fn import_clip_loaded(
                 }
             }
             ReadOutputs::Rotations(values) => {
-                if track.rotation.is_some() {
+                if track.rotation.is_some() || track.cubic.rotation.is_some() {
                     return Err("Duplicate animation rotation".into());
                 }
                 let values = values.into_f32().map(Vec4::from_array).collect();
                 let (values, curve) = unpack_values(&times, values, cubic)?;
-                let values: Vec<_> = values.into_iter().map(|(t, v)| (t, Quat::from_array(v.to_array()))).collect();
-                if values.iter().any(|(_, q)| !q.is_normalized()) {
+                if values.as_ref().is_some_and(|values| {
+                    values.iter().any(|(_, value)| !Quat::from_array(value.to_array()).is_normalized())
+                }) || curve
+                    .as_ref()
+                    .is_some_and(|keys| keys.iter().any(|key| !Quat::from_array(key.value.to_array()).is_normalized()))
+                {
                     return Err("Invalid animation rotations".into());
                 }
-                track.rotation = Some(values);
+                track.rotation =
+                    values.map(|values| values.into_iter().map(|(t, v)| (t, Quat::from_array(v.to_array()))).collect());
                 track.cubic.rotation = curve;
             }
             ReadOutputs::MorphTargetWeights(_) => return Err("Morph animation is unsupported".into()),
@@ -517,11 +531,20 @@ fn import_clip_loaded(
         if let Some(keys) = &channel.translation {
             times.extend(keys.iter().map(|k| k.0));
         }
+        if let Some(keys) = &channel.cubic.translation {
+            times.extend(keys.iter().map(|key| key.time));
+        }
         if let Some(keys) = &channel.rotation {
             times.extend(keys.iter().map(|k| k.0));
         }
+        if let Some(keys) = &channel.cubic.rotation {
+            times.extend(keys.iter().map(|key| key.time));
+        }
         if let Some(keys) = &channel.scale {
             times.extend(keys.iter().map(|k| k.0));
+        }
+        if let Some(keys) = &channel.cubic.scale {
+            times.extend(keys.iter().map(|key| key.time));
         }
         times.sort_by(f32::total_cmp);
         times.dedup();
