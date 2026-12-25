@@ -860,6 +860,39 @@
           "evidencePresent": true
         },
         {
+          "name": "Zero-copy immutable scene draw ranges",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/partition_scene.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Zero-copy voxel ranges with fallible snapshots",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/partition_scene.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Fallible path and voxel batch and upload growth",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/path_mesh.rs",
+            "crates/gv-render-wgpu/src/voxel_surface.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Fallible voxel normal scratch growth",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/voxel_surface.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
           "name": "Format-derived frame attachment budget estimates",
           "status": "done",
           "paths": [
@@ -1219,11 +1252,116 @@
           "evidencePresent": true
         },
         {
+          "name": "Bounded and accounted streamed cache eviction scratch",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/partition_scene.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Accounted streamed terrain LOD scratch capacity",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/partition_scene.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
           "name": "Byte-budgeted inactive terrain mesh eviction",
           "status": "done",
           "paths": [
             "crates/gv-render-wgpu/src/terrain_mesh.rs",
             "crates/gv-render-wgpu/examples/world_view.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Fallible terrain cache eviction scratch growth",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/terrain_mesh.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Reusable terrain cache update and eviction scratch",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/terrain_mesh.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Fallible terrain batch and draw-list growth",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/terrain_mesh.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Bounded one-pass terrain cache output reservation",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/terrain_mesh.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Reusable terrain cache generated-tile lookup",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/terrain_mesh.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Allocation-free terrain skirt edge stitching",
+          "status": "done",
+          "paths": [
+            "crates/gv-terrain/src/quadtree.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Reusable coarse-edge scratch for streamed terrain",
+          "status": "done",
+          "paths": [
+            "crates/gv-terrain/src/quadtree.rs",
+            "crates/gv-render-wgpu/src/terrain_mesh.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Terrain cache scratch-capacity diagnostics",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/terrain_mesh.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Allocation-free transactional virtual terrain UV updates",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/terrain_mesh.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Reusable bounded water mesh update ranges",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/water_surface.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Reusable streamed terrain LOD stride map",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/partition_scene.rs"
           ],
           "evidencePresent": true
         },
@@ -2370,8 +2508,8 @@
     }
   ],
   "roadmap": {
-    "total": 1435,
-    "done": 334,
+    "total": 1452,
+    "done": 351,
     "partial": 82,
     "productionTotal": 1239,
     "areas": [
@@ -2494,6 +2632,11 @@
   },
   "commits": [
     {
+      "hash": "4e6b763",
+      "subject": "Reuse bounded terrain and water update scratch",
+      "date": "2026-12-26T02:12:08+05:30"
+    },
+    {
       "hash": "fee0938",
       "subject": "Harden query allocation and terrain culling",
       "date": "2026-12-26T01:11:00+05:30"
@@ -2527,11 +2670,6 @@
       "hash": "48f54b7",
       "subject": "Harden engine animation and terrain data paths",
       "date": "2026-12-25T17:25:05+05:30"
-    },
-    {
-      "hash": "b883257",
-      "subject": "Bound streamed terrain collision and edit memory",
-      "date": "2026-12-25T16:25:02+05:30"
     }
   ],
   "groups": [
@@ -7776,5 +7914,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "fee0938"
+  "head": "4e6b763"
 }
