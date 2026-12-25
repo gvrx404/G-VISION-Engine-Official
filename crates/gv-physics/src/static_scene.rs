@@ -125,20 +125,26 @@ impl Node {
         true
     }
 
-    fn overlapping(nodes: &[Self], index: usize, bounds: Bounds, output: &mut Vec<u64>) {
+    fn overlapping(nodes: &[Self], index: usize, bounds: Bounds, output: &mut Vec<u64>) -> bool {
         let node = Self::bounds(nodes, index);
         let distance = (node.center.as_dvec3() - bounds.center.as_dvec3()).abs();
         let extent = node.half.as_dvec3() + bounds.half.as_dvec3();
         if distance.cmpgt(extent).any() {
-            return;
+            return true;
         }
         match nodes[index] {
-            Self::Leaf { id, .. } => output.push(id),
+            Self::Leaf { id, .. } => {
+                if output.try_reserve(1).is_err() {
+                    return false;
+                }
+                output.push(id);
+            }
             Self::Branch { left, right, .. } => {
-                Self::overlapping(nodes, left, bounds, output);
-                Self::overlapping(nodes, right, bounds, output);
+                return Self::overlapping(nodes, left, bounds, output)
+                    && Self::overlapping(nodes, right, bounds, output);
             }
         }
+        true
     }
 
     fn distance_squared(nodes: &[Self], index: usize, point: DVec3) -> f64 {
@@ -408,7 +414,10 @@ impl StaticMeshScene {
             return false;
         }
         if let Some(root) = self.root {
-            Node::overlapping(&self.nodes, root, bounds, output);
+            if !Node::overlapping(&self.nodes, root, bounds, output) {
+                output.clear();
+                return false;
+            }
             output.sort_unstable();
         }
         true

@@ -30,7 +30,8 @@ fn main() {
     let dir = root.join("Jolt");
     println!("cargo:rerun-if-changed={}", root.join(".git/HEAD").display());
     println!("cargo:rerun-if-changed={}", dir.display());
-    println!("cargo:rerun-if-changed=native");
+    println!("cargo:rerun-if-changed=native/jolt_shim.h");
+    println!("cargo:rerun-if-changed=native/jolt_shim.cpp");
     let mut sources = Vec::new();
     files(&dir, &mut sources);
     sources.sort();

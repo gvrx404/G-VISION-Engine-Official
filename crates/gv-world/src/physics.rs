@@ -146,18 +146,10 @@ impl WorldPhysics {
         self.known_regions.extend(changes.activated.iter().map(|id| (id.0.x, id.0.y)));
     }
 
-    fn process<'a>(
-        &mut self,
-        physics: &mut Physics,
-        budget: usize,
-        time_budget: Option<Duration>,
-        region_at: impl Fn(RegionId) -> Option<&'a TerrainRegion>,
-    ) -> PhysicsUpdates {
-        let mut queue = std::mem::take(&mut self.attempt_scratch);
+    fn collect_attempts(&self, queue: &mut Vec<(i32, i32)>, budget: usize) -> bool {
         queue.clear();
         if queue.try_reserve_exact(budget.min(self.pending.len())).is_err() {
-            self.attempt_scratch = queue;
-            return PhysicsUpdates { pending: self.pending.len(), ..Default::default() };
+            return false;
         }
         if let Some(last) = self.last_attempt {
             queue.extend(
@@ -169,6 +161,21 @@ impl WorldPhysics {
             );
         } else {
             queue.extend(self.pending.iter().take(budget).copied());
+        }
+        true
+    }
+
+    fn process<'a>(
+        &mut self,
+        physics: &mut Physics,
+        budget: usize,
+        time_budget: Option<Duration>,
+        region_at: impl Fn(RegionId) -> Option<&'a TerrainRegion>,
+    ) -> PhysicsUpdates {
+        let mut queue = std::mem::take(&mut self.attempt_scratch);
+        if !self.collect_attempts(&mut queue, budget) {
+            self.attempt_scratch = queue;
+            return PhysicsUpdates { pending: self.pending.len(), ..Default::default() };
         }
         let mut stats = PhysicsUpdates::default();
         let start = Instant::now();
@@ -214,11 +221,16 @@ mod tests {
     fn collision_queue_rotates_with_bounded_work() {
         let mut bridge = WorldPhysics::new(DVec3::ZERO).unwrap();
         bridge.pending.extend([(0, 0), (1, 0), (2, 0), (3, 0)]);
-        assert!(bridge.next_attempts(0).is_empty());
-        assert_eq!(bridge.next_attempts(2), [(0, 0), (1, 0)]);
+        let mut attempts = Vec::new();
+        assert!(bridge.collect_attempts(&mut attempts, 0));
+        assert!(attempts.is_empty());
+        assert!(bridge.collect_attempts(&mut attempts, 2));
+        assert_eq!(attempts, [(0, 0), (1, 0)]);
         bridge.last_attempt = Some((2, 0));
-        assert_eq!(bridge.next_attempts(3), [(3, 0), (0, 0), (1, 0)]);
-        assert_eq!(bridge.next_attempts(20).len(), 4);
+        assert!(bridge.collect_attempts(&mut attempts, 3));
+        assert_eq!(attempts, [(3, 0), (0, 0), (1, 0)]);
+        assert!(bridge.collect_attempts(&mut attempts, 20));
+        assert_eq!(attempts.len(), 4);
         let mut physics = Physics::new().unwrap();
         bridge.clear(&mut physics);
     }

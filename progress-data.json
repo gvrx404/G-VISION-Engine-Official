@@ -835,6 +835,31 @@
           "evidencePresent": true
         },
         {
+          "name": "Fallible large-world batched frustum classification",
+          "status": "done",
+          "paths": [
+            "crates/gv-render/src/frustum.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Large-world frustum batch benchmark",
+          "status": "done",
+          "paths": [
+            "crates/gv-render/examples/frustum_batch_benchmark.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Single-pass validated terrain frustum culling",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/partition_scene.rs",
+            "crates/gv-terrain/src/lib.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
           "name": "Format-derived frame attachment budget estimates",
           "status": "done",
           "paths": [
@@ -976,6 +1001,31 @@
           "status": "done",
           "paths": [
             "crates/gv-jolt/src/lib.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Deterministic native terrain collision updates",
+          "status": "done",
+          "paths": [
+            "crates/gv-world/src/partition_terrain.rs",
+            "crates/gv-world/src/physics.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Fallible reusable triangle BVH query scratch growth",
+          "status": "done",
+          "paths": [
+            "crates/gv-physics/src/triangle_mesh.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Owned triangle BVH query and memory benchmark",
+          "status": "done",
+          "paths": [
+            "crates/gv-physics/examples/triangle_query_benchmark.rs"
           ],
           "evidencePresent": true
         },
@@ -2320,8 +2370,8 @@
     }
   ],
   "roadmap": {
-    "total": 1429,
-    "done": 328,
+    "total": 1435,
+    "done": 334,
     "partial": 82,
     "productionTotal": 1239,
     "areas": [
@@ -2444,42 +2494,42 @@
   },
   "commits": [
     {
-      "hash": "98abb16",
+      "hash": "98abb161",
       "subject": "Improve streamed residency and native editor builds",
       "date": "2026-12-26T00:17:47+05:30"
     },
     {
-      "hash": "310ca2f",
+      "hash": "310ca2f8",
       "subject": "Reduce streamed scene and shadow allocation churn",
       "date": "2026-12-25T23:17:16+05:30"
     },
     {
-      "hash": "92e969a",
+      "hash": "92e969a8",
       "subject": "Harden streamed world and render graph memory paths",
       "date": "2026-12-25T22:16:55+05:30"
     },
     {
-      "hash": "768c0c5",
+      "hash": "768c0c51",
       "subject": "Harden terrain and renderer memory paths",
       "date": "2026-12-25T21:16:31+05:30"
     },
     {
-      "hash": "a2be269",
+      "hash": "a2be2696",
       "subject": "Harden asset, render, and world streaming paths",
       "date": "2026-12-25T20:15:58+05:30"
     },
     {
-      "hash": "48f54b7",
+      "hash": "48f54b7a",
       "subject": "Harden engine animation and terrain data paths",
       "date": "2026-12-25T17:25:05+05:30"
     },
     {
-      "hash": "b883257",
+      "hash": "b883257a",
       "subject": "Bound streamed terrain collision and edit memory",
       "date": "2026-12-25T16:25:02+05:30"
     },
     {
-      "hash": "12bf466",
+      "hash": "12bf4664",
       "subject": "Fix world partition build and report collision memory",
       "date": "2026-12-25T15:25:44+05:30"
     }
@@ -7726,5 +7776,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "98abb16"
+  "head": "98abb161"
 }

@@ -192,6 +192,10 @@ pub struct MeshQueryScratch {
 }
 
 impl MeshQueryScratch {
+    fn reserve_stack(&mut self, entries: usize) -> bool {
+        entries <= self.stack.capacity().saturating_sub(self.stack.len()) || self.stack.try_reserve(entries).is_ok()
+    }
+
     /// Retained BVH traversal stack capacity, excluding allocator metadata.
     pub fn memory_bytes(&self) -> usize {
         self.stack.capacity().saturating_mul(std::mem::size_of::<(usize, f64)>())
@@ -385,6 +389,9 @@ impl TriangleMesh {
         let mut limit = f64::from(max_distance).powi(2);
         let mut best = None::<MeshClosestPoint>;
         scratch.stats.bounds_tested = 1;
+        if !scratch.reserve_stack(1) {
+            return None;
+        }
         scratch.stack.push((0, bounds_distance_squared(self.nodes[0].bounds(), point)));
         while let Some((index, distance)) = scratch.stack.pop() {
             if distance > limit {
@@ -396,6 +403,9 @@ impl TriangleMesh {
                     scratch.stats.bounds_tested += 2;
                     let a = bounds_distance_squared(self.nodes[left].bounds(), point);
                     let b = bounds_distance_squared(self.nodes[right].bounds(), point);
+                    if !scratch.reserve_stack(2) {
+                        return None;
+                    }
                     if a <= b {
                         scratch.stack.push((right, b));
                         scratch.stack.push((left, a));
@@ -482,6 +492,9 @@ impl TriangleMesh {
         let mut limit = length;
         let mut best = None::<MeshSweepHit>;
         scratch.stats.bounds_tested = 1;
+        if !scratch.reserve_stack(1) {
+            return None;
+        }
         scratch.stack.push((0, expanded_entry(self.nodes[0])?));
         while let Some((index, entry)) = scratch.stack.pop() {
             if entry > limit {
@@ -495,19 +508,31 @@ impl TriangleMesh {
                     let b = expanded_entry(self.nodes[right]);
                     match (a, b) {
                         (Some(a), Some(b)) if a <= b => {
+                            if !scratch.reserve_stack(2) {
+                                return None;
+                            }
                             scratch.stack.push((right, b));
                             scratch.stack.push((left, a));
                         }
                         (Some(a), Some(b)) => {
+                            if !scratch.reserve_stack(2) {
+                                return None;
+                            }
                             scratch.stack.push((left, a));
                             scratch.stack.push((right, b));
                         }
                         (Some(a), None) => {
                             scratch.stats.nodes_pruned += 1;
+                            if !scratch.reserve_stack(1) {
+                                return None;
+                            }
                             scratch.stack.push((left, a));
                         }
                         (None, Some(b)) => {
                             scratch.stats.nodes_pruned += 1;
+                            if !scratch.reserve_stack(1) {
+                                return None;
+                            }
                             scratch.stack.push((right, b));
                         }
                         (None, None) => scratch.stats.nodes_pruned += 2,
@@ -586,6 +611,9 @@ impl TriangleMesh {
         let mut limit = f64::from(ray.max_distance);
         scratch.stats.bounds_tested += 1;
         let entry = self.nodes[0].bounds().hit_distance_with_direction(ray, direction)?;
+        if !scratch.reserve_stack(1) {
+            return None;
+        }
         scratch.stack.push((0, entry));
         while let Some((index, entry)) = scratch.stack.pop() {
             if entry > limit {
@@ -607,15 +635,31 @@ impl TriangleMesh {
                     scratch.stats.nodes_pruned += usize::from(a.is_none()) + usize::from(b.is_none());
                     match (a, b) {
                         (Some(a), Some(b)) if a <= b => {
+                            if !scratch.reserve_stack(2) {
+                                return None;
+                            }
                             scratch.stack.push((right, b));
                             scratch.stack.push((left, a));
                         }
                         (Some(a), Some(b)) => {
+                            if !scratch.reserve_stack(2) {
+                                return None;
+                            }
                             scratch.stack.push((left, a));
                             scratch.stack.push((right, b));
                         }
-                        (Some(a), None) => scratch.stack.push((left, a)),
-                        (None, Some(b)) => scratch.stack.push((right, b)),
+                        (Some(a), None) => {
+                            if !scratch.reserve_stack(1) {
+                                return None;
+                            }
+                            scratch.stack.push((left, a));
+                        }
+                        (None, Some(b)) => {
+                            if !scratch.reserve_stack(1) {
+                                return None;
+                            }
+                            scratch.stack.push((right, b));
+                        }
                         (None, None) => {}
                     }
                 }

@@ -360,7 +360,15 @@ impl TerrainBounds {
                 return None;
             }
         }
-        Some(planes.iter().all(|plane| {
+        Some(self.intersects_validated_frustum(planes))
+    }
+
+    /// Test bounds against finite planes with nonzero normals.
+    /// The bounds must also be finite and ordered.
+    pub fn intersects_validated_frustum(self, planes: &[glam::DVec4; 6]) -> bool {
+        debug_assert!(self.min.is_finite() && self.max.is_finite() && self.min.cmple(self.max).all());
+        debug_assert!(planes.iter().all(|plane| plane.is_finite() && plane.truncate().length_squared() > 0.));
+        planes.iter().all(|plane| {
             let normal = plane.truncate();
             let positive = glam::DVec3::new(
                 if normal.x >= 0. { self.max.x } else { self.min.x },
@@ -368,7 +376,7 @@ impl TerrainBounds {
                 if normal.z >= 0. { self.max.z } else { self.min.z },
             );
             normal.dot(positive) + plane.w >= 0.
-        }))
+        })
     }
 
     /// Squared distance to the box, or None for a non-finite query.
@@ -454,8 +462,10 @@ mod bounds_tests {
         assert_eq!(bounds.distance_squared(bounds.min).unwrap(), 0.);
         let mut planes = [glam::DVec4::new(0., 1., 0., 1.); 6];
         assert_eq!(bounds.intersects_frustum(&planes), Some(true));
+        assert!(bounds.intersects_validated_frustum(&planes));
         planes[0] = glam::DVec4::new(0., 1., 0., -1.);
         assert_eq!(bounds.intersects_frustum(&planes), Some(false));
+        assert!(!bounds.intersects_validated_frustum(&planes));
         planes[0] = glam::DVec4::ZERO;
         assert_eq!(bounds.intersects_frustum(&planes), None);
         assert!(region.surface_bounds_in(UVec2::ONE, UVec2::splat(2)).is_none());

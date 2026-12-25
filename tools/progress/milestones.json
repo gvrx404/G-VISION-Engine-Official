@@ -26,6 +26,9 @@
     ]},
     {"name":"Rendering","items":[
       {"name":"Forward renderer","status":"done","paths":["crates/gv-render-wgpu/src/forward.rs"]},
+      {"name":"Fallible large-world batched frustum classification","status":"done","paths":["crates/gv-render/src/frustum.rs"]},
+      {"name":"Large-world frustum batch benchmark","status":"done","paths":["crates/gv-render/examples/frustum_batch_benchmark.rs"]},
+      {"name":"Single-pass validated terrain frustum culling","status":"done","paths":["crates/gv-render-wgpu/src/partition_scene.rs","crates/gv-terrain/src/lib.rs"]},
       {"name":"Format-derived frame attachment budget estimates","status":"done","paths":["crates/gv-render-wgpu/src/transient_textures.rs","crates/gv-render-wgpu/src/forward.rs"]},
       {"name":"HDR and tone mapping","status":"done","paths":["crates/gv-render-wgpu/src/post.wgsl"]},
       {"name":"Interactive Jolt character viewport","status":"done","paths":["crates/gv-render-wgpu/examples/character_view.rs","docs/GAMEPLAY_COLLISION.md"]},
@@ -43,6 +46,9 @@
     {"name":"Simulation","items":[
       {"name":"Batched retired-payload bookkeeping for world stream unloads","status":"done","paths":["crates/gv-world/src/partition_stream.rs"]},
       {"name":"Jolt box physics","status":"done","paths":["crates/gv-jolt/src/lib.rs"]},
+      {"name":"Deterministic native terrain collision updates","status":"done","paths":["crates/gv-world/src/partition_terrain.rs","crates/gv-world/src/physics.rs"]},
+      {"name":"Fallible reusable triangle BVH query scratch growth","status":"done","paths":["crates/gv-physics/src/triangle_mesh.rs"]},
+      {"name":"Owned triangle BVH query and memory benchmark","status":"done","paths":["crates/gv-physics/examples/triangle_query_benchmark.rs"]},
       {"name":"Stream decoded mesh positions directly into collision mesh construction","status":"done","paths":["crates/gv-physics/src/triangle_mesh.rs","apps/editor/src/studio_mesh.rs"]},
       {"name":"Navigation bake","status":"done","paths":["crates/gv-nav/src/native.rs"]},
       {"name":"Terrain and voxels","status":"done","paths":["crates/gv-terrain/src/lib.rs","crates/gv-voxel/src/lib.rs"]},

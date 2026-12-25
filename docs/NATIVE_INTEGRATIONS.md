@@ -1,6 +1,6 @@
 # Building the native integrations
 
-Use a stable Rust host toolchain, Git and a C++17 compiler. Windows needs the MSVC Desktop C++ workload and Windows SDK. On Ubuntu use build-essential, clang and libclang-dev. On macOS use Xcode command line tools and a libclang installation. Set LIBCLANG_PATH to the directory containing the shared library if discovery fails. Recast alone needs no libclang.
+Use a stable Rust host toolchain, Git and a C++17 compiler. Windows needs the MSVC Desktop C++ workload and Windows SDK. On Ubuntu use build-essential; on macOS use Xcode command line tools. Jolt and Recast native builds do not need libclang. Effekseer still uses bindgen, so install clang and libclang-dev on Ubuntu or a libclang installation on macOS when building its native feature. Set LIBCLANG_PATH to the directory containing the shared library if discovery fails.
 
 From the workspace root on a fresh checkout, fetch the source trees once. Skip any that already exist. The build scripts validate the exact HEAD commit. Use clean checkouts, since local source edits can change the build even at the same HEAD.
 
@@ -14,7 +14,7 @@ git -C third_party/Effekseer sparse-checkout set Dev/Cpp/Effekseer Examples/Reso
 
 Alternatively point JOLT_SOURCE_DIR, EFFEKSEER_SOURCE_DIR and RECAST_SOURCE_DIR at absolute Git checkout paths. Effekseer tests read Examples/Resources/CullingSprite.efkefc from the checkout. Keep test data separate from game packaging.
 
-On this Windows machine the optional libclang fallback was installed using `python -m pip install --target target/clang-sdk libclang==18.1.1`. Cargo clean removes that local fallback. Reinstall it or point LIBCLANG_PATH to another SDK after cleaning.
+The Windows optional libclang fallback for Effekseer was installed using `python -m pip install --target target/clang-sdk libclang==18.1.1`. Cargo clean removes that local fallback. Reinstall it or point LIBCLANG_PATH to another SDK after cleaning. Jolt's native shim uses handwritten Rust declarations and does not use this fallback.
 
 | Library | Revision | License and use |
 |---|---|---|
@@ -26,8 +26,8 @@ On this Windows machine the optional libclang fallback was installed using `pyth
 
 ## Verification and limits
 
-- `cargo test -p gv-jolt --features native` checks gravity, a ray, single checkpoint restore and floor contact. Jolt uses one worker, two layers and box shapes. Creating a body invalidates the checkpoint. Handles are world-local. No guarantee of cross-machine reproducibility.
+- `cargo test --locked -p gv-jolt --features native` checks gravity, a ray, single checkpoint restore and floor contact. `cargo build --locked -p gv-editor --bin gv-studio --features native --release` builds Studio with native navigation and physics. Jolt uses one worker, two layers and box shapes. Creating a body invalidates the checkpoint. Handles are world-local. No guarantee of cross-machine reproducibility.
 - `cargo test -p gv-nav --features native` checks connected and disconnected paths. `cargo run -p gv-nav --features native --example bake` combines terrain and block geometry. Use counterclockwise triangles facing up. The bake covers one tile up to 1024 cells per side at 0.2 m. Crowd and TileCache compile but have no Rust interface.
 - `cargo test -p gv-effekseer --features native` exercises a trusted effect and custom sprite extraction. `cargo test -p gv-render-wgpu --features effects --test render -- --ignored` submits that batch into the HDR graph. Sprites use radial billboards, world position, X scale and tint. Authored textures, ribbons, models and material graphs are unsupported.
-- All shims compile locally with cc. Jolt and Effekseer generate bindings from the C headers with bindgen. Recast has three handwritten C declarations. Keep opaque pointers confined to their owners. Upstream parsers and geometry builders expect trusted inputs. Review upstream notices and bundled dependencies before redistribution.
+- All shims compile locally with cc. Jolt's fixed C ABI is declared directly in Rust and kept in sync with its local header. Effekseer still generates bindings with bindgen. Recast has three handwritten C declarations. Keep opaque pointers confined to their owners. Upstream parsers and geometry builders expect trusted inputs. Review upstream notices and bundled dependencies before redistribution.
 

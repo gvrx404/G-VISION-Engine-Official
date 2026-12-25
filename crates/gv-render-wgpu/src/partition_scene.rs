@@ -259,10 +259,19 @@ fn region_in_range_with_hysteresis(
     region_in_range(region, camera, keep_radius)
 }
 
-fn terrain_in_frustum(surface: Option<gv_terrain::TerrainBounds>, planes: &[glam::DVec4; 6], skirt: f64) -> bool {
+// `PartitionScene::set_terrain_frustum` validates planes before storing them.
+fn terrain_in_frustum_validated(
+    surface: Option<gv_terrain::TerrainBounds>,
+    planes: &[glam::DVec4; 6],
+    skirt: f64,
+) -> bool {
     let Some(mut surface) = surface else { return false };
     surface.min.y -= skirt.max(0.);
-    surface.intersects_frustum(planes).unwrap_or(true)
+    if !surface.min.is_finite() || !surface.max.is_finite() || surface.min.cmpgt(surface.max).any() {
+        return true;
+    }
+    debug_assert!(planes.iter().all(|plane| plane.is_finite() && plane.truncate().length_squared() > 0.));
+    surface.intersects_validated_frustum(planes)
 }
 
 fn camera_requires_lod_refresh(previous: Option<glam::DVec3>, camera: glam::DVec3, distance: f64) -> bool {
@@ -1498,7 +1507,7 @@ impl PartitionScene {
                         if let Some(planes) = frustum {
                             if let Some((_, surface)) = bounds.get(&region.id) {
                                 let skirt = lod.map_or(0., |(_, settings, _)| f64::from(settings.skirt_depth));
-                                if !terrain_in_frustum(*surface, &planes, skirt) {
+                                if !terrain_in_frustum_validated(*surface, &planes, skirt) {
                                     return false;
                                 }
                             }
@@ -2603,9 +2612,30 @@ mod tests {
     fn terrain_frustum_keeps_skirts_and_rejects_invalid_settings() {
         let bounds = gv_terrain::TerrainBounds { min: glam::DVec3::ZERO, max: glam::DVec3::ONE };
         let mut planes = [glam::DVec4::new(0., -1., 0., -0.5); 6];
-        assert!(!terrain_in_frustum(Some(bounds), &planes, 0.));
-        assert!(terrain_in_frustum(Some(bounds), &planes, 1.));
-        assert!(!terrain_in_frustum(None, &planes, 1.));
+        assert!(!terrain_in_frustum_validated(Some(bounds), &planes, 0.));
+        assert!(terrain_in_frustum_validated(Some(bounds), &planes, 1.));
+        assert!(!terrain_in_frustum_validated(None, &planes, 1.));
+        let invalid = gv_terrain::TerrainBounds { min: glam::DVec3::NAN, max: glam::DVec3::ONE };
+        assert!(terrain_in_frustum_validated(Some(invalid), &planes, 1.));
+        let varied = [
+            glam::DVec4::new(1., 0.25, 0., 2.),
+            glam::DVec4::new(-1., 0.5, 0.25, 1.),
+            glam::DVec4::new(0.25, 1., -0.5, 0.75),
+            glam::DVec4::new(0., -1., 0.25, 3.),
+            glam::DVec4::new(0.5, 0.25, 1., 1.),
+            glam::DVec4::new(-0.25, 0., -1., 2.),
+        ];
+        for i in -12i32..=12 {
+            let center = glam::DVec3::new(f64::from(i) * 0.3, f64::from(i % 5) * 0.4, f64::from(i % 7) * -0.2);
+            let extent = glam::DVec3::splat(0.2 + f64::from(i.abs() % 4) * 0.1);
+            let bounds = gv_terrain::TerrainBounds { min: center - extent, max: center + extent };
+            for skirt in [0., 0.5, 2.] {
+                let mut expanded = bounds;
+                expanded.min.y -= skirt;
+                let expected = expanded.intersects_frustum(&varied).unwrap_or(true);
+                assert_eq!(terrain_in_frustum_validated(Some(bounds), &varied, skirt), expected);
+            }
+        }
         let mut scene = PartitionScene::default();
         scene.set_terrain_frustum(Some(planes)).unwrap();
         planes[0] = glam::DVec4::ZERO;

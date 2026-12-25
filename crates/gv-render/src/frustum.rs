@@ -127,15 +127,30 @@ impl Frustum {
     }
 
     /// Classify world bounds in input order using reusable output storage.
+    /// Returns false and leaves output empty if it cannot reserve the result.
+    pub fn try_classify_world_batch_into(
+        &self,
+        bounds: &[(glam::DVec3, glam::DVec3)],
+        origin: glam::DVec3,
+        output: &mut Vec<Option<u8>>,
+    ) -> bool {
+        output.clear();
+        if output.try_reserve(bounds.len()).is_err() {
+            return false;
+        }
+        output.extend(bounds.iter().map(|&(min, max)| self.classify_world_aabb(min, max, origin, 0x3f)));
+        true
+    }
+
+    /// Classify world bounds in input order using reusable output storage.
+    /// Use `try_classify_world_batch_into` to handle allocation failure.
     pub fn classify_world_batch_into(
         &self,
         bounds: &[(glam::DVec3, glam::DVec3)],
         origin: glam::DVec3,
         output: &mut Vec<Option<u8>>,
     ) {
-        output.clear();
-        output.reserve(bounds.len());
-        output.extend(bounds.iter().map(|&(min, max)| self.classify_world_aabb(min, max, origin, 0x3f)));
+        assert!(self.try_classify_world_batch_into(bounds, origin, output), "frustum batch output allocation failed");
     }
 
     /// Invalid bounds are retained conservatively.
@@ -169,8 +184,15 @@ mod tests {
         let inside = (origin + glam::DVec3::new(-0.5, -0.5, 0.25), origin + glam::DVec3::new(0.5, 0.5, 0.75));
         let outside = (origin + glam::DVec3::new(2., 0., 0.2), origin + glam::DVec3::new(3., 0.5, 0.8));
         let mut output = Vec::with_capacity(8);
-        frustum.classify_world_batch_into(&[inside, outside, (glam::DVec3::NAN, origin)], origin, &mut output);
+        assert!(frustum.try_classify_world_batch_into(
+            &[inside, outside, (glam::DVec3::NAN, origin)],
+            origin,
+            &mut output
+        ));
         assert_eq!(output, [Some(0), None, Some(0x3f)]);
+        assert_eq!(output.capacity(), 8);
+        frustum.classify_world_batch_into(&[], origin, &mut output);
+        assert!(output.is_empty());
         assert_eq!(output.capacity(), 8);
     }
 

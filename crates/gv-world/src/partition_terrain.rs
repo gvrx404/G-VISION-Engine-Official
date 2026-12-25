@@ -82,8 +82,9 @@ pub(crate) fn snapshot_changes(
         ),
         None => unloaded.extend(known.iter().map(|&(x, y)| RegionId(gv_terrain::IVec2Compat { x, y }))),
     }
-    loaded.sort_unstable();
-    unloaded.sort_unstable();
+    let by_region = |left: &RegionId, right: &RegionId| (left.0.x, left.0.y).cmp(&(right.0.x, right.0.y));
+    loaded.sort_unstable_by(by_region);
+    unloaded.sort_unstable_by(by_region);
     Some((loaded, unloaded))
 }
 
@@ -1462,6 +1463,23 @@ mod tests {
         terrain.ids.insert(region.id, name.to_owned());
         terrain.fingerprints.insert(name.to_owned(), fingerprint);
         terrain.active.insert(name.to_owned(), region);
+    }
+
+    #[cfg(feature = "physics")]
+    #[test]
+    fn physics_snapshot_changes_are_sorted_by_region_coordinates() {
+        let current = HashMap::from([((1, 0), 1), ((-1, 0), 2), ((0, -2), 3)]);
+        let known = HashSet::from([(2, 3), (-1, 1)]);
+        let (loaded, unloaded) = snapshot_changes(&current, None, &known).unwrap();
+        assert_eq!(
+            loaded,
+            vec![
+                RegionId(IVec2Compat { x: -1, y: 0 }),
+                RegionId(IVec2Compat { x: 0, y: -2 }),
+                RegionId(IVec2Compat { x: 1, y: 0 }),
+            ]
+        );
+        assert_eq!(unloaded, vec![RegionId(IVec2Compat { x: -1, y: 1 }), RegionId(IVec2Compat { x: 2, y: 3 })]);
     }
 
     #[test]
