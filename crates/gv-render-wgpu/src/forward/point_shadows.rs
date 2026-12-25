@@ -50,6 +50,10 @@ pub(crate) struct PointShadows {
 }
 
 impl PointShadows {
+    pub(crate) fn shadow_texture_bytes(&self) -> u64 {
+        self.atlas.allocated_bytes()
+    }
+
     pub(crate) fn new(
         gpu: &GpuContext,
         config: Option<PointShadowConfig>,

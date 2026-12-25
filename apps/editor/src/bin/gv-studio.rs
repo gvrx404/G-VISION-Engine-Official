@@ -2182,10 +2182,42 @@ impl eframe::App for Studio {
             ui.small("Ctrl/⌘+click to multi-select");
             if let Some(gpu) = &self.gpu {
                 let viewport = gpu.viewport_stats();
-                ui.collapsing("Viewport resources", |ui| {
+                ui.collapsing("Tracked viewport resources", |ui| {
                     ui.label(format!("Render size: {} x {}", viewport.size[0], viewport.size[1]));
+                    let decoded_mesh_bytes = self.meshes.decoded_mesh_cache_bytes();
+                    let collision_bytes = self.meshes.collision_cache_bytes();
+                    let scene_scratch_bytes = self.meshes.scene_scratch_capacity_bytes();
+                    ui.label(format!(
+                        "Viewport color target: {:.1} MiB",
+                        viewport.viewport_color_bytes as f64 / 1_048_576.
+                    ));
+                    ui.label(format!(
+                        "Scene texture payload estimate: {:.1} MiB",
+                        viewport.mesh_texture_bytes as f64 / 1_048_576.
+                    ));
+                    ui.label(format!(
+                        "Scene mesh GPU buffers: {:.1} MiB",
+                        viewport.mesh_buffer_bytes as f64 / 1_048_576.
+                    ));
+                    ui.label(format!(
+                        "Shadow depth textures: {:.1} MiB",
+                        viewport.shadow_texture_bytes as f64 / 1_048_576.
+                    ));
+                    ui.label(format!("Decoded mesh cache: {:.1} MiB", decoded_mesh_bytes as f64 / 1_048_576.));
+                    ui.label(format!("Collision cache: {:.1} MiB", collision_bytes as f64 / 1_048_576.));
+                    ui.label(format!("Scene mesh scratch: {:.1} MiB", scene_scratch_bytes as f64 / 1_048_576.));
+                    let tracked_cpu_bytes =
+                        decoded_mesh_bytes.saturating_add(collision_bytes).saturating_add(scene_scratch_bytes);
+                    ui.label(format!("Tracked CPU subtotal: {:.1} MiB", tracked_cpu_bytes as f64 / 1_048_576.));
                     if let Some(bytes) = viewport.hdr_depth_bytes {
                         ui.label(format!("HDR + depth: {:.1} MiB", bytes as f64 / 1_048_576.));
+                        let tracked_gpu_bytes = viewport
+                            .viewport_color_bytes
+                            .saturating_add(viewport.mesh_texture_bytes as u64)
+                            .saturating_add(viewport.mesh_buffer_bytes)
+                            .saturating_add(viewport.shadow_texture_bytes)
+                            .saturating_add(bytes);
+                        ui.label(format!("Tracked GPU subtotal: {:.1} MiB", tracked_gpu_bytes as f64 / 1_048_576.));
                     }
                     if let Some(time) = viewport.last_submit_time {
                         ui.label(format!("CPU submission: {:.2} ms", time.as_secs_f64() * 1000.));

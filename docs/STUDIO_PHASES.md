@@ -16,6 +16,18 @@
 - Viewport camera navigation with mouse orbit, wheel zoom, WASD movement and Q/E vertical movement. Hold Shift to move faster.
 - Direct GPU texture sharing between the renderer and Studio UI, with texture reuse on resize.
 - Searchable library for scenes and static OBJ, GLB and glTF meshes.
+- Decoded mesh and collision caches release entries no longer referenced by the active scene.
+- Imported OBJ, glTF and terrain meshes are validated for finite vertex data, valid triangles, ordered bounds, contiguous material sections and valid texture dimensions before cache admission.
+- The editor builds collision meshes directly from decoded mesh positions without a temporary positions vector.
+- Reused scene assembly buffers shrink after large scenes are reduced. The shrink threshold uses a 4,096-vertex and 128-entry minimum floor with 2x hysteresis to avoid allocation churn.
+- Viewport resources reports the retained scene-assembly scratch capacity; decoded assets and GPU allocations are excluded from that figure.
+- Viewport resources also reports decoded mesh and collision capacities from cached snapshots; allocator bookkeeping and GPU allocations are excluded.
+- Viewport resources reports the RGBA8 offscreen color target estimate separately from the renderer's HDR/depth attachment pool. Both are capacity estimates and exclude driver allocation overhead.
+- Tracked viewport resources reports deduplicated logical RGBA8 scene texture payload, including generated mip levels, separately from CPU decoded asset storage and excluding GPU row padding and driver overhead.
+- Tracked viewport resources includes allocated current-position, previous-position, and index GPU buffers for the active mesh batch; the panel does not claim to report total device memory.
+- Tracked viewport resources includes logical Depth32Float texture bytes for directional cascade, spot, and point shadow maps; driver allocation overhead is excluded.
+- Tracked CPU and GPU subtotals sum only the displayed categories. They exclude unreported process allocations, other GPU resources, and driver overhead.
+- Mesh uploads reuse the prior CPU position snapshot allocation after checking the unchanged prefix, avoiding a fresh full-batch position vector on each scene upload. A 2x hysteresis trim with a 256-position floor releases oversized snapshots after substantial reductions.
 - Create and edit terrain cells in Studio with stroke undo, grass and stone paint, and static collision.
 - Preview navigation between editable endpoints on a selected terrain cell.
 - Per-object color, emission and optional mesh metallic/roughness controls.

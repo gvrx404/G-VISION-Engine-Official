@@ -37,6 +37,14 @@ pub struct ViewportLights {
 #[derive(Debug, Clone, Copy)]
 pub struct ViewportStats {
     pub size: [u32; 2],
+    /// RGBA8 offscreen color target size, excluding backend allocation overhead.
+    pub viewport_color_bytes: u64,
+    /// Logical RGBA8 texel bytes for retained scene textures, including mips.
+    pub mesh_texture_bytes: usize,
+    /// Allocated mesh vertex, previous-position, and index GPU buffers.
+    pub mesh_buffer_bytes: u64,
+    /// Logical depth texture bytes across directional, spot, and point shadows.
+    pub shadow_texture_bytes: u64,
     pub hdr_depth_bytes: Option<u64>,
     pub last_submit_time: Option<Duration>,
 }
@@ -53,6 +61,7 @@ pub struct GpuViewport {
     previous_lights: Option<ViewportLights>,
     mesh_dirty: bool,
     mesh_textures: HashMap<usize, (Weak<MaterialTexture>, MeshTexture)>,
+    mesh_texture_bytes: usize,
     last_frame: Instant,
     last_submit_time: Option<Duration>,
 }
@@ -125,6 +134,10 @@ impl GpuViewport {
     pub fn viewport_stats(&self) -> ViewportStats {
         ViewportStats {
             size: self.size,
+            viewport_color_bytes: u64::from(self.size[0]) * u64::from(self.size[1]) * 4,
+            mesh_texture_bytes: self.mesh_texture_bytes,
+            mesh_buffer_bytes: self.renderer.mesh_buffer_bytes(),
+            shadow_texture_bytes: self.renderer.shadow_texture_bytes(),
             hdr_depth_bytes: self.renderer.attachment_pool_bytes().ok(),
             last_submit_time: self.last_submit_time,
         }
@@ -161,6 +174,7 @@ impl GpuViewport {
             previous_lights: None,
             mesh_dirty: false,
             mesh_textures: HashMap::new(),
+            mesh_texture_bytes: 0,
             last_frame: Instant::now() - Duration::from_secs(1),
             last_submit_time: None,
         })
@@ -223,6 +237,7 @@ impl GpuViewport {
         }
         self.renderer.upload_mesh_draws(vertices, indices, draws).map_err(|e| e.to_string())?;
         self.mesh_textures = textures;
+        self.mesh_texture_bytes = texture_bytes;
         self.mesh_dirty = true;
         Ok(())
     }
@@ -354,13 +369,18 @@ fn lookup_material_texture(
         return Ok(Some(texture.clone()));
     }
     let [width, height] = source.size;
+    if width == 0 || height == 0 {
+        return Err("invalid material texture dimensions".into());
+    }
     let mip_bytes = if source.linear_mip.is_some() {
         let levels = width.max(height).ilog2() + 1;
-        (1..levels).map(|level| (width >> level).max(1) as usize * (height >> level).max(1) as usize * 4).sum::<usize>()
+        (1..levels).fold(0usize, |bytes, level| {
+            bytes.saturating_add((width >> level).max(1) as usize * (height >> level).max(1) as usize * 4)
+        })
     } else {
         0
     };
-    *texture_bytes += source.rgba.len() + mip_bytes;
+    *texture_bytes = texture_bytes.saturating_add(source.rgba.len()).saturating_add(mip_bytes);
     if *texture_bytes > 256 * 1024 * 1024 {
         return Err("Scene material textures exceed 256 MiB".into());
     }

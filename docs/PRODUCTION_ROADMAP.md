@@ -1117,6 +1117,7 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Capsule collider support
 - [ ] Convex hull colliders
 - [x] Triangle mesh colliders
+- [x] Stream decoded mesh positions directly into collision mesh construction
 - [ ] Compound colliders
 - [ ] Collider asset cooking
 - [ ] Collision layer editor
@@ -1199,6 +1200,17 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Scene tab management
 - [ ] Scene validation panel
 - [ ] Scene editing tests
+- [x] Prune inactive decoded mesh and collision cache entries
+- [x] Shrink oversized Studio scene scratch buffers after reductions
+- [x] Show Studio scene assembly scratch capacity in viewport resources
+- [x] Show decoded mesh and collision cache capacities in viewport resources
+- [x] Show Studio viewport color-target allocation estimate
+- [x] Show retained Studio material texture allocation estimate
+- [x] Show active Studio mesh GPU buffer capacities
+- [x] Reuse retained CPU position snapshots across mesh uploads
+- [x] Show Studio shadow depth texture memory estimate
+- [x] Show Studio tracked CPU and GPU resource subtotals
+- [x] Validate decoded Studio mesh payloads before caching
 
 ## UI / Game interface
 
@@ -1279,6 +1291,7 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [x] Large coordinate precision
 - [x] Streaming latency metrics
 - [x] Streaming stall detection
+- [x] Batched retired-payload bookkeeping for world stream unloads
 - [ ] Streaming debug map (in progress)
 - [ ] Cell version migration
 - [ ] Streaming save coordination

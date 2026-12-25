@@ -46,3 +46,9 @@ both old and current payload handles were live, then zero excess after they
 were dropped.
 These timings describe a small CPU cache workload, not whole-process memory or
 asset decode latency.
+
+A later seven-run repeat is stored under `repeat_observation` in the same JSON
+file. It measured 0.649 ms trim p50 and 0.185 ms admission p50, with no budget
+excess and the protected-entry, atomic-rejection, and unchanged-reload checks
+still passing. Timing varied between runs; the repeat is recorded as another
+observation rather than a speedup claim.

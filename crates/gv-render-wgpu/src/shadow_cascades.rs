@@ -113,6 +113,7 @@ impl CascadeReceiver {
 
 pub struct CascadeShadowMap {
     _texture: Texture,
+    allocated_bytes: u64,
     array: TextureView,
     layers: Vec<TextureView>,
     matrices: Vec<Buffer>,
@@ -181,7 +182,13 @@ impl CascadeShadowMap {
             }));
             matrices.push(matrix);
         }
-        Ok(Self { _texture: texture, array, layers, matrices, bindings, layout })
+        let allocated_bytes = u64::from(resolution) * u64::from(resolution) * u64::from(count) * 4;
+        Ok(Self { _texture: texture, allocated_bytes, array, layers, matrices, bindings, layout })
+    }
+
+    /// Logical Depth32Float texel storage for all cascade layers.
+    pub fn allocated_bytes(&self) -> u64 {
+        self.allocated_bytes
     }
 
     /// Layout shared by all cascade depth passes.

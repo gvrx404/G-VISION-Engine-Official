@@ -68,6 +68,26 @@
       "warm_p50_ms": 0.0003,
       "warm_p95_ms": 0.0033,
       "pass": true
+    },
+    {
+      "tiles": 96,
+      "links": 190,
+      "links_per_edge": 2,
+      "workers": 4,
+      "queries": 10,
+      "route_points": 382,
+      "native_queries": 751,
+      "expanded_nodes": 375,
+      "lower_bound_pruned": 189,
+      "goal_bound_pruned": 1,
+      "bake_wall_ms": 10.816,
+      "route_p50_ms": 0.414,
+      "route_p95_ms": 0.792,
+      "warm_p50_ms": 0.0003,
+      "warm_p95_ms": 0.0008,
+      "uncached_graph_p50_ms": 0.405,
+      "uncached_graph_p95_ms": 0.409,
+      "pass": true
     }
   ],
   "os": "Microsoft Windows NT 10.0.26300.0",

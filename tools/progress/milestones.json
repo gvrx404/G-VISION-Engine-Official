@@ -40,7 +40,9 @@
       {"name":"Material parameter blocks","status":"partial","paths":["crates/gv-render-wgpu/src/material_table.rs","docs/INDEXED_MATERIALS.md"]}
     ]},
     {"name":"Simulation","items":[
+      {"name":"Batched retired-payload bookkeeping for world stream unloads","status":"done","paths":["crates/gv-world/src/partition_stream.rs"]},
       {"name":"Jolt box physics","status":"done","paths":["crates/gv-jolt/src/lib.rs"]},
+      {"name":"Stream decoded mesh positions directly into collision mesh construction","status":"done","paths":["crates/gv-physics/src/triangle_mesh.rs","apps/editor/src/studio_mesh.rs"]},
       {"name":"Navigation bake","status":"done","paths":["crates/gv-nav/src/native.rs"]},
       {"name":"Terrain and voxels","status":"done","paths":["crates/gv-terrain/src/lib.rs","crates/gv-voxel/src/lib.rs"]},
       {"name":"Streaming vegetation draw batching and GPU upload","status":"done","paths":["crates/gv-world/src/vegetation.rs","crates/gv-render-wgpu/src/instanced_mesh.rs"]},
@@ -160,6 +162,17 @@
     ]},
     {"name":"Studio","items":[
       {"name":"Scene outliner","status":"done","paths":["apps/editor/src/bin/gv-studio.rs"]},
+      {"name":"Prune inactive decoded mesh and collision cache entries","status":"done","paths":["apps/editor/src/studio_mesh.rs"]},
+      {"name":"Shrink oversized Studio scene scratch buffers after reductions","status":"done","paths":["apps/editor/src/studio_mesh.rs"]},
+      {"name":"Show Studio scene assembly scratch capacity in viewport resources","status":"done","paths":["apps/editor/src/studio_mesh.rs","apps/editor/src/bin/gv-studio.rs"]},
+      {"name":"Show decoded mesh and collision cache capacities in viewport resources","status":"done","paths":["apps/editor/src/studio_mesh.rs","apps/editor/src/bin/gv-studio.rs","crates/gv-physics/src/triangle_mesh.rs"]},
+      {"name":"Show Studio viewport color-target allocation estimate","status":"done","paths":["apps/editor/src/studio_gpu.rs","apps/editor/src/bin/gv-studio.rs"]},
+      {"name":"Show retained Studio material texture allocation estimate","status":"done","paths":["apps/editor/src/studio_gpu.rs","apps/editor/src/bin/gv-studio.rs"]},
+      {"name":"Show active Studio mesh GPU buffer capacities","status":"done","paths":["crates/gv-render-wgpu/src/forward.rs","apps/editor/src/studio_gpu.rs","apps/editor/src/bin/gv-studio.rs"]},
+      {"name":"Reuse retained CPU position snapshots across mesh uploads","status":"done","paths":["crates/gv-render-wgpu/src/forward.rs"]},
+      {"name":"Show Studio shadow depth texture memory estimate","status":"done","paths":["crates/gv-render-wgpu/src/forward.rs","crates/gv-render-wgpu/src/shadow_atlas.rs","crates/gv-render-wgpu/src/shadow_cascades.rs","apps/editor/src/studio_gpu.rs","apps/editor/src/bin/gv-studio.rs"]},
+      {"name":"Show Studio tracked CPU and GPU resource subtotals","status":"done","paths":["apps/editor/src/bin/gv-studio.rs","docs/STUDIO_PHASES.md"]},
+      {"name":"Validate decoded Studio mesh payloads before caching","status":"done","paths":["apps/editor/src/studio_mesh.rs"]},
       {"name":"Move and scale","status":"done","paths":["apps/editor/src/bin/gv-studio.rs"]},
       {"name":"Scene persistence","status":"done","paths":["apps/editor/src/bin/gv-studio.rs"]},
       {"name":"Rotation and hierarchy","status":"done","paths":["apps/editor/src/bin/gv-studio.rs"]},

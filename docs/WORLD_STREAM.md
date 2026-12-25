@@ -433,6 +433,10 @@ runtime. Shrinking releases lower-priority assets first. Propagate the returned
 `released` names to runtime resource owners. The limit must be at least the
 configured maximum asset size. Growing the budget allows blocked assets to be
 requested on subsequent updates. In-flight reads are outside this resident limit.
+Evicted-payload weak-handle bookkeeping is collected once at the start of a
+stream update or budget change, so unloading many assets does not rescan the
+retired list for every release. `retained_evicted_bytes` uses saturating
+accounting for payloads still held by consumers.
 
 ### In-flight read reservations
 

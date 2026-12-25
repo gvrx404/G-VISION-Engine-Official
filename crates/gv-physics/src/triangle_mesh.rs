@@ -197,8 +197,25 @@ pub struct TriangleMesh {
 }
 
 impl TriangleMesh {
+    /// Retained vector capacities, excluding allocator bookkeeping.
+    pub fn memory_bytes(&self) -> usize {
+        self.vertices
+            .capacity()
+            .saturating_mul(std::mem::size_of::<Vec3>())
+            .saturating_add(self.indices.capacity().saturating_mul(std::mem::size_of::<[u32; 3]>()))
+            .saturating_add(self.order.capacity().saturating_mul(std::mem::size_of::<usize>()))
+            .saturating_add(self.nodes.capacity().saturating_mul(std::mem::size_of::<Node>()))
+    }
+
     /// Builds a static, double-sided collision mesh. Invalid input is rejected.
     pub fn new(vertices: &[Vec3], indices: &[u32]) -> Result<Self, &'static str> {
+        Self::from_iter(vertices.iter().copied(), indices)
+    }
+
+    /// Builds a static collision mesh directly from a position iterator to
+    /// avoid a temporary position vector at asset integration boundaries.
+    pub fn from_iter(vertices: impl IntoIterator<Item = Vec3>, indices: &[u32]) -> Result<Self, &'static str> {
+        let vertices: Vec<_> = vertices.into_iter().collect();
         if vertices.iter().any(|v| !v.is_finite()) || indices.is_empty() || !indices.len().is_multiple_of(3) {
             return Err("invalid triangle mesh");
         }
@@ -207,7 +224,7 @@ impl TriangleMesh {
         }
         let indices: Vec<[u32; 3]> = indices.as_chunks::<3>().0.to_vec();
         let order = (0..indices.len()).collect();
-        let mut mesh = Self { vertices: vertices.to_vec(), indices, order, nodes: Vec::new() };
+        let mut mesh = Self { vertices, indices, order, nodes: Vec::new() };
         mesh.build(0, mesh.order.len());
         Ok(mesh)
     }

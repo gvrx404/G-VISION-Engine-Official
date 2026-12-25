@@ -321,7 +321,10 @@ impl PartitionStream {
     /// Payload bytes evicted from the stream but still held by consumers.
     /// These bytes are outside the resident budget.
     pub fn retained_evicted_bytes(&self) -> usize {
-        self.retired.iter().filter(|(payload, _)| payload.strong_count() > 0).map(|(_, bytes)| *bytes).sum()
+        self.retired
+            .iter()
+            .filter(|(payload, _)| payload.strong_count() > 0)
+            .fold(0usize, |total, (_, bytes)| total.saturating_add(*bytes))
     }
 
     /// Snapshot payload allocations and reserved reads for memory diagnostics.
@@ -340,9 +343,12 @@ impl PartitionStream {
         let Some(payload) = self.resident.remove(name) else { return false };
         self.advance_residency_revision();
         self.resident_bytes -= payload.len();
-        self.retired.retain(|(payload, _)| payload.strong_count() > 0);
         self.retired.push((Arc::downgrade(&payload), payload.len()));
         true
+    }
+
+    fn collect_retired(&mut self) {
+        self.retired.retain(|(payload, _)| payload.strong_count() > 0);
     }
 
     /// Change the resident payload budget. Shrinking releases lowest-priority
@@ -352,6 +358,7 @@ impl PartitionStream {
         if max_bytes < self.max_asset {
             return None;
         }
+        self.collect_retired();
         let mut changes = PartitionChanges::default();
         if max_bytes == self.max_bytes {
             return Some(changes);
@@ -947,6 +954,7 @@ impl PartitionStream {
         submit_budget: usize,
         complete_budget: usize,
     ) -> Option<PartitionChanges> {
+        self.collect_retired();
         let new_selection = if roots != self.roots || preferred != self.preferred_roots {
             let mut cells = self.partition.prioritized_cells(preferred)?;
             let mut seen: BTreeSet<_> = cells.iter().copied().collect();

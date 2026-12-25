@@ -2082,12 +2082,27 @@ impl ForwardRenderer {
         self.temporal_aa.scene_changed();
     }
 
-    /// Limit logical HDR and depth attachment storage for future resizes.
-    /// Other renderer targets and driver overhead are outside this budget.
     /// Logical bytes in the frame graph's HDR and depth attachments.
     /// Other render targets and driver overhead are excluded.
     pub fn attachment_pool_bytes(&self) -> Result<u64, GpuError> {
         self.targets.textures.allocated_bytes().map_err(|_| GpuError::Frame("attachment size overflow"))
+    }
+
+    /// Allocated GPU buffer sizes for the current mesh batch, including its
+    /// current-position, previous-position, and index buffers.
+    pub fn mesh_buffer_bytes(&self) -> u64 {
+        self.mesh_buffers.as_ref().map_or(0, |batch| {
+            batch.vertices.size().saturating_add(batch.previous_positions.size()).saturating_add(batch.indices.size())
+        })
+    }
+
+    /// Logical Depth32Float bytes across directional, spot, and point shadow textures.
+    pub fn shadow_texture_bytes(&self) -> u64 {
+        self.cascades
+            .maps
+            .allocated_bytes()
+            .saturating_add(self.spot_shadow.atlas.allocated_bytes())
+            .saturating_add(self.point_shadows.shadow_texture_bytes())
     }
 
     /// Configured limit for HDR and depth attachment storage.
@@ -3466,7 +3481,6 @@ impl ForwardRenderer {
         if cursor != count {
             return Err(GpuError::Frame("mesh draw ranges do not cover all indices"));
         }
-        let current_positions: Vec<_> = vertices.iter().map(|v| v.position).collect();
         let mut material_bindings: std::collections::HashMap<[usize; 6], MeshBatchDraw> =
             std::collections::HashMap::new();
         let draws = draws
@@ -3542,22 +3556,30 @@ impl ForwardRenderer {
             batch
                 .current_positions
                 .iter()
-                .zip(&current_positions)
+                .zip(vertices.iter().map(|vertex| &vertex.position))
                 .take(unchanged_vertices)
                 .take_while(|(a, b)| bytemuck::bytes_of(*a) == bytemuck::bytes_of(*b))
                 .count()
         });
         let old = self.mesh_buffers.take();
-        let (old_vertex, old_previous, old_index, old_indices, old_vertex_count) = match old {
+        let (old_vertex, old_previous, old_index, old_indices, old_vertex_count, mut current_positions) = match old {
             Some(batch) => (
                 Some(batch.vertices),
                 Some(batch.previous_positions),
                 Some(batch.indices),
                 batch.index_data,
                 batch.vertex_count,
+                batch.current_positions,
             ),
-            None => (None, None, None, Vec::new(), 0),
+            None => (None, None, None, Vec::new(), 0, Vec::new()),
         };
+        current_positions.clear();
+        current_positions.extend(vertices.iter().map(|vertex| vertex.position));
+        let retained_position_floor = 256;
+        let position_target = current_positions.len().max(retained_position_floor);
+        if current_positions.capacity() > position_target.saturating_mul(2) {
+            current_positions.shrink_to(position_target);
+        }
         let upload = |old: Option<Buffer>, label: &str, usage: BufferUsages, data: &[u8]| {
             let size = data.len() as u64;
             let buffer = old.filter(|buffer| buffer.size() >= size).unwrap_or_else(|| {

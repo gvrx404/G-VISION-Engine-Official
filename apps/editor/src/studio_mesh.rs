@@ -29,15 +29,92 @@ fn read_asset_source(path: &std::path::Path) -> Result<Vec<u8>, String> {
 }
 
 fn decode_mesh(name: &str, bytes: &[u8]) -> Result<Mesh, String> {
-    if name.ends_with(".gvc") {
+    let mesh = if name.ends_with(".gvc") {
         let cell = gv_editor::Cell::decode(bytes).ok_or("Invalid World Editor cell")?;
         cell.mesh().ok_or_else(|| "Terrain cell contains no visible surface or blocks".into())
     } else if name.ends_with(".obj") {
         import_obj(std::str::from_utf8(bytes).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
     } else {
         import_gltf(bytes)
+    }?;
+    validate_mesh(&mesh)?;
+    Ok(mesh)
+}
+
+fn validate_mesh(mesh: &Mesh) -> Result<(), String> {
+    if mesh.vertices.is_empty() || mesh.indices.is_empty() || !mesh.indices.len().is_multiple_of(3) {
+        return Err("Mesh must contain vertices and complete triangles".into());
+    }
+    if mesh.indices.iter().any(|&index| index as usize >= mesh.vertices.len()) {
+        return Err("Mesh index is outside the vertex array".into());
+    }
+    if !mesh.bounds_min.is_finite() || !mesh.bounds_max.is_finite() || mesh.bounds_min.cmpgt(mesh.bounds_max).any() {
+        return Err("Mesh bounds are non-finite or inverted".into());
+    }
+    for vertex in &mesh.vertices {
+        if !vertex.position.is_finite()
+            || !vertex.normal.is_finite()
+            || !vertex.uv.is_finite()
+            || !vertex.uv_mr.is_finite()
+            || !vertex.uv_emissive.is_finite()
+            || !vertex.uv_normal.is_finite()
+            || !vertex.uv_occlusion.is_finite()
+            || vertex.map_factors.iter().any(|value| !value.is_finite())
+            || !vertex.color.is_finite()
+            || vertex.alpha.iter().any(|value| !value.is_finite())
+            || !vertex.emissive.is_finite()
+            || vertex.pbr.iter().any(|value| !value.is_finite())
+        {
+            return Err("Mesh contains non-finite vertex data".into());
+        }
+        if vertex.position.cmplt(mesh.bounds_min).any() || vertex.position.cmpgt(mesh.bounds_max).any() {
+            return Err("Mesh bounds do not contain every vertex".into());
+        }
+    }
+    let mut section_end = 0;
+    for section in &mesh.sections {
+        if section.indices.start != section_end
+            || section.indices.end <= section.indices.start
+            || section.indices.end as usize > mesh.indices.len()
+            || !section.indices.start.is_multiple_of(3)
+            || !section.indices.end.is_multiple_of(3)
+        {
+            return Err("Mesh sections do not form contiguous triangle ranges".into());
+        }
+        for texture in [
+            &section.base_color,
+            &section.metallic_roughness,
+            &section.emissive,
+            &section.normal_map,
+            &section.ambient_occlusion,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let [width, height] = texture.size;
+            let expected_bytes =
+                u64::from(width).checked_mul(u64::from(height)).and_then(|pixels| pixels.checked_mul(4));
+            if width == 0 || height == 0 || expected_bytes.is_none_or(|bytes| bytes != texture.rgba.len() as u64) {
+                return Err("Mesh contains an invalid material texture".into());
+            }
+        }
+        section_end = section.indices.end;
+    }
+    if !mesh.sections.is_empty() && section_end as usize != mesh.indices.len() {
+        return Err("Mesh sections do not cover the index array".into());
+    }
+    Ok(())
+}
+
+fn trim_scene_scratch<T>(values: &mut Vec<T>, retained_floor: usize) {
+    // Keep a small warm buffer for ordinary edits and shrink only after the
+    // allocation is more than twice the new scene's working-set target.
+    let target = values.len().max(retained_floor);
+    if values.capacity() > target.saturating_mul(2) {
+        values.shrink_to(target);
     }
 }
+
 #[cfg(feature = "native")]
 pub fn terrain_route(name: &str, start: glam::UVec2, goal: glam::UVec2) -> Result<Vec<[f32; 3]>, String> {
     load_terrain(name)?.route_between(start, goal).ok_or_else(|| "No complete route between cell endpoints".into())
@@ -151,9 +228,76 @@ pub struct MeshLibrary {
     pub sections: Vec<MeshSection>,
     pub revision: u64,
     pub error: Option<String>,
+    decoded_cache_bytes: usize,
+    collision_cache_bytes: usize,
+    scene_scratch_bytes: usize,
 }
 
 impl MeshLibrary {
+    /// Retained decoded mesh capacities and shared image payloads.
+    /// Allocator and hash-map bookkeeping are excluded.
+    pub fn decoded_mesh_cache_bytes(&self) -> usize {
+        self.decoded_cache_bytes
+    }
+
+    /// Retained collision acceleration structure capacities, excluding allocator bookkeeping.
+    pub fn collision_cache_bytes(&self) -> usize {
+        self.collision_cache_bytes
+    }
+
+    /// Retained scene-assembly storage, including cloned object strings but
+    /// excluding decoded mesh payloads, collision structures, allocator
+    /// bookkeeping and GPU allocations.
+    pub fn scene_scratch_capacity_bytes(&self) -> usize {
+        self.scene_scratch_bytes
+    }
+
+    fn refresh_memory_stats(&mut self) {
+        let mut seen_textures = std::collections::HashSet::new();
+        self.decoded_cache_bytes = self.cache.values().fold(0usize, |bytes, mesh| {
+            let mut bytes = bytes
+                .saturating_add(mesh.vertices.capacity().saturating_mul(std::mem::size_of::<gv_assets::mesh::Vertex>()))
+                .saturating_add(mesh.indices.capacity().saturating_mul(std::mem::size_of::<u32>()))
+                .saturating_add(mesh.sections.capacity().saturating_mul(std::mem::size_of::<MeshSection>()));
+            for section in &mesh.sections {
+                for texture in [
+                    &section.base_color,
+                    &section.metallic_roughness,
+                    &section.emissive,
+                    &section.normal_map,
+                    &section.ambient_occlusion,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    let key = std::sync::Arc::as_ptr(texture) as usize;
+                    if seen_textures.insert(key) {
+                        bytes = bytes
+                            .saturating_add(std::mem::size_of_val(texture.as_ref()))
+                            .saturating_add(texture.rgba.capacity());
+                    }
+                }
+            }
+            bytes
+        });
+        let object_storage = self.scene.capacity().saturating_mul(std::mem::size_of::<Object>());
+        let object_strings = self.scene.iter().fold(0usize, |bytes, object| {
+            bytes
+                .saturating_add(object.name.capacity())
+                .saturating_add(object.mesh.as_ref().map_or(0, String::capacity))
+        });
+        let transform_storage = self.scene_transforms.capacity().saturating_mul(std::mem::size_of::<Transform>());
+        let vertex_storage = self.vertices.capacity().saturating_mul(std::mem::size_of::<MeshVertex>());
+        let index_storage = self.indices.capacity().saturating_mul(std::mem::size_of::<u32>());
+        let section_storage = self.sections.capacity().saturating_mul(std::mem::size_of::<MeshSection>());
+        self.scene_scratch_bytes =
+            [object_storage, object_strings, transform_storage, vertex_storage, index_storage, section_storage]
+                .into_iter()
+                .fold(0usize, usize::saturating_add);
+        self.collision_cache_bytes =
+            self.collision.values().fold(0usize, |bytes, mesh| bytes.saturating_add(mesh.memory_bytes()));
+    }
+
     #[cfg(feature = "native")]
     pub fn get(&self, name: &str) -> Option<&Mesh> {
         self.cache.get(name)
@@ -162,13 +306,16 @@ impl MeshLibrary {
         self.cache.clear();
         self.collision.clear();
         self.pending_reload.clear();
+        self.refresh_memory_stats();
         self.dirty = true;
     }
 
     /// Invalidate a single cached mesh after its source changes.
     pub fn invalidate(&mut self, name: &str) {
         self.pending_reload.insert(name.to_owned());
-        self.collision.remove(name);
+        if let Some(mesh) = self.collision.remove(name) {
+            self.collision_cache_bytes = self.collision_cache_bytes.saturating_sub(mesh.memory_bytes());
+        }
         self.dirty = true;
     }
 
@@ -198,8 +345,12 @@ impl MeshLibrary {
         let distance = if let Some(name) = &object.mesh {
             if !self.collision.contains_key(name) {
                 let mesh = self.cache.get(name)?;
-                let vertices: Vec<_> = mesh.vertices.iter().map(|v| v.position).collect();
-                let collision = gv_physics::triangle_mesh::TriangleMesh::new(&vertices, &mesh.indices).ok()?;
+                let collision = gv_physics::triangle_mesh::TriangleMesh::from_iter(
+                    mesh.vertices.iter().map(|vertex| vertex.position),
+                    &mesh.indices,
+                )
+                .ok()?;
+                self.collision_cache_bytes = self.collision_cache_bytes.saturating_add(collision.memory_bytes());
                 self.collision.insert(name.clone(), collision);
             }
             self.collision.get(name)?.raycast(local)?.distance
@@ -226,12 +377,19 @@ impl MeshLibrary {
             self.scene.push(object.clone());
             self.scene_transforms.push(*transform);
         }
+        let active_meshes: std::collections::HashSet<_> =
+            objects.iter().filter_map(|object| object.mesh.as_deref()).collect();
+        self.cache.retain(|name, _| active_meshes.contains(name.as_str()));
+        self.collision.retain(|name, _| active_meshes.contains(name.as_str()));
+        self.pending_reload.retain(|name| active_meshes.contains(name.as_str()));
         self.vertices.clear();
         self.indices.clear();
         self.sections.clear();
         self.error = None;
         self.revision += 1;
         if objects.len() != transforms.len() {
+            self.trim_scene_scratch();
+            self.refresh_memory_stats();
             self.dirty = true;
             self.error = Some("Scene transform count does not match objects".into());
             return;
@@ -325,6 +483,16 @@ impl MeshLibrary {
                 }));
             }
         }
+        self.trim_scene_scratch();
+        self.refresh_memory_stats();
+    }
+
+    fn trim_scene_scratch(&mut self) {
+        trim_scene_scratch(&mut self.scene, 128);
+        trim_scene_scratch(&mut self.scene_transforms, 128);
+        trim_scene_scratch(&mut self.vertices, 4096);
+        trim_scene_scratch(&mut self.indices, 12_288);
+        trim_scene_scratch(&mut self.sections, 128);
     }
 
     pub fn bounds(&self, object: &Object, transform: Transform) -> Option<Transform> {

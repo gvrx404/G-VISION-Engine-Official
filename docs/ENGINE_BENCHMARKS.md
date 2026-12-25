@@ -9,6 +9,11 @@ three warmups. The timer includes CPU bounds updates, buffer submission and GPU
 synchronization. It excludes drawing and frame presentation. Full updates ran
 first, so these figures are a local synthetic comparison.
 
+A later run on the local RTX 3050 measured 4.3144 ms full-update p95 and
+0.2033 ms for the 256-vertex range. The variation between full-update runs is
+recorded here without claiming an improvement; partial-range results remained
+near 0.2 ms.
+
 ## Dense ECS update and join
 
 Run `cargo run --locked --release -p gv-ecs --example dense_benchmark`.

@@ -70,6 +70,11 @@ impl LocalShadowAtlas {
         &self.view
     }
 
+    /// Logical Depth32Float texel storage, excluding backend allocation overhead.
+    pub fn allocated_bytes(&self) -> u64 {
+        u64::from(self.size) * u64::from(self.size) * 4
+    }
+
     /// Clear the tile including its guard, then restrict drawing to its interior.
     pub fn begin_tile<'a>(
         &'a self,

@@ -37,5 +37,24 @@
   "pinned_over_budget_reported": true,
   "over_budget_after_handles_drop": 0,
   "admission_changed_assets": 32,
-  "unchanged_reload_preserved": true
+  "unchanged_reload_preserved": true,
+  "repeat_observation": {
+    "runs": 7,
+    "trim_p50_ms": 0.6489,
+    "trim_p95_ms": 0.7368,
+    "trim_max_ms": 0.7368,
+    "admission_p50_ms": 0.1846,
+    "admission_p95_ms": 0.1879,
+    "resident_budget_bytes": 4194304,
+    "admission_over_budget_bytes": 0,
+    "failed_admission_atomic": true,
+    "protected_entry_retained": true,
+    "unchanged_reload_preserved": true,
+    "retired_bytes_with_handle": 16384,
+    "retired_bytes_after_handle_drop": 0,
+    "pinned_over_budget_reported": true,
+    "over_budget_after_handles_drop": 0,
+    "pinned_replacement_fit": true,
+    "protected_replacement_rejection_atomic": true
+  }
 }
