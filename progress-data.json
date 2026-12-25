@@ -2355,6 +2355,11 @@
   },
   "commits": [
     {
+      "hash": "b883257",
+      "subject": "Bound streamed terrain collision and edit memory",
+      "date": "2026-12-25T16:25:02+05:30"
+    },
+    {
       "hash": "12bf466",
       "subject": "Fix world partition build and report collision memory",
       "date": "2026-12-25T15:25:44+05:30"
@@ -2388,11 +2393,6 @@
       "hash": "1c977ce",
       "subject": "Report frame graph GPU memory usage",
       "date": "2026-12-24T19:45:39+05:30"
-    },
-    {
-      "hash": "cf6e752",
-      "subject": "Bound streamed mesh upload and scene memory",
-      "date": "2026-12-24T18:35:20+05:30"
     }
   ],
   "groups": [
@@ -7637,5 +7637,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "12bf466"
+  "head": "b883257"
 }
