@@ -13,6 +13,9 @@ use std::{
     thread::{self, JoinHandle},
 };
 
+/// The pack format cannot contain more distinct entries than this.
+pub const MAX_PENDING_PACK_REQUESTS: usize = 65_535;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Ticket(u64);
 
@@ -164,19 +167,22 @@ impl AsyncPackLoader {
         }
     }
 
+    /// Create a loader with bounded workers and requests. Capacity cannot
+    /// exceed the maximum number of entries supported by the pack format.
     pub fn new(path: PathBuf, workers: usize, capacity: usize) -> Option<Self> {
-        if workers == 0 || workers > 64 || capacity == 0 {
+        if workers == 0 || workers > 64 || capacity == 0 || capacity > MAX_PENDING_PACK_REQUESTS {
             return None;
         }
         let mut loader = Self::empty(capacity);
         let index = Arc::new(Mutex::new(None::<OpenPack>));
-        for _ in 0..workers {
+        for worker_index in 0..workers {
             let queue = Arc::clone(&loader.queue);
             let done = loader.done.clone();
             let path = path.clone();
             let index = Arc::clone(&index);
             let published_index = Arc::clone(&loader.published_index);
             let worker = thread::Builder::new()
+                .name(format!("gv-pack-{worker_index}"))
                 .spawn(move || {
                     // Each worker owns a logical seek position on the same file.
                     let mut pack: Option<StreamPack<PackReader>> = None;

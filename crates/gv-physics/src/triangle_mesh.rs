@@ -221,8 +221,11 @@ impl TriangleMesh {
     /// Builds a static collision mesh directly from a position iterator to
     /// avoid a temporary position vector at asset integration boundaries.
     pub fn from_iter(vertices: impl IntoIterator<Item = Vec3>, indices: &[u32]) -> Result<Self, &'static str> {
-        if indices.is_empty() || !indices.len().is_multiple_of(3) || indices.len() > MAX_TRIANGLE_MESH_INDICES {
+        if indices.is_empty() || !indices.len().is_multiple_of(3) {
             return Err("invalid triangle mesh");
+        }
+        if indices.len() > MAX_TRIANGLE_MESH_INDICES {
+            return Err("triangle mesh exceeds geometry limits");
         }
         let input = vertices.into_iter();
         let (lower, _) = input.size_hint();

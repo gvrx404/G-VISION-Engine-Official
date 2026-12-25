@@ -3724,7 +3724,7 @@ impl ForwardRenderer {
             .ok_or(GpuError::Frame("mesh index buffer size overflow"))?;
         let limits = self.gpu.device.limits();
         let max_buffer_size = limits.max_buffer_size;
-        let max_storage_binding_size = u64::from(limits.max_storage_buffer_binding_size);
+        let max_storage_binding_size = limits.max_storage_buffer_binding_size;
         if vertex_bytes > max_buffer_size
             || previous_position_bytes > max_buffer_size
             || index_bytes > max_buffer_size

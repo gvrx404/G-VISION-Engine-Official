@@ -37,6 +37,13 @@ enum Node {
 }
 
 impl Node {
+    fn memory_bytes(&self) -> usize {
+        std::mem::size_of::<Self>().saturating_add(match self {
+            Self::Leaf { .. } => 0,
+            Self::Branch { left, right, .. } => left.memory_bytes().saturating_add(right.memory_bytes()),
+        })
+    }
+
     fn bounds(&self) -> Bounds {
         match self {
             Self::Leaf { bounds, .. } | Self::Branch { bounds, .. } => *bounds,
@@ -239,6 +246,21 @@ impl StaticMeshScene {
 
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Retained triangle mesh capacities, excluding BTreeMap bookkeeping.
+    pub fn mesh_memory_bytes(&self) -> usize {
+        self.meshes.values().fold(0usize, |bytes, mesh| bytes.saturating_add(mesh.memory_bytes()))
+    }
+
+    /// Broad-phase node payload bytes, excluding Box allocator bookkeeping.
+    pub fn spatial_index_memory_bytes(&self) -> usize {
+        self.root.as_ref().map_or(0, Node::memory_bytes)
+    }
+
+    /// Retained triangle meshes and broad-phase node payload bytes.
+    pub fn memory_bytes(&self) -> usize {
+        self.mesh_memory_bytes().saturating_add(self.spatial_index_memory_bytes())
     }
 
     /// Apply a streaming batch and rebuild the index once. Upserts replace

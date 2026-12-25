@@ -170,6 +170,9 @@ The first five of 80 frames are warmup. Wall timing includes the update and
 synchronized render. Process working set is sampled after each frame on Windows
 and RSS on Linux. Other platforms report no process-memory value. The sampled
 peak excludes GPU VRAM and does not capture allocations between samples.
+The JSON report separates logical peak resident payload bytes, resident buffer
+capacity, and the combined tracked stream estimate including manifest and
+retained evictions.
 
 The [local RTX 3050 release result](../benchmarks/results/integrated-world-rtx3050.json)
 recorded p95 1.038 ms, 79 collision hits, and 16 streamed instances of an
@@ -428,6 +431,12 @@ resident-region workloads.
 
 ## Runtime resident budget
 
+`WorldPartition::memory_bytes` reports manifest record storage, dependency
+capacity, asset-name slots and string capacities. BTreeMap nodes and allocator
+bookkeeping are excluded from this estimate. Partition construction also caps
+the combined dependency and asset item count at 1,000,000 across all cells;
+decoding enforces the same limit before allocating the remaining cell lists.
+
 `PartitionStream::set_resident_budget` changes the resident payload limit at
 runtime. Shrinking releases lower-priority assets first. Propagate the returned
 `released` names to runtime resource owners. The limit must be at least the
@@ -437,6 +446,15 @@ Evicted-payload weak-handle bookkeeping is collected once at the start of a
 stream update or budget change, so unloading many assets does not rescan the
 retired list for every release. `retained_evicted_bytes` uses saturating
 accounting for payloads still held by consumers.
+`payload_memory` reports partition manifest capacity, logical resident/evicted
+payload bytes, and the retained `Vec` capacities for those buffers.
+`accounted_upper_bound` combines tracked retained capacities with outstanding
+read reservations and the retained weak-handle tracking vector; allocator
+bookkeeping, worker scratch and decoded runtime resources are excluded. The
+integrated world benchmark emits separate peak
+fields for resident bytes, resident capacity, retained evictions, retained
+eviction capacity, retired-handle storage, manifest storage and the combined
+estimate.
 
 ### In-flight read reservations
 

@@ -97,12 +97,22 @@ pub struct PartitionStreamStats {
     pub stalled_frames: u64,
 }
 
-/// Payload accounting for streaming. Allocator overhead and decoded runtime
-/// resources are excluded. In-flight reservations are a conservative upper bound.
+/// Streaming payload bytes and retained vector capacities. Allocator overhead
+/// and decoded runtime resources are excluded. In-flight reservations use the
+/// loader's bounded decoded-size estimate.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct StreamPayloadMemory {
+    /// Manifest records, dependencies and asset-name capacities.
+    pub partition_manifest: usize,
+    /// Logical bytes in resident payloads.
     pub resident: usize,
+    /// Retained allocation capacity for resident payload buffers.
+    pub resident_capacity: usize,
     pub retained_evicted: usize,
+    /// Retained allocation capacity for evicted payloads still shared by consumers.
+    pub retained_evicted_capacity: usize,
+    /// Capacity reserved by weak handles that track evicted payloads.
+    pub retired_metadata_capacity: usize,
     pub in_flight_reserved: usize,
     pub resident_limit: usize,
     pub in_flight_limit: usize,
@@ -110,7 +120,11 @@ pub struct StreamPayloadMemory {
 
 impl StreamPayloadMemory {
     pub fn accounted_upper_bound(self) -> usize {
-        self.resident.saturating_add(self.retained_evicted).saturating_add(self.in_flight_reserved)
+        self.partition_manifest
+            .saturating_add(self.resident_capacity)
+            .saturating_add(self.retained_evicted_capacity)
+            .saturating_add(self.retired_metadata_capacity)
+            .saturating_add(self.in_flight_reserved)
     }
 }
 
@@ -227,10 +241,11 @@ pub struct PartitionStream {
     pending_names: BTreeMap<String, Ticket>,
     resident: BTreeMap<String, Arc<Vec<u8>>>,
     residency_revision: u64,
-    retired: Vec<(Weak<Vec<u8>>, usize)>,
+    retired: Vec<(Weak<Vec<u8>>, usize, usize)>,
     retry: BTreeMap<String, Retry>,
     blocked: BTreeSet<String>,
     resident_bytes: usize,
+    resident_capacity_bytes: usize,
     max_bytes: usize,
     max_asset: usize,
     in_flight_budget: usize,
@@ -273,6 +288,7 @@ impl PartitionStream {
             retry: BTreeMap::new(),
             blocked: BTreeSet::new(),
             resident_bytes: 0,
+            resident_capacity_bytes: 0,
             max_bytes,
             max_asset,
             in_flight_budget,
@@ -318,21 +334,46 @@ impl PartitionStream {
         self.resident_bytes
     }
 
+    /// Retained allocation capacity for resident payload buffers.
+    pub fn resident_capacity_bytes(&self) -> usize {
+        self.resident_capacity_bytes
+    }
+
     /// Payload bytes evicted from the stream but still held by consumers.
     /// These bytes are outside the resident budget.
     pub fn retained_evicted_bytes(&self) -> usize {
+        self.retained_evicted_memory().0
+    }
+
+    /// Retained allocation capacity for evicted payloads still shared by consumers.
+    pub fn retained_evicted_capacity_bytes(&self) -> usize {
+        self.retained_evicted_memory().1
+    }
+
+    fn retained_evicted_memory(&self) -> (usize, usize) {
         self.retired
             .iter()
-            .filter(|(payload, _)| payload.strong_count() > 0)
-            .fold(0usize, |total, (_, bytes)| total.saturating_add(*bytes))
+            .filter_map(|(payload, bytes, capacity)| (payload.strong_count() > 0).then_some((*bytes, *capacity)))
+            .fold((0usize, 0usize), |(bytes_total, capacity_total), (bytes, capacity)| {
+                (bytes_total.saturating_add(bytes), capacity_total.saturating_add(capacity))
+            })
     }
 
     /// Snapshot payload allocations and reserved reads for memory diagnostics.
     /// Retained evictions can outlive the resident limit through shared handles.
     pub fn payload_memory(&self) -> StreamPayloadMemory {
+        let (retained_evicted, retained_evicted_capacity) = self.retained_evicted_memory();
         StreamPayloadMemory {
+            partition_manifest: self.partition.memory_bytes(),
             resident: self.resident_bytes,
-            retained_evicted: self.retained_evicted_bytes(),
+            resident_capacity: self.resident_capacity_bytes,
+            retained_evicted,
+            retained_evicted_capacity,
+            retired_metadata_capacity: self.retired.capacity().saturating_mul(std::mem::size_of::<(
+                Weak<Vec<u8>>,
+                usize,
+                usize,
+            )>()),
             in_flight_reserved: self.in_flight_reserved_bytes(),
             resident_limit: self.max_bytes,
             in_flight_limit: self.in_flight_budget,
@@ -343,12 +384,18 @@ impl PartitionStream {
         let Some(payload) = self.resident.remove(name) else { return false };
         self.advance_residency_revision();
         self.resident_bytes -= payload.len();
-        self.retired.push((Arc::downgrade(&payload), payload.len()));
+        self.resident_capacity_bytes -= payload.capacity();
+        self.retired.push((Arc::downgrade(&payload), payload.len(), payload.capacity()));
         true
     }
 
     fn collect_retired(&mut self) {
-        self.retired.retain(|(payload, _)| payload.strong_count() > 0);
+        self.retired.retain(|(payload, _, _)| payload.strong_count() > 0);
+        if self.retired.is_empty() {
+            self.retired = Vec::new();
+        } else if self.retired.capacity() > 128 && self.retired.capacity() > self.retired.len().saturating_mul(2) {
+            self.retired.shrink_to_fit();
+        }
     }
 
     /// Change the resident payload budget. Shrinking releases lowest-priority
@@ -1042,6 +1089,7 @@ impl PartitionStream {
                     if bytes.len() <= self.max_bytes - self.resident_bytes {
                         self.record_latency(read.submitted.elapsed());
                         self.resident_bytes += bytes.len();
+                        self.resident_capacity_bytes = self.resident_capacity_bytes.saturating_add(bytes.capacity());
                         self.retry.remove(&name);
                         changes.loaded.push(name.clone());
                         self.resident.insert(name, Arc::new(bytes));
@@ -1262,6 +1310,7 @@ mod tests {
             stream.resident.insert(name.clone(), Arc::new(vec![0; 4]));
         }
         stream.resident_bytes = 12;
+        stream.resident_capacity_bytes = stream.resident.values().map(|payload| payload.capacity()).sum();
         let shared = stream.shared_asset("far").unwrap();
         assert!(Arc::ptr_eq(&shared, &stream.shared_asset("far").unwrap()));
         assert!(stream.set_resident_budget(3).is_none());
@@ -1274,9 +1323,18 @@ mod tests {
         assert_eq!(stream.retained_evicted_bytes(), 4);
         let memory = stream.payload_memory();
         assert_eq!(memory.resident, 4);
+        assert_eq!(memory.resident_capacity, 4);
         assert_eq!(memory.retained_evicted, 4);
+        assert_eq!(memory.retained_evicted_capacity, 8);
         assert_eq!(memory.resident_limit, 4);
-        assert_eq!(memory.accounted_upper_bound(), 8);
+        assert_eq!(
+            memory.accounted_upper_bound(),
+            memory.partition_manifest
+                + memory.resident_capacity
+                + memory.retained_evicted_capacity
+                + memory.retired_metadata_capacity
+                + memory.in_flight_reserved
+        );
 
         drop(shared);
         assert_eq!(stream.retained_evicted_bytes(), 0);

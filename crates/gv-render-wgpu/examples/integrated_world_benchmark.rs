@@ -188,11 +188,18 @@ fn run(
     let mut peak_pending_mesh_decodes = 0;
     let mut peak_deferred_mesh_decodes = 0;
     let mut peak_stream_bytes = 0;
+    let mut peak_stream_capacity_bytes = 0;
+    let mut peak_stream_retained_evicted_bytes = 0;
+    let mut peak_stream_retained_evicted_capacity_bytes = 0;
+    let mut peak_stream_retired_metadata_capacity_bytes = 0;
+    let mut peak_stream_manifest_bytes = 0;
+    let mut peak_stream_accounted_bytes = 0;
     let mut peak_terrain_cache_bytes = 0;
     let mut peak_snapshot_bytes = 0;
     let mut peak_scene_cpu_bytes = 0;
     let mut peak_previous_scene_instances_bytes = 0;
     let mut peak_scene_instance_scratch_bytes = 0;
+    let mut peak_active_asset_scratch_bytes = 0;
     let mut peak_mesh_cache_bytes = 0;
     let mut peak_instance_cache_bytes = 0;
     let mut peak_mesh_gpu_buffer_bytes = 0u64;
@@ -252,7 +259,16 @@ fn run(
         peak_pending_mesh_decodes = peak_pending_mesh_decodes.max(scene_update.pending_mesh_decodes);
         peak_deferred_mesh_decodes = peak_deferred_mesh_decodes.max(scene_update.deferred_mesh_decodes);
         peak_decoded_mesh_staging_bytes = peak_decoded_mesh_staging_bytes.max(scene_update.decoded_mesh_staging_bytes);
-        peak_stream_bytes = peak_stream_bytes.max(stream.resident_bytes());
+        let stream_memory = stream.payload_memory();
+        peak_stream_bytes = peak_stream_bytes.max(stream_memory.resident);
+        peak_stream_capacity_bytes = peak_stream_capacity_bytes.max(stream_memory.resident_capacity);
+        peak_stream_retained_evicted_bytes = peak_stream_retained_evicted_bytes.max(stream_memory.retained_evicted);
+        peak_stream_retained_evicted_capacity_bytes =
+            peak_stream_retained_evicted_capacity_bytes.max(stream_memory.retained_evicted_capacity);
+        peak_stream_retired_metadata_capacity_bytes =
+            peak_stream_retired_metadata_capacity_bytes.max(stream_memory.retired_metadata_capacity);
+        peak_stream_manifest_bytes = peak_stream_manifest_bytes.max(stream_memory.partition_manifest);
+        peak_stream_accounted_bytes = peak_stream_accounted_bytes.max(stream_memory.accounted_upper_bound());
         peak_terrain_cache_bytes = peak_terrain_cache_bytes.max(scene.terrain_cache_bytes());
         peak_snapshot_bytes = peak_snapshot_bytes.max(scene.scene_snapshot_bytes());
         let scene_memory = scene.memory_usage();
@@ -260,6 +276,7 @@ fn run(
         peak_previous_scene_instances_bytes =
             peak_previous_scene_instances_bytes.max(scene_memory.previous_scene_instances);
         peak_scene_instance_scratch_bytes = peak_scene_instance_scratch_bytes.max(scene_memory.scene_instance_scratch);
+        peak_active_asset_scratch_bytes = peak_active_asset_scratch_bytes.max(scene_memory.active_asset_scratch);
         peak_mesh_cache_bytes = peak_mesh_cache_bytes.max(scene_memory.decoded_mesh_assets);
         peak_instance_cache_bytes = peak_instance_cache_bytes.max(scene_memory.transformed_instances);
         let mesh_gpu_bytes = renderer.mesh_buffer_memory().total_bytes();
@@ -316,7 +333,14 @@ fn run(
     let physics_p95 = p95(&mut physics_samples);
     let scene_p95 = p95(&mut scene_samples);
     let render_p95 = p95(&mut render_samples);
-    println!("{{\"frames\":80,\"measured_frames\":{},\"mesh_instances\":{mesh_instances},\"mesh_variants\":{mesh_variants},\"mesh_uploads\":{mesh_uploads},\"mesh_cache_evictions\":{mesh_cache_evictions},\"instance_cache_evictions\":{instance_cache_evictions},\"terrain_cache_evictions\":{terrain_cache_evictions},\"mesh_cache_budget_bytes\":{},\"decoded_mesh_staging_budget_bytes\":{},\"mesh_upload_payload_budget_bytes\":{},\"peak_mesh_upload_payload_bytes_per_sync\":{peak_mesh_upload_payload_bytes},\"instance_cache_budget_bytes\":{instance_cache_budget_bytes},\"terrain_cache_budget_bytes\":{terrain_cache_budget_bytes},\"scene_snapshot_budget_bytes\":{scene_snapshot_budget_bytes},\"scene_instance_scratch_budget_bytes\":{scene_instance_scratch_budget_bytes},\"background_decode\":{background_decode},\"peak_pending_mesh_decodes\":{peak_pending_mesh_decodes},\"peak_deferred_mesh_decodes\":{peak_deferred_mesh_decodes},\"peak_decoded_mesh_staging_bytes\":{peak_decoded_mesh_staging_bytes},\"peak_mesh_gpu_buffer_bytes\":{peak_mesh_gpu_buffer_bytes},\"peak_attachment_pool_bytes\":{peak_attachment_pool_bytes},\"peak_tracked_gpu_bytes\":{peak_tracked_gpu_bytes},\"peak_previous_scene_instances_bytes\":{peak_previous_scene_instances_bytes},\"peak_scene_instance_scratch_bytes\":{peak_scene_instance_scratch_bytes},\"collision_hits\":{hits},\"collider_installs\":{installs},\"scene_rebuilds\":{scene_rebuilds},\"scene_full_uploads\":{scene_full_uploads},\"scene_full_upload_bytes\":{scene_full_upload_bytes},\"scene_partial_upload_bytes\":{scene_partial_upload_bytes},\"scene_vertex_updates\":{scene_vertex_updates},\"scene_index_updates\":{scene_index_updates},\"scene_unchanged_frames\":{scene_unchanged},\"peak_stream_bytes\":{peak_stream_bytes},\"peak_terrain_cache_bytes\":{peak_terrain_cache_bytes},\"peak_snapshot_bytes\":{peak_snapshot_bytes},\"peak_scene_cpu_bytes\":{peak_scene_cpu_bytes},\"peak_mesh_cache_bytes\":{peak_mesh_cache_bytes},\"peak_instance_cache_bytes\":{peak_instance_cache_bytes},\"peak_process_rss_bytes\":{},\"wall_p95_ms\":{wall_p95:.3},\"stream_p95_ms\":{stream_p95:.3},\"physics_p95_ms\":{physics_p95:.3},\"scene_p95_ms\":{scene_p95:.3},\"render_p95_ms\":{render_p95:.3},\"wall_max_ms\":{:.3}}}",
-        samples.len(), mesh_cache_budget.map_or("null".to_owned(), |n| n.to_string()), decoded_mesh_staging_budget_bytes.map_or("null".to_owned(), |n| n.to_string()), mesh_upload_payload_budget_bytes.map_or("null".to_owned(), |n| n.to_string()), peak_rss.map_or("null".to_owned(), |n| n.to_string()), samples.last().unwrap());
+    println!(
+        "{{\"frames\":80,\"measured_frames\":{},\"mesh_instances\":{mesh_instances},\"mesh_variants\":{mesh_variants},\"mesh_uploads\":{mesh_uploads},\"mesh_cache_evictions\":{mesh_cache_evictions},\"instance_cache_evictions\":{instance_cache_evictions},\"terrain_cache_evictions\":{terrain_cache_evictions},\"mesh_cache_budget_bytes\":{},\"decoded_mesh_staging_budget_bytes\":{},\"mesh_upload_payload_budget_bytes\":{},\"peak_mesh_upload_payload_bytes_per_sync\":{peak_mesh_upload_payload_bytes},\"instance_cache_budget_bytes\":{instance_cache_budget_bytes},\"terrain_cache_budget_bytes\":{terrain_cache_budget_bytes},\"scene_snapshot_budget_bytes\":{scene_snapshot_budget_bytes},\"scene_instance_scratch_budget_bytes\":{scene_instance_scratch_budget_bytes},\"background_decode\":{background_decode},\"peak_pending_mesh_decodes\":{peak_pending_mesh_decodes},\"peak_deferred_mesh_decodes\":{peak_deferred_mesh_decodes},\"peak_decoded_mesh_staging_bytes\":{peak_decoded_mesh_staging_bytes},\"peak_mesh_gpu_buffer_bytes\":{peak_mesh_gpu_buffer_bytes},\"peak_attachment_pool_bytes\":{peak_attachment_pool_bytes},\"peak_tracked_gpu_bytes\":{peak_tracked_gpu_bytes},\"peak_previous_scene_instances_bytes\":{peak_previous_scene_instances_bytes},\"peak_scene_instance_scratch_bytes\":{peak_scene_instance_scratch_bytes},\"peak_active_asset_scratch_bytes\":{peak_active_asset_scratch_bytes},\"collision_hits\":{hits},\"collider_installs\":{installs},\"scene_rebuilds\":{scene_rebuilds},\"scene_full_uploads\":{scene_full_uploads},\"scene_full_upload_bytes\":{scene_full_upload_bytes},\"scene_partial_upload_bytes\":{scene_partial_upload_bytes},\"scene_vertex_updates\":{scene_vertex_updates},\"scene_index_updates\":{scene_index_updates},\"scene_unchanged_frames\":{scene_unchanged},\"peak_stream_bytes\":{peak_stream_bytes},\"peak_stream_capacity_bytes\":{peak_stream_capacity_bytes},\"peak_stream_retained_evicted_bytes\":{peak_stream_retained_evicted_bytes},\"peak_stream_retained_evicted_capacity_bytes\":{peak_stream_retained_evicted_capacity_bytes},\"peak_stream_retired_metadata_capacity_bytes\":{peak_stream_retired_metadata_capacity_bytes},\"peak_stream_manifest_bytes\":{peak_stream_manifest_bytes},\"peak_stream_accounted_bytes\":{peak_stream_accounted_bytes},\"peak_terrain_cache_bytes\":{peak_terrain_cache_bytes},\"peak_snapshot_bytes\":{peak_snapshot_bytes},\"peak_scene_cpu_bytes\":{peak_scene_cpu_bytes},\"peak_mesh_cache_bytes\":{peak_mesh_cache_bytes},\"peak_instance_cache_bytes\":{peak_instance_cache_bytes},\"peak_process_rss_bytes\":{},\"wall_p95_ms\":{wall_p95:.3},\"stream_p95_ms\":{stream_p95:.3},\"physics_p95_ms\":{physics_p95:.3},\"scene_p95_ms\":{scene_p95:.3},\"render_p95_ms\":{render_p95:.3},\"wall_max_ms\":{:.3}}}",
+        samples.len(),
+        mesh_cache_budget.map_or("null".to_owned(), |n| n.to_string()),
+        decoded_mesh_staging_budget_bytes.map_or("null".to_owned(), |n| n.to_string()),
+        mesh_upload_payload_budget_bytes.map_or("null".to_owned(), |n| n.to_string()),
+        peak_rss.map_or("null".to_owned(), |n| n.to_string()),
+        samples.last().unwrap()
+    );
     Ok(())
 }

@@ -24,6 +24,11 @@ normals are in the mesh coordinate space. Transform rays into that space
 before querying and convert hit positions back to world space when instances
 are scaled. One collision mesh is limited to 2,000,000 vertices and 6,000,000
 indices; large worlds should use streamed collision chunks.
+`TriangleMesh::memory_bytes` and `StaticMeshScene::mesh_memory_bytes` report
+retained geometry capacities. `StaticMeshScene::spatial_index_memory_bytes`
+reports broad-phase node payloads, and `memory_bytes` combines them; allocator
+bookkeeping is excluded. The reference `PhysicsWorld` and `PhysicsSnapshot`
+also report their retained body-vector capacities.
 Studio retains lazily cooked collision BVHs under a 256 MiB cache budget.
 Oversized BVHs remain queryable but are rebuilt for later queries.
 

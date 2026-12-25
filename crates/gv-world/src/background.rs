@@ -80,7 +80,7 @@ impl WorldBackground {
         {
             return None;
         }
-        let pool = Arc::new(JobPool::with_capacity(config.workers, config.queue_capacity));
+        let pool = Arc::new(JobPool::try_with_capacity(config.workers, config.queue_capacity).ok()?);
         let physics = AsyncWorldPhysics::with_pool(origin, Arc::clone(&pool), config.physics_capacity)?;
         let mut navigation = AsyncNavigation::with_pool(Arc::clone(&pool), config.navigation_capacity)?;
         if !navigation.set_terrain_capacity(config.terrain_navigation_capacity)

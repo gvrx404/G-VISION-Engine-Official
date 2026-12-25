@@ -497,12 +497,12 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Memory allocation call stacks
 - [ ] Memory leak detection tests
 - [ ] Memory lifetime visualization
-- [ ] GPU allocation accounting
+- [ ] GPU allocation accounting (in progress)
 - [x] Frame-graph attachment pool byte telemetry
 - [x] Format-derived frame attachment budget estimates
 - [ ] Audio allocation accounting
-- [ ] Streaming allocation accounting
-- [ ] Physics allocation accounting
+- [ ] Streaming allocation accounting (in progress)
+- [ ] Physics allocation accounting (in progress)
 - [ ] Memory snapshot export
 - [ ] Memory snapshot comparison tests
 - [ ] Memory pressure callbacks
@@ -1281,7 +1281,7 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Streaming memory budgets (in progress)
 - [x] Async IO cancellation
 - [x] Async IO error recovery
-- [ ] Background asset decoding
+- [x] Background asset decoding
 - [x] Streamed collision activation
 - [x] Streamed navigation activation
 - [x] Streamed entity spawning

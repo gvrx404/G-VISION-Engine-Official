@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 const MAGIC: &[u8; 4] = b"GWP1";
 const MAX_CELLS: usize = 100_000;
 const MAX_ITEMS: usize = 4096;
+const MAX_TOTAL_ITEMS: usize = 1_000_000;
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -20,11 +21,24 @@ pub struct CellManifest {
     pub assets: Vec<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct WorldPartition {
     origin: DVec2,
     cell_size: f64,
     cells: BTreeMap<Cell, CellManifest>,
+    memory_bytes: usize,
+}
+
+impl Clone for WorldPartition {
+    fn clone(&self) -> Self {
+        let cells = self.cells.clone();
+        Self {
+            origin: self.origin,
+            cell_size: self.cell_size,
+            memory_bytes: Self::estimate_memory_bytes(&cells),
+            cells,
+        }
+    }
 }
 
 pub(crate) fn valid_name(name: &str) -> bool {
@@ -34,9 +48,36 @@ pub(crate) fn valid_name(name: &str) -> bool {
 }
 
 impl WorldPartition {
+    fn estimate_memory_bytes(cells: &BTreeMap<Cell, CellManifest>) -> usize {
+        cells.iter().fold(0usize, |bytes, (_, manifest)| {
+            let records = std::mem::size_of::<(Cell, CellManifest)>();
+            let dependencies = manifest.dependencies.capacity().saturating_mul(std::mem::size_of::<Cell>());
+            let asset_slots = manifest.assets.capacity().saturating_mul(std::mem::size_of::<String>());
+            let asset_names = manifest.assets.iter().fold(0usize, |total, name| total.saturating_add(name.capacity()));
+            bytes
+                .saturating_add(records)
+                .saturating_add(dependencies)
+                .saturating_add(asset_slots)
+                .saturating_add(asset_names)
+        })
+    }
+
+    /// Retained manifest record, dependency and asset-name capacities.
+    /// BTreeMap node and allocator bookkeeping are excluded. This value is
+    /// computed once because partition manifests are immutable.
+    pub fn memory_bytes(&self) -> usize {
+        self.memory_bytes
+    }
+
     /// Build a validated partition. Dependency cycles are allowed.
     pub fn new(origin: DVec2, cell_size: f64, entries: Vec<(Cell, CellManifest)>) -> Option<Self> {
         if !origin.is_finite() || !cell_size.is_finite() || cell_size <= 0. || entries.len() > MAX_CELLS {
+            return None;
+        }
+        let total_items = entries.iter().try_fold(0usize, |total, (_, manifest)| {
+            total.checked_add(manifest.dependencies.len())?.checked_add(manifest.assets.len())
+        })?;
+        if total_items > MAX_TOTAL_ITEMS {
             return None;
         }
         let mut cells = BTreeMap::new();
@@ -60,7 +101,8 @@ impl WorldPartition {
         if cells.values().any(|m| m.dependencies.iter().any(|c| !cells.contains_key(c))) {
             return None;
         }
-        Some(Self { origin, cell_size, cells })
+        let memory_bytes = Self::estimate_memory_bytes(&cells);
+        Some(Self { origin, cell_size, cells, memory_bytes })
     }
 
     /// Half-open cells use floor division, including at negative coordinates.
@@ -364,11 +406,16 @@ impl WorldPartition {
             return None;
         }
         let mut entries = Vec::with_capacity(count);
+        let mut total_items = 0usize;
         for _ in 0..count {
             let cell = reader.cell()?;
             let deps = reader.u32()? as usize;
             let assets = reader.u32()? as usize;
             if deps > MAX_ITEMS || assets > MAX_ITEMS {
+                return None;
+            }
+            total_items = total_items.checked_add(deps)?.checked_add(assets)?;
+            if total_items > MAX_TOTAL_ITEMS {
                 return None;
             }
             let mut dependencies = Vec::new();
@@ -378,7 +425,11 @@ impl WorldPartition {
             let mut names = Vec::new();
             for _ in 0..assets {
                 let len = usize::from(*reader.take(1)?.first()?);
-                names.push(std::str::from_utf8(reader.take(len)?).ok()?.to_owned());
+                let name = std::str::from_utf8(reader.take(len)?).ok()?;
+                if !valid_name(name) {
+                    return None;
+                }
+                names.push(name.to_owned());
             }
             entries.push((cell, CellManifest { dependencies, assets: names }));
         }

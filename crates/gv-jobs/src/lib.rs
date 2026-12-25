@@ -11,6 +11,11 @@ use std::{
 
 type Job = Box<dyn FnOnce() + Send + 'static>;
 
+/// Maximum number of worker threads in one pool.
+pub const MAX_JOB_WORKERS: usize = 64;
+/// Maximum number of jobs retained by one pool's waiting queue.
+pub const MAX_JOB_QUEUE_CAPACITY: usize = 65_535;
+
 pub mod group;
 pub mod task;
 
@@ -53,15 +58,27 @@ impl JobPool {
         Self::with_capacity(worker_count, 1024)
     }
 
+    /// Create a pool with worker and queue settings clamped to engine limits.
+    /// Panics if the operating system cannot create all workers. Use
+    /// `try_with_capacity` when construction must remain fallible.
     pub fn with_capacity(worker_count: usize, capacity: usize) -> Self {
-        let (sender, receiver) = mpsc::sync_channel::<Job>(capacity.max(1));
+        Self::try_with_capacity(worker_count, capacity)
+            .unwrap_or_else(|error| panic!("failed to create G-VISION job pool: {error}"))
+    }
+
+    /// Create a bounded pool, returning an error if the operating system
+    /// cannot create all requested workers.
+    pub fn try_with_capacity(worker_count: usize, capacity: usize) -> std::io::Result<Self> {
+        let worker_count = worker_count.clamp(1, MAX_JOB_WORKERS);
+        let capacity = capacity.clamp(1, MAX_JOB_QUEUE_CAPACITY);
+        let (sender, receiver) = mpsc::sync_channel::<Job>(capacity);
         let receiver = Arc::new(Mutex::new(receiver));
         let metrics = Arc::<Metrics>::default();
-        let mut workers = Vec::with_capacity(worker_count.max(1));
-        for _ in 0..worker_count.max(1) {
+        let mut workers = Vec::with_capacity(worker_count);
+        for index in 0..worker_count {
             let rx = Arc::clone(&receiver);
             let metrics = Arc::clone(&metrics);
-            workers.push(thread::spawn(move || loop {
+            let worker = thread::Builder::new().name(format!("gv-job-{index}")).spawn(move || loop {
                 let job = match rx.lock() {
                     Ok(receiver) => receiver.recv(),
                     Err(_) => return,
@@ -74,9 +91,19 @@ impl JobPool {
                 }
                 metrics.active.fetch_sub(1, Ordering::Relaxed);
                 metrics.completed.fetch_add(1, Ordering::Relaxed);
-            }));
+            });
+            match worker {
+                Ok(worker) => workers.push(worker),
+                Err(error) => {
+                    drop(sender);
+                    for worker in workers {
+                        let _ = worker.join();
+                    }
+                    return Err(error);
+                }
+            }
         }
-        Self { sender: Some(sender), workers, metrics }
+        Ok(Self { sender: Some(sender), workers, metrics })
     }
 
     /// Blocks when the queue is full. Workers submitting nested jobs should use try_submit.

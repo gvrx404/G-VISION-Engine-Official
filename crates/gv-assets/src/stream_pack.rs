@@ -8,12 +8,13 @@ use std::{
 const BLOCK_BYTES: usize = 64 * 1024;
 
 /// Write a pack one entry at a time. Names must be sorted and unique.
-/// The destination is overwritten from its current position.
-pub fn write_generated<W: Write + Seek>(
-    writer: &mut W,
-    names: &[String],
-    mut generate: impl FnMut(&str) -> io::Result<Vec<u8>>,
-) -> io::Result<()> {
+/// Writing starts at the current position; trailing destination bytes are not truncated.
+pub fn write_generated<W, F, B>(writer: &mut W, names: &[String], mut generate: F) -> io::Result<()>
+where
+    W: Write + Seek,
+    F: FnMut(&str) -> io::Result<B>,
+    B: AsRef<[u8]>,
+{
     if names.len() > 65535 || names.iter().any(|n| !valid_name(n)) || names.windows(2).any(|w| w[0] >= w[1]) {
         return Err(invalid());
     }
@@ -31,21 +32,36 @@ pub fn write_generated<W: Write + Seek>(
     let mut offset = index_size;
     for (name, position) in names.iter().zip(positions) {
         let raw = generate(name)?;
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(&raw)?;
-        let compressed = encoder.finish()?;
-        let use_compressed = compressed.len() < raw.len();
-        let block = if use_compressed { &compressed } else { &raw };
-        writer.seek(SeekFrom::Start(start.checked_add(offset).ok_or_else(invalid)?))?;
-        writer.write_all(block)?;
-        offset = offset.checked_add(block.len() as u64).ok_or_else(invalid)?;
+        let raw = raw.as_ref();
+        let payload_offset = offset;
+        let payload_start = start.checked_add(payload_offset).ok_or_else(invalid)?;
+        writer.seek(SeekFrom::Start(payload_start))?;
+        let compressed_end = {
+            let mut encoder = ZlibEncoder::new(&mut *writer, Compression::default());
+            encoder.write_all(raw)?;
+            encoder.finish()?.stream_position()?
+        };
+        let compressed_bytes = compressed_end.checked_sub(payload_start).ok_or_else(invalid)?;
+        let raw_bytes = u64::try_from(raw.len()).map_err(|_| invalid())?;
+        let use_compressed = compressed_bytes < raw_bytes;
+        let stored_bytes = if use_compressed {
+            compressed_bytes
+        } else {
+            writer.seek(SeekFrom::Start(payload_start))?;
+            writer.write_all(raw)?;
+            raw_bytes
+        };
+        // Keep any unused compressed tail as padding so the next entry never
+        // overwrites bytes left behind when the raw form is larger.
+        let reserved_bytes = if use_compressed { stored_bytes } else { compressed_bytes.max(stored_bytes) };
+        offset = offset.checked_add(reserved_bytes).ok_or_else(invalid)?;
         writer.seek(SeekFrom::Start(position))?;
         // Pack offsets are relative to the beginning of the pack.
         writer.write_all(&[u8::from(use_compressed)])?;
-        writer.write_all(&(offset - block.len() as u64).to_le_bytes())?;
-        writer.write_all(&(block.len() as u64).to_le_bytes())?;
-        writer.write_all(&(raw.len() as u64).to_le_bytes())?;
-        writer.write_all(&crc32fast::hash(&raw).to_le_bytes())?;
+        writer.write_all(&payload_offset.to_le_bytes())?;
+        writer.write_all(&stored_bytes.to_le_bytes())?;
+        writer.write_all(&raw_bytes.to_le_bytes())?;
+        writer.write_all(&crc32fast::hash(raw).to_le_bytes())?;
     }
     writer.seek(SeekFrom::Start(start.checked_add(offset).ok_or_else(invalid)?))?;
     Ok(())
@@ -77,7 +93,7 @@ struct Entry {
 pub fn encode(entries: &BTreeMap<String, Vec<u8>>) -> io::Result<Vec<u8>> {
     let mut writer = io::Cursor::new(Vec::new());
     let names: Vec<_> = entries.keys().cloned().collect();
-    write_generated(&mut writer, &names, |name| Ok(entries[name].clone()))?;
+    write_generated(&mut writer, &names, |name| Ok(&entries[name]))?;
     Ok(writer.into_inner())
 }
 

@@ -73,6 +73,13 @@ pub struct PhysicsSnapshot {
     pub bodies: Vec<RigidBodyState>,
 }
 
+impl PhysicsSnapshot {
+    /// Retained rigid-body snapshot storage, excluding allocator bookkeeping.
+    pub fn memory_bytes(&self) -> usize {
+        self.bodies.capacity().saturating_mul(std::mem::size_of::<RigidBodyState>())
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Ray {
     pub origin: Vec3,
@@ -101,6 +108,11 @@ pub struct PhysicsWorld {
 }
 
 impl PhysicsWorld {
+    /// Retained rigid-body storage, excluding allocator bookkeeping.
+    pub fn memory_bytes(&self) -> usize {
+        self.bodies.capacity().saturating_mul(std::mem::size_of::<RigidBodyState>())
+    }
+
     /// Restore only snapshots with finite state, nonnegative inverse masses and unique IDs.
     /// Invalid snapshots leave the world unchanged.
     pub fn try_restore(&mut self, snapshot: &PhysicsSnapshot) -> bool {

@@ -59,12 +59,10 @@ impl TransientTextures {
     /// Estimate logical texel storage per slot, excluding driver padding and overhead.
     pub fn estimated_bytes(graph: &CompiledGraph, classes: &[TextureClass]) -> Result<u64, TexturePoolError> {
         graph.alias_handoffs().map_err(|_| TexturePoolError::InvalidSlot)?;
-        let slots: Result<Vec<_>, _> = graph
-            .slots
-            .iter()
-            .map(|desc| classes.get(desc.class as usize).copied().ok_or(TexturePoolError::InvalidClass))
-            .collect();
-        texture_bytes(&slots?)
+        graph.slots.iter().try_fold(0_u64, |sum, desc| {
+            let class = *classes.get(desc.class as usize).ok_or(TexturePoolError::InvalidClass)?;
+            sum.checked_add(texture_class_bytes(class)?).ok_or(TexturePoolError::UnknownSize)
+        })
     }
 
     /// Reject an over-budget plan before changing the existing pool.
@@ -141,8 +139,9 @@ impl TransientTextures {
 
     /// Logical texel storage of currently owned slots, excluding driver overhead.
     pub fn allocated_bytes(&self) -> Result<u64, TexturePoolError> {
-        let classes: Vec<_> = self.descriptors.iter().map(|(_, class)| *class).collect();
-        texture_bytes(&classes)
+        self.descriptors.iter().try_fold(0_u64, |sum, (_, class)| {
+            sum.checked_add(texture_class_bytes(*class)?).ok_or(TexturePoolError::UnknownSize)
+        })
     }
 
     pub fn slot_count(&self) -> usize {

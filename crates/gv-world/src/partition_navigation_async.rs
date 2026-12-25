@@ -70,7 +70,8 @@ impl AsyncNavigation {
         if !(1..=4).contains(&workers) || !(1..=256).contains(&capacity) {
             return None;
         }
-        Self::with_pool(Arc::new(gv_jobs::JobPool::with_capacity(workers, capacity)), capacity)
+        let pool = Arc::new(gv_jobs::JobPool::try_with_capacity(workers, capacity).ok()?);
+        Self::with_pool(pool, capacity)
     }
 
     /// Use a shared pool while retaining independent navigation shutdown.

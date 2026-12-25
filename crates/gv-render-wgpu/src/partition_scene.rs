@@ -396,6 +396,8 @@ pub struct PartitionSceneMemory {
     pub previous_scene_instances: usize,
     /// Capacity of the reusable scene instance scratch list.
     pub scene_instance_scratch: usize,
+    /// Capacity of the reusable active asset lookup set.
+    pub active_asset_scratch: usize,
     /// Maximum capacity retained by the reusable scene instance scratch list.
     pub scene_instance_scratch_budget_bytes: usize,
     /// Saturating sum of the tracked CPU payload categories above.
@@ -408,6 +410,7 @@ pub struct PartitionScene {
     stream_id: Option<u64>,
     hierarchy: gv_ecs::hierarchy::HierarchyCache,
     asset_names: HashMap<String, Arc<str>>,
+    active_asset_scratch: HashSet<Arc<str>>,
     cache: HashMap<String, CachedMesh>,
     mesh_cache_cpu_bytes: usize,
     mesh_cache_budget: Option<usize>,
@@ -733,14 +736,22 @@ impl PartitionScene {
     /// Calling this again replaces the decoder and requests cooperative
     /// cancellation. Individual bounded glTF decode steps may finish first.
     pub fn enable_background_mesh_decoding(&mut self, workers: usize, queued_jobs: usize) {
+        let _ = self.try_enable_background_mesh_decoding(workers, queued_jobs);
+    }
+
+    /// Try to enable the bounded mesh decoder. Existing settings remain active
+    /// if the operating system cannot create the requested worker threads.
+    pub fn try_enable_background_mesh_decoding(&mut self, workers: usize, queued_jobs: usize) -> bool {
+        let workers = workers.clamp(1, gv_jobs::MAX_JOB_WORKERS);
+        let queued_jobs = queued_jobs.clamp(1, gv_jobs::MAX_JOB_QUEUE_CAPACITY);
+        let Ok(pool) = JobPool::try_with_capacity(workers, queued_jobs) else { return false };
         self.decode_tasks = HashMap::new();
         self.decoded_meshes = HashMap::new();
-        let workers = workers.max(1);
-        let queued_jobs = queued_jobs.max(1);
         self.decode_task_limit = workers.saturating_add(queued_jobs);
         self.decode_upload_budget = 2;
-        self.decode_pool = Some(JobPool::with_capacity(workers, queued_jobs));
+        self.decode_pool = Some(pool);
         self.invalidate_previous();
+        true
     }
 
     /// Limit completed background decodes uploaded during each scene sync.
@@ -1320,6 +1331,7 @@ impl PartitionScene {
         }
         self.stream_id = Some(id);
         self.asset_names = HashMap::new();
+        self.active_asset_scratch.clear();
         self.cache = HashMap::new();
         self.mesh_cache_cpu_bytes = 0;
         self.mesh_cache_clock = 0;
@@ -1514,10 +1526,11 @@ impl PartitionScene {
             instances.push((entity, transform, name, stream.asset(&asset.0).is_some()));
         }
         instances.sort_unstable_by_key(|(entity, _, _, _)| entity.0);
-        let active_assets: HashSet<&str> =
-            instances.iter().filter(|(_, _, _, resident)| *resident).map(|(_, _, name, _)| name.as_ref()).collect();
-        self.decode_tasks.retain(|name, _| active_assets.contains(name.as_str()));
-        self.decoded_meshes.retain(|name, _| active_assets.contains(name.as_str()));
+        self.active_asset_scratch.clear();
+        self.active_asset_scratch
+            .extend(instances.iter().filter(|(_, _, _, resident)| *resident).map(|(_, _, name, _)| Arc::clone(name)));
+        self.decode_tasks.retain(|name, _| self.active_asset_scratch.contains(name.as_str()));
+        self.decoded_meshes.retain(|name, _| self.active_asset_scratch.contains(name.as_str()));
         let mut task_names: Vec<String> = self.decode_tasks.keys().cloned().collect();
         task_names.sort_unstable();
         let mut decoded_staging_bytes =
@@ -1537,7 +1550,7 @@ impl PartitionScene {
             let Some(result) = result else { continue };
             self.decode_tasks.remove(&name);
             match result {
-                Ok(Ok(mesh)) if stream.asset(&name).is_some() && active_assets.contains(name.as_str()) => {
+                Ok(Ok(mesh)) if stream.asset(&name).is_some() && self.active_asset_scratch.contains(name.as_str()) => {
                     decoded_staging_bytes = decoded_staging_bytes.saturating_add(mesh_cpu_bytes(&mesh));
                     self.decoded_meshes.insert(name, mesh);
                 }
@@ -1568,21 +1581,23 @@ impl PartitionScene {
         if mesh_uploads > 0 {
             self.invalidate_previous();
         }
-        let mut pending_mesh_decodes = active_assets
+        let mut pending_mesh_decodes = self
+            .active_asset_scratch
             .iter()
-            .filter(|&&name| {
-                !self.cache.contains_key(name)
-                    && !self.rejected.contains(name)
-                    && (self.decode_pool.is_some() || self.decode_tasks.contains_key(name))
+            .filter(|name| {
+                !self.cache.contains_key(name.as_ref())
+                    && !self.rejected.contains(name.as_ref())
+                    && (self.decode_pool.is_some() || self.decode_tasks.contains_key(name.as_ref()))
             })
             .count();
-        let mut deferred_mesh_decodes = active_assets
+        let mut deferred_mesh_decodes = self
+            .active_asset_scratch
             .iter()
-            .filter(|&&name| {
-                !self.cache.contains_key(name)
-                    && !self.rejected.contains(name)
-                    && !self.decode_tasks.contains_key(name)
-                    && !self.decoded_meshes.contains_key(name)
+            .filter(|name| {
+                !self.cache.contains_key(name.as_ref())
+                    && !self.rejected.contains(name.as_ref())
+                    && !self.decode_tasks.contains_key(name.as_ref())
+                    && !self.decoded_meshes.contains_key(name.as_ref())
             })
             .count();
         if self.decode_pool.is_none() {
@@ -2073,13 +2088,15 @@ impl PartitionScene {
             .map_or(0, |instances| instances.capacity().saturating_mul(std::mem::size_of::<SceneInstance>()));
         let scene_instance_scratch =
             self.instance_scratch.capacity().saturating_mul(std::mem::size_of::<SceneInstance>());
+        let active_asset_scratch = self.active_asset_scratch.capacity().saturating_mul(std::mem::size_of::<Arc<str>>());
         let total_tracked_cpu_payload = decoded_mesh_assets
             .saturating_add(decoded_meshes_waiting_upload)
             .saturating_add(transformed_instances)
             .saturating_add(terrain_meshes)
             .saturating_add(scene_snapshot)
             .saturating_add(previous_scene_instances)
-            .saturating_add(scene_instance_scratch);
+            .saturating_add(scene_instance_scratch)
+            .saturating_add(active_asset_scratch);
         PartitionSceneMemory {
             mesh_cache_budget_bytes: self.mesh_cache_budget,
             decoded_mesh_staging_budget_bytes: self.decoded_mesh_staging_budget,
@@ -2097,6 +2114,7 @@ impl PartitionScene {
             scene_snapshot,
             previous_scene_instances,
             scene_instance_scratch,
+            active_asset_scratch,
             scene_instance_scratch_budget_bytes: self
                 .instance_scratch_budget
                 .unwrap_or(DEFAULT_INSTANCE_SCRATCH_BUDGET_BYTES),

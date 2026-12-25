@@ -63,7 +63,8 @@ impl AsyncWorldPhysics {
         if !(1..=8).contains(&workers) || capacity == 0 || capacity > 1024 {
             return None;
         }
-        Self::with_pool(origin, Arc::new(gv_jobs::JobPool::with_capacity(workers, capacity)), capacity)
+        let pool = Arc::new(gv_jobs::JobPool::try_with_capacity(workers, capacity).ok()?);
+        Self::with_pool(origin, pool, capacity)
     }
 
     /// Use a shared pool. Stopping physics drains only its own cooking jobs.
