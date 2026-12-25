@@ -174,6 +174,8 @@ impl AsyncPackLoader {
             return None;
         }
         let mut loader = Self::empty(capacity);
+        loader.workers.try_reserve_exact(workers).ok()?;
+        loader.pending.try_reserve(capacity).ok()?;
         let index = Arc::new(Mutex::new(None::<OpenPack>));
         for worker_index in 0..workers {
             let queue = Arc::clone(&loader.queue);
@@ -298,6 +300,7 @@ impl AsyncPackLoader {
         if reserved > self.byte_budget {
             return None;
         }
+        self.pending.try_reserve(1).ok()?;
         let id = self.next.checked_add(1)?;
         let ticket = Ticket(id);
         let cancelled = Arc::new(AtomicBool::new(false));

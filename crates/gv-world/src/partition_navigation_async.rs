@@ -175,7 +175,13 @@ impl AsyncNavigation {
             return None;
         }
         let mut staged = BTreeMap::new();
+        let mut resulting_count = self.terrain_sources.len();
+        let mut resulting_bytes = self.terrain_bytes;
         for &id in changed {
+            let name = terrain_navigation_name(id);
+            if staged.contains_key(&name) {
+                continue;
+            }
             let source = if let Some(region) = world.region(id) {
                 let [w, h] = region.resolution.to_array();
                 let has_surface =
@@ -188,7 +194,7 @@ impl AsyncNavigation {
             } else {
                 None
             };
-            staged.insert(terrain_navigation_name(id), source);
+            self.stage_terrain_source(&mut staged, name, source, &mut resulting_count, &mut resulting_bytes)?;
         }
         self.apply_terrain_sources(staged)
     }
@@ -205,7 +211,13 @@ impl AsyncNavigation {
             return None;
         }
         let mut staged = BTreeMap::new();
+        let mut resulting_count = self.terrain_sources.len();
+        let mut resulting_bytes = self.terrain_bytes;
         for &id in changes.activated.iter().chain(&changes.released) {
+            let name = terrain_navigation_name(id);
+            if staged.contains_key(&name) {
+                continue;
+            }
             let source = if let Some(region) = terrain.region(id) {
                 let [w, h] = region.resolution.to_array();
                 let has_surface =
@@ -218,9 +230,33 @@ impl AsyncNavigation {
             } else {
                 None
             };
-            staged.insert(terrain_navigation_name(id), source);
+            self.stage_terrain_source(&mut staged, name, source, &mut resulting_count, &mut resulting_bytes)?;
         }
         self.apply_terrain_sources(staged)
+    }
+
+    fn stage_terrain_source(
+        &self,
+        staged: &mut BTreeMap<String, Option<Vec<u8>>>,
+        name: String,
+        source: Option<Vec<u8>>,
+        resulting_count: &mut usize,
+        resulting_bytes: &mut usize,
+    ) -> Option<()> {
+        let old = self.terrain_sources.get(&name);
+        let old_len = old.map_or(0, |bytes| bytes.len());
+        let new_len = source.as_ref().map_or(0, Vec::len);
+        let next_count = resulting_count
+            .checked_sub(usize::from(old.is_some() && source.is_none()))?
+            .checked_add(usize::from(old.is_none() && source.is_some()))?;
+        let next_bytes = resulting_bytes.checked_sub(old_len)?.checked_add(new_len)?;
+        if next_count > self.terrain_capacity || next_bytes > self.terrain_byte_capacity {
+            return None;
+        }
+        staged.insert(name, source);
+        *resulting_count = next_count;
+        *resulting_bytes = next_bytes;
+        Some(())
     }
 
     fn apply_terrain_sources(&mut self, staged: BTreeMap<String, Option<Vec<u8>>>) -> Option<usize> {
@@ -396,7 +432,10 @@ impl AsyncNavigation {
                 updates.byte_deferred += 1;
                 continue;
             }
-            let generation = self.generation.checked_add(1).expect("navigation generation exhausted");
+            let Some(generation) = self.generation.checked_add(1) else { break };
+            if self.pending.try_reserve(1).is_err() {
+                break;
+            }
             let cancelled = Arc::new(AtomicBool::new(false));
             let source = self
                 .terrain_sources
@@ -406,6 +445,8 @@ impl AsyncNavigation {
                 .expect("candidate source remains resident during sync");
             let done = self.done.clone();
             let job_name = name.to_owned();
+            let pending_name = name.to_owned();
+            let cursor_name = name.to_owned();
             let token = Arc::clone(&cancelled);
             if self
                 .jobs
@@ -430,8 +471,8 @@ impl AsyncNavigation {
                 break;
             }
             self.generation = generation;
-            self.pending.insert(name.into(), (generation, cancelled));
-            self.submission_cursor = Some(name.into());
+            self.pending.insert(pending_name, (generation, cancelled));
+            self.submission_cursor = Some(cursor_name);
             self.outstanding += 1;
             self.outstanding_bytes += bytes.len();
             updates.submitted += 1;

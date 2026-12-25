@@ -10,6 +10,7 @@ pub(crate) fn load_document(source: &[u8]) -> Result<(gltf::Document, Vec<Vec<u8
     }
     let gltf::Gltf { document, mut blob } = gltf::Gltf::from_slice(source).map_err(|e| e.to_string())?;
     let mut buffers = Vec::new();
+    buffers.try_reserve_exact(document.buffers().size_hint().0).map_err(|_| "Unable to allocate glTF buffer table")?;
     let mut remaining = MAX_SOURCE;
     for buffer in document.buffers() {
         if buffer.length() > remaining {
@@ -137,7 +138,8 @@ impl crate::AssetServer {
                 Ok(path)
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let mut ids = Vec::with_capacity(paths.len());
+        let mut ids = Vec::new();
+        ids.try_reserve_exact(paths.len()).map_err(|_| "Unable to allocate glTF dependency IDs")?;
         for path in paths {
             let id = self.register(path);
             if !graph.contains(id) {

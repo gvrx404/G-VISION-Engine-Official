@@ -184,6 +184,10 @@ impl BoxWorld {
     pub fn apply_impulses(&mut self, impulses: &[(usize, Vec3)]) -> bool {
         let mut next = std::mem::take(&mut self.scratch_bodies);
         next.clear();
+        if next.try_reserve(self.bodies.len()).is_err() {
+            self.scratch_bodies = next;
+            return false;
+        }
         next.extend_from_slice(&self.bodies);
         for &(index, impulse) in impulses {
             let Some(body) = next.get_mut(index) else {
@@ -328,6 +332,12 @@ impl BoxWorld {
         let mut next = std::mem::take(&mut self.scratch_bodies);
         let mut intervals = std::mem::take(&mut self.intervals);
         next.clear();
+        intervals.clear();
+        if next.try_reserve(self.bodies.len()).is_err() || intervals.try_reserve(self.bodies.len()).is_err() {
+            self.scratch_bodies = next;
+            self.intervals = intervals;
+            return false;
+        }
         next.extend_from_slice(&self.bodies);
         for (index, body) in next.iter_mut().enumerate() {
             if body.inverse_mass > 0. {

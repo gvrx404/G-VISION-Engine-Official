@@ -10,6 +10,8 @@ pub enum TransientError {
     InvalidSize,
     #[error("compiled graph contains an invalid slot")]
     InvalidSlot,
+    #[error("unable to allocate transient buffer metadata")]
+    AllocationFailed,
     #[error("transient buffers require {required} bytes, exceeding budget {budget}")]
     BudgetExceeded { required: u64, budget: u64 },
 }
@@ -56,7 +58,8 @@ impl TransientBuffers {
     ) -> Result<(), TransientError> {
         // Reject overlapping slot ownership before allocating or changing the pool.
         graph.alias_handoffs().map_err(|_| TransientError::InvalidSlot)?;
-        let mut descriptors = Vec::with_capacity(graph.slots.len());
+        let mut descriptors = Vec::new();
+        descriptors.try_reserve_exact(graph.slots.len()).map_err(|_| TransientError::AllocationFailed)?;
         for &desc in &graph.slots {
             let usage = *classes.get(desc.class as usize).ok_or(TransientError::InvalidClass)?;
             if usage.is_empty() || usage.intersects(BufferUsages::MAP_READ | BufferUsages::MAP_WRITE) {
@@ -73,29 +76,30 @@ impl TransientBuffers {
             }
             descriptors.push((desc, usage));
         }
-        let resource_slots: Vec<_> = graph.lifetimes.iter().map(|life| life.as_ref().and_then(|l| l.slot)).collect();
+        let mut resource_slots = Vec::new();
+        resource_slots.try_reserve_exact(graph.lifetimes.len()).map_err(|_| TransientError::AllocationFailed)?;
+        resource_slots.extend(graph.lifetimes.iter().map(|life| life.as_ref().and_then(|l| l.slot)));
         if resource_slots.iter().flatten().any(|&slot| slot >= descriptors.len()) {
             return Err(TransientError::InvalidSlot);
         }
         if self.descriptors != descriptors || self.device.as_ref() != Some(device) {
             let same_device = self.device.as_ref() == Some(device);
-            let buffers = descriptors
-                .iter()
-                .enumerate()
-                .map(|(slot, (desc, usage))| {
-                    if same_device && self.descriptors.get(slot) == Some(&(*desc, *usage)) {
-                        if let Some(buffer) = self.buffers.get(slot) {
-                            return buffer.clone();
-                        }
+            let mut buffers = Vec::new();
+            buffers.try_reserve_exact(descriptors.len()).map_err(|_| TransientError::AllocationFailed)?;
+            for (slot, (desc, usage)) in descriptors.iter().enumerate() {
+                if same_device && self.descriptors.get(slot) == Some(&(*desc, *usage)) {
+                    if let Some(buffer) = self.buffers.get(slot) {
+                        buffers.push(buffer.clone());
+                        continue;
                     }
-                    device.create_buffer(&BufferDescriptor {
-                        label: Some("frame graph transient buffer"),
-                        size: (desc.bytes + 3) & !3,
-                        usage: *usage,
-                        mapped_at_creation: false,
-                    })
-                })
-                .collect();
+                }
+                buffers.push(device.create_buffer(&BufferDescriptor {
+                    label: Some("frame graph transient buffer"),
+                    size: (desc.bytes + 3) & !3,
+                    usage: *usage,
+                    mapped_at_creation: false,
+                }));
+            }
             self.buffers = buffers;
             self.descriptors = descriptors;
             self.device = Some(device.clone());

@@ -47,6 +47,7 @@ pub struct AsyncWorldPhysics {
     done: Sender<Completion>,
     completions: Receiver<Completion>,
     ready: VecDeque<Completion>,
+    deferred: VecDeque<Completion>,
     queued: BTreeMap<Key, u64>,
     latest: HashMap<Key, Revision>,
     installed_current: HashSet<Key>,
@@ -81,6 +82,7 @@ impl AsyncWorldPhysics {
             done,
             completions,
             ready: VecDeque::new(),
+            deferred: VecDeque::new(),
             queued: BTreeMap::new(),
             latest: HashMap::new(),
             installed_current: HashSet::new(),
@@ -181,10 +183,10 @@ impl AsyncWorldPhysics {
         camera_region: RegionId,
         completion_time: Duration,
     ) -> AsyncPhysicsUpdates {
-        let loaded: Vec<_> = changes.loaded.iter().chain(edited).copied().collect();
-        self.update_source(
+        self.update_source_with_edits(
             physics,
-            &loaded,
+            &changes.loaded,
+            edited,
             &changes.unloaded,
             submit_budget,
             completion_budget,
@@ -205,10 +207,10 @@ impl AsyncWorldPhysics {
         completion_budget: usize,
         camera_region: Option<RegionId>,
     ) -> AsyncPhysicsUpdates {
-        let loaded: Vec<_> = changes.loaded.iter().chain(edited).copied().collect();
-        self.update_source(
+        self.update_source_with_edits(
             physics,
-            &loaded,
+            &changes.loaded,
+            edited,
             &changes.unloaded,
             submit_budget,
             completion_budget,
@@ -327,6 +329,32 @@ impl AsyncWorldPhysics {
         completion_time: Option<Duration>,
         region_at: impl Fn(RegionId) -> Option<&'a TerrainRegion>,
     ) -> AsyncPhysicsUpdates {
+        self.update_source_with_edits(
+            physics,
+            loaded,
+            &[],
+            unloaded,
+            submit_budget,
+            completion_budget,
+            camera_region,
+            completion_time,
+            region_at,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn update_source_with_edits<'a>(
+        &mut self,
+        physics: &mut Physics,
+        loaded: &[RegionId],
+        edited: &[RegionId],
+        unloaded: &[RegionId],
+        submit_budget: usize,
+        completion_budget: usize,
+        camera_region: Option<RegionId>,
+        completion_time: Option<Duration>,
+        region_at: impl Fn(RegionId) -> Option<&'a TerrainRegion>,
+    ) -> AsyncPhysicsUpdates {
         self.partition_snapshot = None;
         for &id in unloaded {
             let key = (id.0.x, id.0.y);
@@ -339,7 +367,7 @@ impl AsyncWorldPhysics {
             }
             self.colliders.unload(physics, id);
         }
-        for id in loaded {
+        for &id in loaded.iter().chain(edited) {
             let key = (id.0.x, id.0.y);
             self.known_regions.insert(key);
             self.queue_revision(key);
@@ -350,7 +378,7 @@ impl AsyncWorldPhysics {
             self.ready.push_back(done);
         }
         let completion_start = Instant::now();
-        let mut deferred = Vec::new();
+        self.deferred.clear();
         for _ in 0..completion_budget.min(self.ready.len()) {
             if completion_time.is_some_and(|limit| completion_start.elapsed() >= limit) {
                 break;
@@ -365,7 +393,7 @@ impl AsyncWorldPhysics {
             if done.collider.as_ref().is_some_and(PreparedCollider::needs_body) && count >= capacity {
                 // Keep it out of this pass so nearby blocked work cannot starve
                 // other completions that need no body slot.
-                deferred.push(done);
+                self.deferred.push_back(done);
                 stats.deferred += 1;
                 continue;
             }
@@ -382,7 +410,7 @@ impl AsyncWorldPhysics {
                 stats.failed += 1;
             }
         }
-        self.ready.extend(deferred);
+        self.ready.append(&mut self.deferred);
         for _ in 0..submit_budget.min(self.capacity - self.outstanding) {
             let Some((key, revision)) = self.next_queued(camera_region) else { break };
             let Some(region) = region_at(region_id(key)) else {

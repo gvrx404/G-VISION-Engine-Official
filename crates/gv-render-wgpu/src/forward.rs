@@ -4125,7 +4125,18 @@ impl<'a> Frame<'a> {
         if self.encoder.is_some() {
             return Err(GpuError::Frame("frame already started"));
         }
-        let mut meshes: Vec<_> = meshes.into_iter().collect();
+        let meshes = meshes.into_iter();
+        let mut prepared = Vec::new();
+        prepared
+            .try_reserve(meshes.size_hint().0)
+            .map_err(|_| GpuError::Frame("unable to allocate foliage draw list"))?;
+        for mesh in meshes {
+            if prepared.len() == prepared.capacity() {
+                prepared.try_reserve(1).map_err(|_| GpuError::Frame("unable to grow foliage draw list"))?;
+            }
+            prepared.push(mesh);
+        }
+        let mut meshes = prepared;
         if meshes.iter().any(|mesh| mesh.geometry_formats() != (HDR, DEPTH)) {
             return Err(GpuError::Frame("incompatible foliage attachment formats"));
         }

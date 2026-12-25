@@ -39,8 +39,10 @@ pub fn list_skin_animations_file(path: &std::path::Path, skin_index: usize) -> R
 
 fn skin_animations(document: &gltf::Document, skin_index: usize) -> Result<Vec<SkinAnimationInfo>, String> {
     let skin = document.skins().nth(skin_index).ok_or("Unknown glTF skin")?;
-    let mut relevant: HashSet<usize> = skin.joints().map(|n| n.index()).collect();
-    let mut parents = vec![None; document.nodes().len()];
+    let node_count = document.nodes().len();
+    let mut parents = Vec::new();
+    parents.try_reserve_exact(node_count).map_err(|_| "Unable to allocate glTF animation parent table")?;
+    parents.resize(node_count, None);
     for node in document.nodes() {
         for child in node.children() {
             if parents[child.index()].replace(node.index()).is_some() {
@@ -48,24 +50,35 @@ fn skin_animations(document: &gltf::Document, skin_index: usize) -> Result<Vec<S
             }
         }
     }
-    for joint in relevant.clone() {
-        let mut visited = HashSet::from([joint]);
-        let mut parent = parents[joint];
+    let mut relevant = Vec::new();
+    relevant.try_reserve_exact(node_count).map_err(|_| "Unable to allocate glTF animation relevance table")?;
+    relevant.resize(node_count, false);
+    for joint in skin.joints() {
+        let mut parent = Some(joint.index());
+        let mut steps = 0;
         while let Some(node) = parent {
-            if !visited.insert(node) {
+            steps += 1;
+            if steps > node_count {
                 return Err("glTF node cycle".into());
             }
-            relevant.insert(node);
+            relevant[node] = true;
             parent = parents[node];
         }
     }
+    let source_animations = document.animations();
     let mut animations = Vec::new();
-    for animation in document.animations() {
+    animations
+        .try_reserve(source_animations.size_hint().0.min(4096))
+        .map_err(|_| "Unable to allocate glTF animation metadata")?;
+    for animation in source_animations {
         let relevant_channels =
-            animation.channels().filter(|channel| relevant.contains(&channel.target().node().index())).count();
+            animation.channels().filter(|channel| relevant[channel.target().node().index()]).count();
         if relevant_channels > 0 {
             if animations.len() >= 4096 {
                 return Err("Skin exceeds the 4096 animation metadata limit".into());
+            }
+            if animations.len() == animations.capacity() {
+                animations.try_reserve(1).map_err(|_| "Unable to grow glTF animation metadata")?;
             }
             animations.push(SkinAnimationInfo {
                 source_index: animation.index(),
@@ -196,7 +209,9 @@ fn import_primitive_clips(
         if indices.len() > 128 {
             return Err("Skin exceeds the 128 clip import limit".into());
         }
-        let selected: HashSet<_> = indices.iter().copied().collect();
+        let mut selected = HashSet::new();
+        selected.try_reserve(indices.len()).map_err(|_| "Unable to allocate glTF animation selection")?;
+        selected.extend(indices.iter().copied());
         if selected.len() != indices.len()
             || selected.iter().any(|index| !animations.iter().any(|info| info.source_index == *index))
         {
@@ -208,7 +223,8 @@ fn import_primitive_clips(
         return Err("Skin exceeds the 128 clip import limit".into());
     }
     let geometry = crate::gltf_skeleton::import_skinned_primitive(source, mesh_index, primitive_index, skin_index)?;
-    let mut clips = Vec::with_capacity(animations.len());
+    let mut clips = Vec::new();
+    clips.try_reserve_exact(animations.len()).map_err(|_| "Unable to allocate imported animation clips")?;
     for info in animations {
         let source_index = info.source_index;
         let name = info.name;
@@ -230,6 +246,26 @@ struct Channels {
 
 type AnimationValues = (Option<Vec<(f32, Vec4)>>, Option<Vec<CubicKey>>);
 
+fn collect_animation_values<T>(
+    values: impl IntoIterator<Item = T>,
+    expected: usize,
+    label: &'static str,
+) -> Result<Vec<T>, String> {
+    let mut values = values.into_iter();
+    let mut collected = Vec::new();
+    collected.try_reserve_exact(expected).map_err(|_| label)?;
+    for value in values.by_ref() {
+        if collected.len() == collected.capacity() {
+            collected.try_reserve(1).map_err(|_| label)?;
+        }
+        collected.push(value);
+    }
+    if collected.len() != expected {
+        return Err("glTF animation accessor count mismatch".into());
+    }
+    Ok(collected)
+}
+
 fn unpack_values(times: &[f32], values: Vec<Vec4>, cubic: bool) -> Result<AnimationValues, String> {
     if values.iter().any(|v| !v.is_finite()) {
         return Err("Non-finite animation values".into());
@@ -238,17 +274,25 @@ fn unpack_values(times: &[f32], values: Vec<Vec4>, cubic: bool) -> Result<Animat
         if values.len() != times.len().checked_mul(3).ok_or("Animation count overflow")? {
             return Err("Invalid cubic animation values".into());
         }
-        let keys: Vec<_> = times
-            .iter()
-            .zip(values.as_chunks::<3>().0)
-            .map(|(&time, v)| CubicKey { time, incoming: v[0], value: v[1], outgoing: v[2] })
-            .collect();
+        let mut keys = Vec::new();
+        keys.try_reserve_exact(times.len()).map_err(|_| "Unable to allocate cubic animation keys")?;
+        keys.extend(times.iter().zip(values.as_chunks::<3>().0).map(|(&time, v)| CubicKey {
+            time,
+            incoming: v[0],
+            value: v[1],
+            outgoing: v[2],
+        }));
         Ok((None, Some(keys)))
     } else {
         if values.len() != times.len() {
             return Err("Invalid animation values".into());
         }
-        Ok((Some(times.iter().copied().zip(values).collect()), None))
+        let keys = collect_animation_values(
+            times.iter().copied().zip(values),
+            times.len(),
+            "Unable to allocate linear animation keys",
+        )?;
+        Ok((Some(keys), None))
     }
 }
 
@@ -309,18 +353,23 @@ pub fn cook_bound_clips(
     if animation_indices.is_empty() || animation_indices.len() > 128 {
         return Err("Select between 1 and 128 animations".into());
     }
-    let unique: HashSet<_> = animation_indices.iter().copied().collect();
+    let mut unique = HashSet::new();
+    unique.try_reserve(animation_indices.len()).map_err(|_| "Unable to allocate animation selection")?;
+    unique.extend(animation_indices.iter().copied());
     if unique.len() != animation_indices.len() {
         return Err("Duplicate animation selection".into());
     }
     let (document, buffers) = load_document(source)?;
-    let available: HashMap<_, _> =
-        skin_animations(&document, skin_index)?.into_iter().map(|info| (info.source_index, info.name)).collect();
+    let skin_animations = skin_animations(&document, skin_index)?;
+    let mut available = HashMap::new();
+    available.try_reserve(skin_animations.len()).map_err(|_| "Unable to allocate animation lookup")?;
+    available.extend(skin_animations.into_iter().map(|info| (info.source_index, info.name)));
     if animation_indices.iter().any(|index| !available.contains_key(index)) {
         return Err("Unknown or unrelated animation selection".into());
     }
     let imported = import_skin(source, skin_index)?;
-    let mut result = Vec::with_capacity(animation_indices.len());
+    let mut result = Vec::new();
+    result.try_reserve_exact(animation_indices.len()).map_err(|_| "Unable to allocate cooked animation clips")?;
     for &source_index in animation_indices {
         let clip = import_clip_loaded(&document, &buffers, &imported, skin_index, source_index)
             .map_err(|e| format!("Animation {source_index}: {e}"))?;
@@ -391,10 +440,27 @@ fn import_clip_loaded(
     animation_index: usize,
 ) -> Result<AnimationClip, String> {
     let skin = document.skins().nth(skin_index).ok_or("Unknown glTF skin")?;
-    let slots: HashMap<_, _> =
-        skin.joints().enumerate().map(|(slot, node)| (node.index(), imported.joint_remap[slot])).collect();
-    let nodes: Vec<_> = document.nodes().collect();
-    let mut parents = vec![None; nodes.len()];
+    let joint_nodes = skin.joints();
+    let mut slots = HashMap::new();
+    slots.try_reserve(joint_nodes.size_hint().0).map_err(|_| "Unable to allocate glTF animation joint lookup")?;
+    for (slot, node) in joint_nodes.enumerate() {
+        if slots.len() == slots.capacity() {
+            slots.try_reserve(1).map_err(|_| "Unable to grow glTF animation joint lookup")?;
+        }
+        slots.insert(node.index(), imported.joint_remap[slot]);
+    }
+    let source_nodes = document.nodes();
+    let mut nodes = Vec::new();
+    nodes.try_reserve(source_nodes.size_hint().0).map_err(|_| "Unable to allocate glTF animation node table")?;
+    for node in source_nodes {
+        if nodes.len() == nodes.capacity() {
+            nodes.try_reserve(1).map_err(|_| "Unable to grow glTF animation node table")?;
+        }
+        nodes.push(node);
+    }
+    let mut parents = Vec::new();
+    parents.try_reserve_exact(nodes.len()).map_err(|_| "Unable to allocate glTF animation parent table")?;
+    parents.resize(nodes.len(), None);
     for node in &nodes {
         for child in node.children() {
             if parents[child.index()].replace(node.index()).is_some() {
@@ -402,26 +468,31 @@ fn import_clip_loaded(
             }
         }
     }
-    let mut ancestors = HashSet::new();
+    let mut ancestors = Vec::new();
+    ancestors.try_reserve_exact(nodes.len()).map_err(|_| "Unable to allocate glTF animation ancestor table")?;
+    ancestors.resize(nodes.len(), false);
     for &node in slots.keys() {
-        let mut seen = HashSet::from([node]);
         let mut parent = parents[node];
+        let mut steps = 0;
         while let Some(index) = parent {
-            if !seen.insert(index) {
+            steps += 1;
+            if steps > nodes.len() {
                 return Err("glTF node cycle".into());
             }
-            ancestors.insert(index);
+            ancestors[index] = true;
             parent = parents[index];
         }
     }
     let animation = document.animations().nth(animation_index).ok_or("Unknown glTF animation")?;
-    let mut channels: Vec<_> = (0..slots.len()).map(|_| Channels::default()).collect();
+    let mut channels = Vec::new();
+    channels.try_reserve_exact(slots.len()).map_err(|_| "Unable to allocate glTF animation channels")?;
+    channels.extend((0..slots.len()).map(|_| Channels::default()));
     let mut total_keys = 0usize;
     let mut duration = 0f32;
     for channel in animation.channels() {
         let node = channel.target().node().index();
         let Some(&joint) = slots.get(&node) else {
-            if ancestors.contains(&node) {
+            if ancestors[node] {
                 return Err("Animated non-joint ancestors are unsupported".into());
             }
             continue;
@@ -434,18 +505,20 @@ fn import_clip_loaded(
         let cubic = sampler.interpolation() == Interpolation::CubicSpline;
         let input = sampler.input();
         let output = sampler.output();
+        let input_count = input.count();
+        let output_count = output.count();
         use gltf::accessor::{DataType, Dimensions};
         if input.data_type() != DataType::F32
             || input.dimensions() != Dimensions::Scalar
             || input.normalized()
-            || input.count() == 0
-            || input.count().checked_mul(if cubic { 3 } else { 1 }) != Some(output.count())
+            || input_count == 0
+            || input_count.checked_mul(if cubic { 3 } else { 1 }) != Some(output_count)
             || output.data_type() != DataType::F32
             || output.normalized()
         {
             return Err("Invalid glTF animation accessor".into());
         }
-        total_keys = total_keys.checked_add(input.count()).ok_or("Animation key count overflow")?;
+        total_keys = total_keys.checked_add(input_count).ok_or("Animation key count overflow")?;
         if total_keys > 1_000_000 {
             return Err("Animation exceeds key limit".into());
         }
@@ -457,7 +530,11 @@ fn import_clip_loaded(
         validate_accessor(input, 4, buffers)?;
         validate_accessor(output, width, buffers)?;
         let reader = channel.reader(|buffer| buffers.get(buffer.index()).map(Vec::as_slice));
-        let times: Vec<_> = reader.read_inputs().ok_or("Unreadable animation times")?.collect();
+        let times = collect_animation_values(
+            reader.read_inputs().ok_or("Unreadable animation times")?,
+            input_count,
+            "Unable to allocate glTF animation times",
+        )?;
         if times.is_empty() || times.iter().any(|t| !t.is_finite() || *t < 0.) || times.windows(2).any(|w| w[0] >= w[1])
         {
             return Err("Invalid animation times".into());
@@ -482,7 +559,11 @@ fn import_clip_loaded(
                 if duplicate {
                     return Err("Duplicate animation channel".into());
                 }
-                let values = values.map(|v| Vec3::from_array(v).extend(0.)).collect();
+                let values = collect_animation_values(
+                    values.map(|v| Vec3::from_array(v).extend(0.)),
+                    output_count,
+                    "Unable to allocate glTF animation vector values",
+                )?;
                 let (values, curve) = unpack_values(&times, values, cubic)?;
                 if values.as_ref().is_some_and(|values| {
                     values.iter().any(|(_, value)| !is_translation && value.truncate().min_element() <= 0.)
@@ -492,7 +573,15 @@ fn import_clip_loaded(
                     return Err("Invalid animation vector values".into());
                 }
                 let dest = if is_translation { &mut track.translation } else { &mut track.scale };
-                *dest = values.map(|values| values.into_iter().map(|(t, v)| (t, v.truncate())).collect());
+                *dest = if let Some(values) = values {
+                    Some(collect_animation_values(
+                        values.into_iter().map(|(t, v)| (t, v.truncate())),
+                        times.len(),
+                        "Unable to allocate glTF animation vector keys",
+                    )?)
+                } else {
+                    None
+                };
                 if is_translation {
                     track.cubic.translation = curve;
                 } else {
@@ -503,7 +592,11 @@ fn import_clip_loaded(
                 if track.rotation.is_some() || track.cubic.rotation.is_some() {
                     return Err("Duplicate animation rotation".into());
                 }
-                let values = values.into_f32().map(Vec4::from_array).collect();
+                let values = collect_animation_values(
+                    values.into_f32().map(Vec4::from_array),
+                    output_count,
+                    "Unable to allocate glTF animation rotation values",
+                )?;
                 let (values, curve) = unpack_values(&times, values, cubic)?;
                 if values.as_ref().is_some_and(|values| {
                     values.iter().any(|(_, value)| !Quat::from_array(value.to_array()).is_normalized())
@@ -513,8 +606,15 @@ fn import_clip_loaded(
                 {
                     return Err("Invalid animation rotations".into());
                 }
-                track.rotation =
-                    values.map(|values| values.into_iter().map(|(t, v)| (t, Quat::from_array(v.to_array()))).collect());
+                track.rotation = if let Some(values) = values {
+                    Some(collect_animation_values(
+                        values.into_iter().map(|(t, v)| (t, Quat::from_array(v.to_array()))),
+                        times.len(),
+                        "Unable to allocate glTF animation rotation keys",
+                    )?)
+                } else {
+                    None
+                };
                 track.cubic.rotation = curve;
             }
             ReadOutputs::MorphTargetWeights(_) => return Err("Morph animation is unsupported".into()),
@@ -523,11 +623,26 @@ fn import_clip_loaded(
     if duration <= 0. {
         return Err("Animation has no positive duration for this skin".into());
     }
-    let mut tracks = Vec::with_capacity(channels.len());
-    let mut steps = Vec::with_capacity(channels.len());
-    let mut cubic = Vec::with_capacity(channels.len());
+    let mut tracks = Vec::new();
+    tracks.try_reserve_exact(channels.len()).map_err(|_| "Unable to allocate animation tracks")?;
+    let mut steps = Vec::new();
+    steps.try_reserve_exact(channels.len()).map_err(|_| "Unable to allocate animation step flags")?;
+    let mut cubic = Vec::new();
+    cubic.try_reserve_exact(channels.len()).map_err(|_| "Unable to allocate cubic animation tracks")?;
     for (joint, channel) in imported.skeleton.joints().iter().zip(channels) {
+        let time_count = [
+            channel.translation.as_ref().map_or(0, Vec::len),
+            channel.cubic.translation.as_ref().map_or(0, Vec::len),
+            channel.rotation.as_ref().map_or(0, Vec::len),
+            channel.cubic.rotation.as_ref().map_or(0, Vec::len),
+            channel.scale.as_ref().map_or(0, Vec::len),
+            channel.cubic.scale.as_ref().map_or(0, Vec::len),
+        ]
+        .into_iter()
+        .try_fold(0usize, usize::checked_add)
+        .ok_or("Animation time count overflow")?;
         let mut times = Vec::new();
+        times.try_reserve_exact(time_count).map_err(|_| "Unable to allocate animation sample times")?;
         if let Some(keys) = &channel.translation {
             times.extend(keys.iter().map(|k| k.0));
         }
@@ -548,9 +663,9 @@ fn import_clip_loaded(
         }
         times.sort_by(f32::total_cmp);
         times.dedup();
-        let keys = times
-            .into_iter()
-            .map(|time| {
+        let key_count = times.len();
+        let keys = collect_animation_values(
+            times.into_iter().map(|time| {
                 let mut local: Transform = joint.rest;
                 if let Some(keys) = &channel.translation {
                     local.translation = sample(keys, time, channel.steps[0], |a, b, t| a.lerp(b, t));
@@ -564,8 +679,10 @@ fn import_clip_loaded(
                     });
                 }
                 Keyframe { time, local }
-            })
-            .collect();
+            }),
+            key_count,
+            "Unable to allocate sampled animation keys",
+        )?;
         tracks.push(keys);
         steps.push(channel.steps);
         cubic.push(channel.cubic);

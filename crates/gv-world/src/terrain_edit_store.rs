@@ -94,6 +94,7 @@ impl TerrainEditStore {
             if parts.next().is_some() || self.path(id) != path {
                 return Err(invalid("invalid region filename"));
             }
+            regions.try_reserve(1).map_err(io::Error::other)?;
             regions.push(id);
         }
         regions.sort_unstable_by_key(|id| (id.0.x, id.0.y));

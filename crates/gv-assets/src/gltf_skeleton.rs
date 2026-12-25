@@ -59,7 +59,9 @@ impl JointImportance {
     /// Fraction of total vertex weight attached to retained source joints.
     /// This measures weight coverage, with no estimate of deformation error.
     pub fn retained_fraction(&self, retained: &[usize]) -> Result<f64, gv_animation::AnimationError> {
-        let mut seen = vec![false; self.scores.len()];
+        let mut seen = Vec::new();
+        seen.try_reserve_exact(self.scores.len()).map_err(|_| gv_animation::AnimationError::JointCount)?;
+        seen.resize(self.scores.len(), false);
         let mut kept = 0.;
         for &index in retained {
             let score = *self.scores.get(index).ok_or(gv_animation::AnimationError::JointCount)?;
@@ -80,9 +82,12 @@ impl JointImportance {
         if budget == 0 || budget > joints.len() || required.iter().any(|&i| i >= joints.len()) {
             return Err(AnimationError::JointCount);
         }
-        let mut kept = vec![false; joints.len()];
+        let mut kept = Vec::new();
+        kept.try_reserve_exact(joints.len()).map_err(|_| AnimationError::JointCount)?;
+        kept.resize(joints.len(), false);
         let mut count = 0;
         let mut chain = Vec::new();
+        chain.try_reserve_exact(joints.len()).map_err(|_| AnimationError::JointCount)?;
         let mut retain = |index: usize, required: bool| -> Result<(), AnimationError> {
             chain.clear();
             let mut cursor = Some(index);
@@ -110,12 +115,17 @@ impl JointImportance {
         for &i in required {
             retain(i, true)?;
         }
-        let mut candidates: Vec<_> = (0..joints.len()).filter(|&i| self.scores[i] > 0.).collect();
+        let mut candidates = Vec::new();
+        candidates.try_reserve_exact(joints.len()).map_err(|_| AnimationError::JointCount)?;
+        candidates.extend((0..joints.len()).filter(|&i| self.scores[i] > 0.));
         candidates.sort_by(|&a, &b| self.scores[b].total_cmp(&self.scores[a]).then(a.cmp(&b)));
         for i in candidates {
             retain(i, false)?;
         }
-        Ok(kept.into_iter().enumerate().filter_map(|(i, keep)| keep.then_some(i)).collect())
+        let mut selected = Vec::new();
+        selected.try_reserve_exact(count).map_err(|_| AnimationError::JointCount)?;
+        selected.extend(kept.into_iter().enumerate().filter_map(|(i, keep)| keep.then_some(i)));
+        Ok(selected)
     }
 }
 
@@ -124,7 +134,9 @@ impl ImportedPrimitiveSkin {
     pub fn joint_importance(&self) -> Result<JointImportance, gv_animation::AnimationError> {
         use gv_animation::AnimationError;
         let joints = self.skeleton.skeleton.joints();
-        let mut importance = vec![0f64; joints.len()];
+        let mut importance = Vec::new();
+        importance.try_reserve_exact(joints.len()).map_err(|_| gv_animation::AnimationError::JointCount)?;
+        importance.resize(joints.len(), 0f64);
         for influence in &self.influences {
             for (&joint, &weight) in influence.joints.iter().zip(&influence.weights) {
                 if !weight.is_finite() || weight < 0. {
@@ -136,7 +148,10 @@ impl ImportedPrimitiveSkin {
                 }
             }
         }
-        Ok(JointImportance { scores: importance, parents: joints.iter().map(|j| j.parent).collect() })
+        let mut parents = Vec::new();
+        parents.try_reserve_exact(joints.len()).map_err(|_| gv_animation::AnimationError::JointCount)?;
+        parents.extend(joints.iter().map(|joint| joint.parent));
+        Ok(JointImportance { scores: importance, parents })
     }
 
     /// Suggest a joint selection using total vertex influence.
@@ -306,7 +321,9 @@ impl ImportedSkinnedGeometry {
         clip: &gv_animation::AnimationClip,
         times: &[f32],
     ) -> Result<ClipLodError, gv_animation::AnimationError> {
-        let positions: Vec<_> = self.mesh.vertices.iter().map(|v| v.position).collect();
+        let mut positions = Vec::new();
+        positions.try_reserve_exact(self.mesh.vertices.len()).map_err(|_| gv_animation::AnimationError::Clip)?;
+        positions.extend(self.mesh.vertices.iter().map(|vertex| vertex.position));
         self.skin.measure_clip_lod_error(layout, clip, times, &positions)
     }
 
@@ -422,7 +439,7 @@ pub fn import_skin(source: &[u8], skin_index: usize) -> Result<ImportedSkeleton,
     let skin = document.skins().nth(skin_index).ok_or("Unknown glTF skin")?;
     let joint_nodes = skin.joints();
     let mut nodes = Vec::new();
-    nodes.try_reserve_exact(4096).map_err(|_| "Unable to allocate glTF joints")?;
+    nodes.try_reserve_exact(joint_nodes.size_hint().0.min(4096)).map_err(|_| "Unable to allocate glTF joints")?;
     for joint in joint_nodes {
         if nodes.len() == 4096 {
             return Err("Invalid glTF joint count".into());

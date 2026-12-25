@@ -45,6 +45,18 @@ impl EntityRecord {
         let translation = (self.position - origin).as_vec3();
         translation.is_finite().then_some(Transform { translation, rotation: self.rotation, scale: self.scale })
     }
+
+    fn try_clone_record(&self) -> Option<Self> {
+        let mesh = if let Some(name) = &self.mesh {
+            let mut copy = String::new();
+            copy.try_reserve_exact(name.len()).ok()?;
+            copy.push_str(name);
+            Some(copy)
+        } else {
+            None
+        };
+        Some(Self { id: self.id, position: self.position, rotation: self.rotation, scale: self.scale, mesh })
+    }
 }
 
 /// Encode a batch with unique world IDs. Positions use world-space f64 meters.
@@ -53,10 +65,15 @@ pub fn encode(records: &[EntityRecord]) -> Option<Vec<u8>> {
         return None;
     }
     let mut ids = HashSet::new();
+    ids.try_reserve(records.len()).ok()?;
     if records.iter().any(|r| !r.valid() || !ids.insert(r.id)) {
         return None;
     }
+    let size = records.iter().try_fold(8usize, |size, record| {
+        size.checked_add(61)?.checked_add(record.mesh.as_ref().map_or(0, String::len))
+    })?;
     let mut out = Vec::new();
+    out.try_reserve_exact(size).ok()?;
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&(records.len() as u32).to_le_bytes());
     for r in records {
@@ -85,8 +102,10 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<EntityRecord>> {
     if count > MAX_RECORDS || count > bytes.len() / 61 {
         return None;
     }
-    let mut records = Vec::with_capacity(count);
+    let mut records = Vec::new();
+    records.try_reserve_exact(count).ok()?;
     let mut ids = HashSet::new();
+    ids.try_reserve(count).ok()?;
     for _ in 0..count {
         let id = u64::from_le_bytes(take(&mut bytes)?);
         let mut pos = [0.; 3];
@@ -104,7 +123,15 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<EntityRecord>> {
         let len = usize::from(take::<1>(&mut bytes)?[0]);
         let (name, tail) = bytes.split_at_checked(len)?;
         bytes = tail;
-        let mesh = if len == 0 { None } else { Some(std::str::from_utf8(name).ok()?.to_owned()) };
+        let mesh = if len == 0 {
+            None
+        } else {
+            let name = std::str::from_utf8(name).ok()?;
+            let mut owned = String::new();
+            owned.try_reserve_exact(name.len()).ok()?;
+            owned.push_str(name);
+            Some(owned)
+        };
         let record = EntityRecord {
             id,
             position: DVec3::from_array(pos),
@@ -154,11 +181,20 @@ impl PartitionEntities {
     /// Returns `None` when an override ID is absent from the supplied batch or
     /// the merged records are invalid.
     pub fn encode_batch_with_overrides(&self, asset: &str, records: &[EntityRecord]) -> Option<Vec<u8>> {
-        let mut merged = records.to_vec();
-        let positions: HashMap<_, _> = merged.iter().enumerate().map(|(index, record)| (record.id, index)).collect();
+        if records.len() > MAX_RECORDS {
+            return None;
+        }
+        let mut merged = Vec::new();
+        merged.try_reserve_exact(records.len()).ok()?;
+        for record in records {
+            merged.push(record.try_clone_record()?);
+        }
+        let mut positions = HashMap::new();
+        positions.try_reserve(merged.len()).ok()?;
+        positions.extend(merged.iter().enumerate().map(|(index, record)| (record.id, index)));
         for edit in self.overrides.values().filter(|edit| edit.asset == asset) {
             let index = positions.get(&edit.record.id).copied()?;
-            merged[index] = edit.record.clone();
+            merged[index] = edit.record.try_clone_record()?;
         }
         encode(&merged)
     }

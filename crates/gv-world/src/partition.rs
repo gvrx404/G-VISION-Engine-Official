@@ -187,7 +187,14 @@ impl WorldPartition {
             return None;
         }
         let center = self.cell_at(xz)?;
-        let previous_set = (previous.len() > 16).then(|| previous.iter().copied().collect::<HashSet<_>>());
+        let previous_set = if previous.len() > 16 {
+            let mut selected = HashSet::new();
+            selected.try_reserve(previous.len()).ok()?;
+            selected.extend(previous.iter().copied());
+            Some(selected)
+        } else {
+            None
+        };
         let was_selected = |cell: &Cell| {
             previous_set.as_ref().map_or_else(|| previous.contains(cell), |selected| selected.contains(cell))
         };
@@ -200,14 +207,14 @@ impl WorldPartition {
         let load_width = u64::from(load_radius).saturating_mul(2).saturating_add(1);
         let load_area = load_width.saturating_mul(load_width).min(self.cells.len() as u64) as usize;
         let capacity = load_area.saturating_add(previous.len()).min(self.cells.len());
-        let mut cells = Vec::with_capacity(capacity);
+        let mut cells = Vec::new();
+        cells.try_reserve_exact(capacity).ok()?;
         let mut consider = |cell: Cell| {
             let dx = (i64::from(cell.x) - i64::from(center.x)).abs();
             let dz = (i64::from(cell.z) - i64::from(center.z)).abs();
             let distance = dx.max(dz);
             if distance <= i64::from(load_radius) || (distance <= i64::from(keep_radius) && was_selected(&cell)) {
-                let squared = i128::from(dx).pow(2) + i128::from(dz).pow(2);
-                cells.push((squared, cell));
+                cells.push(cell);
             }
         };
         if x_span <= 64 {
@@ -228,8 +235,12 @@ impl WorldPartition {
             }
         }
         drop(consider);
-        cells.sort_unstable();
-        Some(cells.into_iter().map(|(_, cell)| cell).collect())
+        cells.sort_unstable_by_key(|cell| {
+            let dx = i128::from(cell.x) - i128::from(center.x);
+            let dz = i128::from(cell.z) - i128::from(center.z);
+            (dx * dx + dz * dz, *cell)
+        });
+        Some(cells)
     }
 
     /// Select current cells first, then cells around a predicted camera position.
@@ -405,7 +416,8 @@ impl WorldPartition {
         if count > MAX_CELLS || count > reader.0.len() / 16 {
             return None;
         }
-        let mut entries = Vec::with_capacity(count);
+        let mut entries = Vec::new();
+        entries.try_reserve_exact(count).ok()?;
         let mut total_items = 0usize;
         for _ in 0..count {
             let cell = reader.cell()?;
@@ -419,17 +431,22 @@ impl WorldPartition {
                 return None;
             }
             let mut dependencies = Vec::new();
+            dependencies.try_reserve_exact(deps).ok()?;
             for _ in 0..deps {
                 dependencies.push(reader.cell()?);
             }
             let mut names = Vec::new();
+            names.try_reserve_exact(assets).ok()?;
             for _ in 0..assets {
                 let len = usize::from(*reader.take(1)?.first()?);
                 let name = std::str::from_utf8(reader.take(len)?).ok()?;
                 if !valid_name(name) {
                     return None;
                 }
-                names.push(name.to_owned());
+                let mut owned = String::new();
+                owned.try_reserve_exact(name.len()).ok()?;
+                owned.push_str(name);
+                names.push(owned);
             }
             entries.push((cell, CellManifest { dependencies, assets: names }));
         }

@@ -108,8 +108,8 @@ impl AssetCache {
         if ids.iter().any(|id| !self.entries.contains_key(id)) {
             return None;
         }
+        output.try_reserve(ids.len().saturating_sub(output.len())).ok()?;
         output.clear();
-        output.reserve(ids.len());
         for &id in ids {
             output.push(Arc::clone(&self.entries[&id]));
             self.record_use(id);
@@ -125,9 +125,13 @@ impl AssetCache {
         roots: impl IntoIterator<Item = AssetId>,
     ) -> Result<Option<Vec<ResidentAsset>>, crate::dependencies::DependencyError> {
         let order = graph.load_order_many(roots)?;
-        Ok(self
-            .acquire_many(&order)
-            .map(|data| order.into_iter().zip(data).map(|(id, data)| ResidentAsset { id, data }).collect()))
+        let Some(data) = self.acquire_many(&order) else { return Ok(None) };
+        let mut assets = Vec::new();
+        if assets.try_reserve_exact(data.len()).is_err() {
+            return Ok(None);
+        }
+        assets.extend(order.into_iter().zip(data).map(|(id, data)| ResidentAsset { id, data }));
+        Ok(Some(assets))
     }
 
     fn record_use(&mut self, id: AssetId) {
@@ -240,8 +244,12 @@ impl AssetCache {
     /// requested resident byte target is reached. Outstanding handles pin data.
     pub fn evict_unused(&mut self, target_bytes: usize) -> usize {
         self.collect_retired();
-        let mut candidates: Vec<_> =
-            self.entries.iter().filter(|(_, bytes)| Arc::strong_count(bytes) == 1).map(|(&id, _)| id).collect();
+        let mut candidates = Vec::new();
+        let candidate_count = self.entries.values().filter(|bytes| Arc::strong_count(bytes) == 1).count();
+        if candidates.try_reserve_exact(candidate_count).is_err() {
+            return 0;
+        }
+        candidates.extend(self.entries.iter().filter_map(|(&id, bytes)| (Arc::strong_count(bytes) == 1).then_some(id)));
         candidates.sort_unstable();
         let mut removed = 0;
         for id in candidates {
@@ -284,12 +292,16 @@ impl AssetCache {
 
     fn evict_lru_protected(&mut self, target_bytes: usize, protected: &std::collections::HashSet<AssetId>) -> usize {
         self.collect_retired();
-        let mut candidates: Vec<_> = self
-            .entries
-            .iter()
-            .filter(|(id, data)| Arc::strong_count(data) == 1 && !protected.contains(id))
-            .map(|(&id, _)| (self.last_used.get(&id).copied().unwrap_or(0), id))
-            .collect();
+        let mut candidates = Vec::new();
+        let candidate_count =
+            self.entries.iter().filter(|(id, data)| Arc::strong_count(data) == 1 && !protected.contains(id)).count();
+        if candidates.try_reserve_exact(candidate_count).is_err() {
+            return 0;
+        }
+        candidates.extend(self.entries.iter().filter_map(|(&id, data)| {
+            (Arc::strong_count(data) == 1 && !protected.contains(&id))
+                .then_some((self.last_used.get(&id).copied().unwrap_or(0), id))
+        }));
         candidates.sort_unstable_by_key(|(age, id)| (*age, *id));
         let mut removed = 0;
         for (_, id) in candidates {

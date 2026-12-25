@@ -46,9 +46,14 @@ impl WaypointPath {
         if !points.iter().all(|point| point.is_finite()) {
             return None;
         }
-        let mut suffix = vec![0.; points.len()];
-        let mut prefix = vec![0.; points.len()];
-        let mut lengths = Vec::with_capacity(points.len().saturating_sub(1));
+        let mut suffix = Vec::new();
+        suffix.try_reserve_exact(points.len()).ok()?;
+        suffix.resize(points.len(), 0.);
+        let mut prefix = Vec::new();
+        prefix.try_reserve_exact(points.len()).ok()?;
+        prefix.resize(points.len(), 0.);
+        let mut lengths = Vec::new();
+        lengths.try_reserve_exact(points.len().saturating_sub(1)).ok()?;
         for i in 0..points.len().saturating_sub(1) {
             let delta = points[i + 1].as_dvec3() - points[i].as_dvec3();
             let length = delta.x.hypot(delta.y).hypot(delta.z);
@@ -74,7 +79,7 @@ impl WaypointPath {
         max_checks: usize,
         visible: impl FnMut(Vec3, Vec3) -> bool,
     ) -> Option<(Self, SimplificationStats)> {
-        let (points, stats) = simplify_points(&self.0, max_checks, visible);
+        let (points, stats) = simplify_points(&self.0, max_checks, visible)?;
         Some((Self::new(points)?, stats))
     }
 
@@ -156,8 +161,9 @@ impl WaypointPath {
         if self.0.len() > MAX_POINTS {
             return None;
         }
+        let size = self.0.len().checked_mul(12)?.checked_add(8)?;
+        bytes.try_reserve(size.saturating_sub(bytes.len())).ok()?;
         bytes.clear();
-        bytes.reserve(8 + self.0.len() * 12);
         bytes.extend_from_slice(b"GLP1");
         bytes.extend_from_slice(&(self.0.len() as u32).to_le_bytes());
         for point in &self.0 {
@@ -175,10 +181,11 @@ impl WaypointPath {
             return None;
         }
         let count = u32::from_le_bytes(bytes[4..8].try_into().ok()?) as usize;
-        if count > MAX_POINTS || bytes.len() != 8 + count * 12 {
+        if count > MAX_POINTS || count.checked_mul(12)?.checked_add(8)? != bytes.len() {
             return None;
         }
-        let mut points = Vec::with_capacity(count);
+        let mut points = Vec::new();
+        points.try_reserve_exact(count).ok()?;
         for entry in bytes[8..].as_chunks::<12>().0 {
             let x = f32::from_le_bytes(entry[0..4].try_into().ok()?);
             let y = f32::from_le_bytes(entry[4..8].try_into().ok()?);
@@ -206,8 +213,9 @@ fn simplify_points<T: Copy>(
     points: &[T],
     max_checks: usize,
     mut visible: impl FnMut(T, T) -> bool,
-) -> (Vec<T>, SimplificationStats) {
-    let mut output = Vec::with_capacity(points.len());
+) -> Option<(Vec<T>, SimplificationStats)> {
+    let mut output = Vec::new();
+    output.try_reserve_exact(points.len()).ok()?;
     let mut checks = 0;
     let mut exhausted = false;
     if let Some(&first) = points.first() {
@@ -239,7 +247,7 @@ fn simplify_points<T: Copy>(
         removed: points.len() - output.len(),
         budget_exhausted: exhausted,
     };
-    (output, stats)
+    Some((output, stats))
 }
 
 /// The cursor points to the next waypoint and advances past reached points.
@@ -263,9 +271,14 @@ impl WorldWaypointPath {
             return None;
         }
         // Cache distances from each waypoint to the goal for steering queries.
-        let mut suffix = vec![0.; points.len()];
-        let mut prefix = vec![0.; points.len()];
-        let mut lengths = Vec::with_capacity(points.len().saturating_sub(1));
+        let mut suffix = Vec::new();
+        suffix.try_reserve_exact(points.len()).ok()?;
+        suffix.resize(points.len(), 0.);
+        let mut prefix = Vec::new();
+        prefix.try_reserve_exact(points.len()).ok()?;
+        prefix.resize(points.len(), 0.);
+        let mut lengths = Vec::new();
+        lengths.try_reserve_exact(points.len().saturating_sub(1)).ok()?;
         for i in 0..points.len().saturating_sub(1) {
             let delta = points[i + 1] - points[i];
             let length = delta.x.hypot(delta.y).hypot(delta.z);
@@ -369,8 +382,9 @@ impl WorldWaypointPath {
         if self.0.len() > MAX_POINTS {
             return None;
         }
+        let size = self.0.len().checked_mul(24)?.checked_add(8)?;
+        bytes.try_reserve(size.saturating_sub(bytes.len())).ok()?;
         bytes.clear();
-        bytes.reserve(8 + self.0.len() * 24);
         bytes.extend_from_slice(b"GWP1");
         bytes.extend_from_slice(&(self.0.len() as u32).to_le_bytes());
         for point in &self.0 {
@@ -388,10 +402,11 @@ impl WorldWaypointPath {
             return None;
         }
         let count = u32::from_le_bytes(bytes[4..8].try_into().ok()?) as usize;
-        if count > MAX_POINTS || bytes.len() != 8 + count * 24 {
+        if count > MAX_POINTS || count.checked_mul(24)?.checked_add(8)? != bytes.len() {
             return None;
         }
-        let mut points = Vec::with_capacity(count);
+        let mut points = Vec::new();
+        points.try_reserve_exact(count).ok()?;
         for entry in bytes[8..].as_chunks::<24>().0 {
             let x = f64::from_le_bytes(entry[0..8].try_into().ok()?);
             let y = f64::from_le_bytes(entry[8..16].try_into().ok()?);
@@ -407,7 +422,7 @@ impl WorldWaypointPath {
         max_checks: usize,
         visible: impl FnMut(DVec3, DVec3) -> bool,
     ) -> Option<(Self, SimplificationStats)> {
-        let (points, stats) = simplify_points(&self.0, max_checks, visible);
+        let (points, stats) = simplify_points(&self.0, max_checks, visible)?;
         Some((Self::new(points)?, stats))
     }
 

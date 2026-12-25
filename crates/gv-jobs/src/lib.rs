@@ -74,7 +74,8 @@ impl JobPool {
         let (sender, receiver) = mpsc::sync_channel::<Job>(capacity);
         let receiver = Arc::new(Mutex::new(receiver));
         let metrics = Arc::<Metrics>::default();
-        let mut workers = Vec::with_capacity(worker_count);
+        let mut workers = Vec::new();
+        workers.try_reserve_exact(worker_count).map_err(std::io::Error::other)?;
         for index in 0..worker_count {
             let rx = Arc::clone(&receiver);
             let metrics = Arc::clone(&metrics);

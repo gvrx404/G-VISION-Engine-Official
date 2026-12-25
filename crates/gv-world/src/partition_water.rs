@@ -35,8 +35,8 @@ pub fn encode_into(tile: &WaterTile, bytes: &mut Vec<u8>) -> Option<()> {
         return None;
     }
     let length = 36usize.checked_add(count.checked_mul(16)?)?;
+    bytes.try_reserve(length.saturating_sub(bytes.len())).ok()?;
     bytes.clear();
-    bytes.reserve(length);
     bytes.extend_from_slice(MAGIC);
     bytes.extend_from_slice(&size.x.to_le_bytes());
     bytes.extend_from_slice(&size.y.to_le_bytes());
@@ -66,8 +66,10 @@ pub fn decode(bytes: &[u8]) -> Option<WaterTile> {
         return None;
     }
     let cell = f64_at(28)?;
-    let mut ground = Vec::with_capacity(count);
-    let mut depth = Vec::with_capacity(count);
+    let mut ground = Vec::new();
+    ground.try_reserve_exact(count).ok()?;
+    let mut depth = Vec::new();
+    depth.try_reserve_exact(count).ok()?;
     for i in 0..count {
         ground.push(f64_at(36 + i * 16)?);
         depth.push(f64_at(44 + i * 16)?);

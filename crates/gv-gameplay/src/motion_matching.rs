@@ -3,7 +3,7 @@ use gv_animation::{
     motion_matching::{FeatureWeights, MotionFeatures, MotionIndex, MotionMatchPlayer, MotionSearchStats},
     AnimationClip, AnimationError, Playback, RootMotion, Skeleton, SkinBinding, Transform,
 };
-use std::collections::HashMap;
+use std::collections::{BinaryHeap, HashMap};
 
 #[derive(Debug, Clone, Copy)]
 pub struct MotionMatchingSettings {
@@ -176,25 +176,43 @@ impl MotionSearchBudget {
     }
 
     /// Select due character IDs. IDs must be unique within a frame.
-    /// The output is sorted for inexpensive membership checks.
+    /// The output is sorted for inexpensive membership checks. Returns false
+    /// if the bounded selection buffer cannot grow; no searches are selected.
     pub fn select_into<'a>(
         &mut self,
         characters: impl IntoIterator<Item = (u64, &'a MotionMatchingController)>,
         output: &mut Vec<u64>,
-    ) {
+    ) -> bool {
         output.clear();
-        output.extend(characters.into_iter().filter_map(|(id, controller)| controller.search_due().then_some(id)));
-        output.sort_unstable();
-        output.dedup();
-        if let Some(cursor) = self.cursor {
-            let split = output.partition_point(|id| *id <= cursor);
-            output.rotate_left(split);
+        if self.max_searches == 0 {
+            return true;
         }
-        output.truncate(self.max_searches);
-        if let Some(&last) = output.last() {
+        let order = |id: u64| self.cursor.map_or((false, id), |cursor| (id <= cursor, id));
+        let mut bounded = BinaryHeap::new();
+        for (id, controller) in characters {
+            if !controller.search_due() {
+                continue;
+            }
+            let candidate = order(id);
+            if bounded.len() < self.max_searches {
+                if bounded.len() == bounded.capacity() && bounded.try_reserve(1).is_err() {
+                    return false;
+                }
+                bounded.push(candidate);
+            } else if bounded.peek().is_some_and(|worst| candidate < *worst) {
+                *bounded.peek_mut().expect("nonempty bounded search selection") = candidate;
+            }
+        }
+        let ordered = bounded.into_sorted_vec();
+        if output.try_reserve(ordered.len()).is_err() {
+            return false;
+        }
+        if let Some(&(_, last)) = ordered.last() {
             self.cursor = Some(last);
         }
+        output.extend(ordered.into_iter().map(|(_, id)| id));
         output.sort_unstable();
+        true
     }
 }
 
@@ -280,10 +298,12 @@ pub fn step_motion_matching(
     if !dt.is_finite() || dt < 0. {
         return Err(AnimationError::Clip);
     }
-    budget.select_into(
+    if !budget.select_into(
         world.components::<MotionMatchingCharacter>().map(|(entity, character)| (entity.0, &character.controller)),
         selected,
-    );
+    ) {
+        return Err(AnimationError::Clip);
+    }
     let mut results = MotionMatchingResults::default();
     for (entity, character) in world.components_mut::<MotionMatchingCharacter>() {
         let allowed = selected.binary_search(&entity.0).is_ok();

@@ -46,11 +46,12 @@ where
     if names.len() > 65535 || names.iter().any(|n| !valid_name(n)) || names.windows(2).any(|w| w[0] >= w[1]) {
         return Err(invalid());
     }
+    let mut positions = Vec::new();
+    positions.try_reserve_exact(names.len()).map_err(io::Error::other)?;
     let start = writer.stream_position()?;
     let index_size = 8u64 + names.iter().map(|n| 30u64 + n.len() as u64).sum::<u64>();
     writer.write_all(b"GVS2")?;
     writer.write_all(&(names.len() as u32).to_le_bytes())?;
-    let mut positions = Vec::with_capacity(names.len());
     for name in names {
         writer.write_all(&[name.len() as u8])?;
         writer.write_all(name.as_bytes())?;
@@ -123,7 +124,9 @@ struct Entry {
 /// Build a deterministic pack. Each entry can be decoded independently.
 pub fn encode(entries: &BTreeMap<String, Vec<u8>>) -> io::Result<Vec<u8>> {
     let mut writer = io::Cursor::new(Vec::new());
-    let names: Vec<_> = entries.keys().cloned().collect();
+    let mut names = Vec::new();
+    names.try_reserve_exact(entries.len()).map_err(io::Error::other)?;
+    names.extend(entries.keys().cloned());
     write_generated(&mut writer, &names, |name| Ok(&entries[name]))?;
     Ok(writer.into_inner())
 }
@@ -336,7 +339,9 @@ impl<R: Read + Seek> StreamPack<R> {
             }
         }
         let index_end = reader.stream_position()?;
-        let mut ranges: Vec<_> = entries.values().map(|e| (e.offset, e.offset + e.stored)).collect();
+        let mut ranges = Vec::new();
+        ranges.try_reserve_exact(entries.len()).map_err(io::Error::other)?;
+        ranges.extend(entries.values().map(|e| (e.offset, e.offset + e.stored)));
         ranges.sort_unstable();
         let mut end = index_end;
         for (start, next) in ranges {

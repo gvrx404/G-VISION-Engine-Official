@@ -6,6 +6,8 @@ Use `AnimationClip::sample_into` with a reusable `Vec<Transform>` to retain pose
 
 `AnimationScheduler::schedule_into` selects due characters under a per-frame count limit and rotates the selection cursor. Batch interval changes and failed-evaluation retries validate completely before mutation; scheduler checkpoints restore registered entries in place.
 
+Gameplay `MotionSearchBudget` keeps at most the configured number of due character IDs while selecting in round-robin order. It returns allocation failure before any character advances.
+
 `gv_animation::ik::two_bone` solves a directly connected three-joint chain toward a model-space target and pole point. It returns a local pose, supports a [0, 1] blend weight and clamps unreachable targets. The chain and its ancestors require uniform scale.
 
 `gv_animation::ik::look_at` rotates a joint's local axis toward a model-space point. It supports weighted aiming and requires uniform scale on the joint and its ancestors. A target at the joint position is rejected.
@@ -42,7 +44,7 @@ Clips support clamped and looping time, linear translation and scale interpolati
 
 `import_primitive_skin` imports and normalizes up to four influences per source vertex, remapping joint slots to the imported skeleton. It rejects extra influence sets and invalid weights.
 
-The mesh and skeleton import paths reserve bounded vertex, index, influence, and joint storage fallibly. Allocation failure returns an import error; hierarchy cycle checks use a bounded parent walk without allocating a visited set for every joint.
+The mesh, skeleton, and animation import paths reserve bounded vertex, index, influence, hierarchy, and sampled-key storage fallibly. Allocation failure returns an import error; hierarchy cycle checks use bounded parent walks without allocating a visited set for every joint.
 
 `SkinPalette` provides a CPU reference for four-weight linear blend skinning. It prepares inverse-transpose normal matrices once per pose and normalizes the blended normal.
 

@@ -65,6 +65,8 @@ pub struct WorldBackground {
     resident_seed: HashSet<RegionId>,
     terrain_cursor: Option<(i32, i32)>,
     terrain_fingerprints: HashMap<RegionId, u64>,
+    change_scratch: TerrainChanges,
+    terrain_selection: Vec<RegionId>,
 }
 
 impl WorldBackground {
@@ -97,6 +99,8 @@ impl WorldBackground {
             resident_seed: HashSet::new(),
             terrain_cursor: None,
             terrain_fingerprints: HashMap::new(),
+            change_scratch: TerrainChanges::default(),
+            terrain_selection: Vec::new(),
         })
     }
 
@@ -113,26 +117,37 @@ impl WorldBackground {
         &mut self,
         stream: &PartitionStream,
         terrain: &PartitionTerrain,
-        changes: &TerrainChanges,
+        input_changes: &TerrainChanges,
         physics: &mut Physics,
         camera_region: Option<RegionId>,
         budget: BackgroundBudget,
     ) -> BackgroundUpdates {
         // A region can unload between attachment and the next frame.
-        let current: HashMap<_, _> = terrain.regions_with_fingerprints().map(|(r, hash)| (r.id, hash)).collect();
-        let mut activated: HashSet<_> = changes.activated.iter().copied().collect();
-        activated.extend(
-            current.iter().filter(|(id, hash)| self.terrain_fingerprints.get(id) != Some(hash)).map(|(&id, _)| id),
-        );
-        activated.extend(self.resident_seed.drain().filter(|id| terrain.region(*id).is_some()));
-        let mut released: HashSet<_> = changes.released.iter().copied().collect();
-        released.extend(self.terrain_fingerprints.keys().filter(|id| !current.contains_key(id)).copied());
-        self.terrain_fingerprints = current;
-        let changes = TerrainChanges {
-            activated: activated.into_iter().collect(),
-            released: released.into_iter().collect(),
-            rejected: Vec::new(),
-        };
+        let changes = &mut self.change_scratch;
+        changes.activated.clear();
+        changes.released.clear();
+        changes.rejected.clear();
+        changes.activated.extend(input_changes.activated.iter().copied());
+        changes.released.extend(input_changes.released.iter().copied());
+        for (region, fingerprint) in terrain.regions_with_fingerprints() {
+            if self.terrain_fingerprints.get(&region.id) != Some(&fingerprint) {
+                changes.activated.push(region.id);
+                self.terrain_fingerprints.insert(region.id, fingerprint);
+            }
+        }
+        self.terrain_fingerprints.retain(|id, _| {
+            if terrain.region_fingerprint(*id).is_some() {
+                true
+            } else {
+                changes.released.push(*id);
+                false
+            }
+        });
+        changes.activated.extend(self.resident_seed.drain().filter(|id| terrain.region(*id).is_some()));
+        changes.activated.sort_unstable();
+        changes.activated.dedup();
+        changes.released.sort_unstable();
+        changes.released.dedup();
         let terrain_navigation = if let Some(radius) = self.terrain_navigation_radius {
             for &id in changes.activated.iter().chain(&changes.released) {
                 self.navigation.invalidate_terrain_region(id);
@@ -140,7 +155,12 @@ impl WorldBackground {
             }
             // Release absent regions first. Rotate within each priority class
             // so a failed region cannot block unrelated updates.
-            let mut selected: Vec<_> = self.pending_terrain.iter().copied().collect();
+            let selected = &mut self.terrain_selection;
+            selected.clear();
+            let mut failed = selected.try_reserve(self.pending_terrain.len()).is_err();
+            if !failed {
+                selected.extend(self.pending_terrain.iter().copied());
+            }
             let cursor = self.terrain_cursor;
             selected.sort_unstable_by_key(|id| {
                 let key = (id.0.x, id.0.y);
@@ -148,10 +168,17 @@ impl WorldBackground {
             });
             selected.truncate(budget.terrain_navigation_updates);
             let mut count = 0;
-            let mut failed = false;
-            for id in selected {
+            let mut pending = TerrainChanges::default();
+            if !selected.is_empty() {
+                failed |= pending.activated.try_reserve(1).is_err();
+            }
+            for &id in selected.iter() {
+                if failed {
+                    break;
+                }
                 self.terrain_cursor = Some((id.0.x, id.0.y));
-                let pending = TerrainChanges { activated: vec![id], ..Default::default() };
+                pending.activated.clear();
+                pending.activated.push(id);
                 match self.navigation.update_partition_terrain(terrain, &pending, radius) {
                     Some(changed) => {
                         count += changed;

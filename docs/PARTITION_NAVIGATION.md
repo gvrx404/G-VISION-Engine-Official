@@ -56,6 +56,11 @@ with `set_route_cache_capacity` up to 64. Zero disables caching. Routes longer
 than 4,096 points are not cached. Tile or link activation and release invalidate
 the cache in both synchronizers. Each hit returns a copy of the route.
 
+`WaypointPath` and `WorldWaypointPath` encode versioned local (`GLP1`) and
+world-space (`GWP1`) routes with checked byte counts. Decoding and path-cache
+construction use fallible reservations, so allocation failure returns `None`
+without partially replacing a caller's reusable encoding buffer.
+
 The benchmark reports cold route percentiles separately from warm repeated
 queries. Cold measurements clear the cache before each query. Cache hits
 measure exact repeats and do not predict moving-agent workloads.

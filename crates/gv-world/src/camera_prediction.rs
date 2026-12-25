@@ -46,7 +46,9 @@ pub fn evaluate_prediction(config: PredictionConfig, samples: &[CameraSample]) -
         return None;
     }
     let mut forecasts = Vec::new();
-    let mut segments = Vec::with_capacity(samples.len());
+    forecasts.try_reserve_exact(samples.len()).ok()?;
+    let mut segments = Vec::new();
+    segments.try_reserve_exact(samples.len()).ok()?;
     let mut segment = 0usize;
     for (i, sample) in samples.iter().enumerate() {
         let dt = if i == 0 { 1. } else { sample.seconds - samples[i - 1].seconds };
@@ -60,6 +62,7 @@ pub fn evaluate_prediction(config: PredictionConfig, samples: &[CameraSample]) -
         segments.push(segment);
     }
     let mut errors = Vec::new();
+    errors.try_reserve_exact(forecasts.len()).ok()?;
     let mut skipped = 0;
     for (i, target, predicted) in forecasts {
         let next = samples.partition_point(|s| s.seconds < target);
