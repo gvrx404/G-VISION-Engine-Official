@@ -1025,6 +1025,77 @@
             "docs/INDEXED_MATERIALS.md"
           ],
           "evidencePresent": true
+        },
+        {
+          "name": "Mip-aware streamed mesh GPU upload admission estimate",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/partition_scene.rs",
+            "docs/WORLD_PARTITION.md"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Cancellation-aware cooked mesh index validation",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/mesh_asset.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Linear-time deterministic cooked texture indexing",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/mesh_asset.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Fallible glTF material texture cache growth",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/gltf_mesh.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Track retained streamed mesh GPU texture residency",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/partition_scene.rs",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "docs/WORLD_PARTITION.md"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "LRU budget for retained streamed mesh GPU textures",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/partition_scene.rs",
+            "docs/WORLD_PARTITION.md"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Benchmark configuration and reporting for streamed texture cache budget",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "docs/WORLD_STREAM.md"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Track retained streamed asset-name cache memory",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/partition_scene.rs",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "docs/WORLD_PARTITION.md"
+          ],
+          "evidencePresent": true
         }
       ]
     },
@@ -2616,20 +2687,28 @@
           "status": "planned",
           "paths": [],
           "evidencePresent": true
+        },
+        {
+          "name": "Fallible deterministic import ledger serialization",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/src/gltf_settings.rs"
+          ],
+          "evidencePresent": true
         }
       ]
     }
   ],
   "roadmap": {
-    "total": 1464,
-    "done": 363,
-    "partial": 82,
-    "productionTotal": 1239,
+    "total": 1483,
+    "done": 381,
+    "partial": 85,
+    "productionTotal": 1249,
     "areas": [
       {
         "name": "Rendering",
-        "total": 219,
-        "done": 52,
+        "total": 225,
+        "done": 59,
         "partial": 13,
         "groups": 7
       },
@@ -2670,9 +2749,9 @@
       },
       {
         "name": "Assets",
-        "total": 78,
-        "done": 14,
-        "partial": 5,
+        "total": 82,
+        "done": 16,
+        "partial": 8,
         "groups": 3
       },
       {
@@ -2745,6 +2824,11 @@
   },
   "commits": [
     {
+      "hash": "d9010fe",
+      "subject": "Add cooked mesh residency controls",
+      "date": "2026-12-26T04:12:45+05:30"
+    },
+    {
       "hash": "f55e4cf",
       "subject": "Reuse streaming and terrain update storage",
       "date": "2026-12-26T03:12:32+05:30"
@@ -2778,11 +2862,6 @@
       "hash": "768c0c5",
       "subject": "Harden terrain and renderer memory paths",
       "date": "2026-12-25T21:16:31+05:30"
-    },
-    {
-      "hash": "a2be269",
-      "subject": "Harden asset, render, and world streaming paths",
-      "date": "2026-12-25T20:15:58+05:30"
     }
   ],
   "groups": [
@@ -3055,7 +3134,7 @@
           "status": "done"
         },
         {
-          "name": "Budget streamed mesh upload payload bytes per sync",
+          "name": "Budget streamed mesh geometry and mip-aware texture residency per sync",
           "status": "done"
         },
         {
@@ -3063,7 +3142,7 @@
           "status": "done"
         },
         {
-          "name": "Cooperative streamed mesh import cancellation",
+          "name": "Cooperative source and cooked mesh decode and validation cancellation",
           "status": "done"
         },
         {
@@ -3095,11 +3174,27 @@
           "status": "done"
         },
         {
+          "name": "Track cached streamed mesh GPU texture residency",
+          "status": "done"
+        },
+        {
+          "name": "LRU budget for cached streamed GPU texture residency",
+          "status": "done"
+        },
+        {
+          "name": "Benchmark configuration and reporting for streamed texture cache budget",
+          "status": "done"
+        },
+        {
           "name": "Bound and reuse streamed scene instance scratch allocation",
           "status": "done"
         },
         {
           "name": "Avoid streamed scene active asset name copies",
+          "status": "done"
+        },
+        {
+          "name": "Track retained streamed asset-name cache memory",
           "status": "done"
         },
         {
@@ -3220,7 +3315,11 @@
         },
         {
           "name": "Mesh import validation",
-          "status": "planned"
+          "status": "done"
+        },
+        {
+          "name": "Linear-time cooked texture deduplication and validation",
+          "status": "done"
         }
       ]
     },
@@ -3238,6 +3337,10 @@
         },
         {
           "name": "Embedded glTF base-color textures",
+          "status": "done"
+        },
+        {
+          "name": "Fallible glTF texture cache growth",
           "status": "done"
         },
         {
@@ -4944,7 +5047,7 @@
         },
         {
           "name": "Material source import",
-          "status": "planned"
+          "status": "partial"
         },
         {
           "name": "Skeleton source import",
@@ -4960,11 +5063,11 @@
         },
         {
           "name": "Deterministic import hashes",
-          "status": "planned"
+          "status": "done"
         },
         {
           "name": "Incremental reimport",
-          "status": "planned"
+          "status": "partial"
         },
         {
           "name": "Import job cancellation",
@@ -4972,7 +5075,7 @@
         },
         {
           "name": "Import diagnostics",
-          "status": "planned"
+          "status": "partial"
         },
         {
           "name": "Import preview thumbnails",
@@ -5013,6 +5116,22 @@
         {
           "name": "Import batch processing",
           "status": "planned"
+        },
+        {
+          "name": "Versioned static mesh cooking",
+          "status": "planned"
+        },
+        {
+          "name": "Checksummed cooked mesh verification",
+          "status": "planned"
+        },
+        {
+          "name": "Cooked mesh loading in Studio",
+          "status": "planned"
+        },
+        {
+          "name": "Deterministic and fallible incremental static mesh publication ledger",
+          "status": "done"
         }
       ]
     },
@@ -8027,5 +8146,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "f55e4cf"
+  "head": "d9010fe"
 }
