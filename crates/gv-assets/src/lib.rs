@@ -10,9 +10,11 @@ pub mod async_pack;
 pub mod gltf_animation;
 pub mod gltf_file;
 pub mod gltf_mesh;
+pub mod gltf_reimport;
 pub mod gltf_settings;
 pub mod gltf_skeleton;
 pub mod mesh;
+pub mod mesh_asset;
 pub mod pack;
 pub mod registry;
 pub mod stream_pack;
@@ -23,6 +25,14 @@ pub struct AssetId(Uuid);
 impl std::fmt::Display for AssetId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
+    }
+}
+
+impl std::str::FromStr for AssetId {
+    type Err = uuid::Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Uuid::parse_str(value).map(Self)
     }
 }
 

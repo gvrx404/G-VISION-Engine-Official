@@ -292,6 +292,7 @@ struct CachedInstance {
 struct CachedMesh {
     mesh: Mesh,
     textures: HashMap<usize, MeshTexture>,
+    gpu_texture_bytes: usize,
     last_used: u64,
 }
 
@@ -458,7 +459,7 @@ pub struct SceneUpdate {
     pub deferred_mesh_decodes: usize,
     /// Decoded mesh assets uploaded to the GPU during this sync call.
     pub mesh_uploads: usize,
-    /// Estimated mesh geometry and unique material texel bytes admitted per sync.
+    /// Estimated GPU geometry and unique material texture residency admitted per sync.
     pub mesh_upload_payload_bytes: usize,
     /// CPU payload capacity retained by decoded mesh and material caches.
     pub mesh_cache_cpu_bytes: usize,
@@ -468,15 +469,19 @@ pub struct SceneUpdate {
     pub rejected: Vec<String>,
 }
 
-/// CPU payload capacities retained or waiting in the forward partition scene.
+/// Retained CPU payload capacities and selected GPU texture estimates.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PartitionSceneMemory {
     /// Optional limit for decoded mesh and material CPU payload.
     pub mesh_cache_budget_bytes: Option<usize>,
+    /// Optional estimate limit for retained streamed material texture residency.
+    pub mesh_cache_gpu_texture_budget_bytes: Option<usize>,
     /// Optional limit for completed decodes waiting for renderer-thread upload.
     pub decoded_mesh_staging_budget_bytes: Option<usize>,
-    /// Optional estimated mesh payload upload limit per sync.
+    /// Optional estimated GPU geometry and texture residency admission limit per sync.
     pub mesh_upload_payload_budget_bytes: Option<usize>,
+    /// Estimated GPU texel bytes held by the decoded mesh cache, including mip chains.
+    pub cached_mesh_gpu_texture_bytes: usize,
     /// Cumulative decoded mesh entries removed by budget trimming.
     pub mesh_cache_evictions: u64,
     /// Effective transformed-instance cache limit, including its default.
@@ -505,6 +510,8 @@ pub struct PartitionSceneMemory {
     pub scene_instance_scratch: usize,
     /// Capacity of the reusable active asset lookup set.
     pub active_asset_scratch: usize,
+    /// Retained asset-name map slots and owned string storage.
+    pub asset_name_cache: usize,
     /// Capacity of reusable mesh-name lists for stale, decoding and ready assets.
     pub mesh_name_scratch: usize,
     /// Retained capacity for CPU-cache LRU victim scratch records.
@@ -526,7 +533,9 @@ pub struct PartitionScene {
     active_asset_scratch: HashSet<Arc<str>>,
     cache: HashMap<String, CachedMesh>,
     mesh_cache_cpu_bytes: usize,
+    cached_mesh_gpu_texture_bytes: usize,
     mesh_cache_budget: Option<usize>,
+    mesh_cache_gpu_texture_budget: Option<usize>,
     mesh_cache_evictions: u64,
     mesh_cache_clock: u64,
     mesh_eviction_scratch: Vec<(u64, String)>,
@@ -633,6 +642,9 @@ impl CachedMesh {
         } else if name.ends_with(".glb") || name.ends_with(".gltf") {
             gv_assets::gltf_mesh::import_gltf_with_cancellation(bytes, &mut is_cancelled)
                 .map_err(|_| "invalid embedded glTF mesh")?
+        } else if name.ends_with(".gvm") {
+            gv_assets::mesh_asset::decode_with_cancellation(bytes, &mut is_cancelled)
+                .map_err(|_| "invalid or cancelled cooked mesh")?
         } else {
             return Err("unsupported streamed mesh format");
         };
@@ -641,6 +653,7 @@ impl CachedMesh {
 
     fn upload(renderer: &ForwardRenderer, mesh: Mesh) -> Result<Self, GpuError> {
         let mut textures = HashMap::new();
+        let mut gpu_texture_bytes = 0usize;
         for section in &mesh.sections {
             for source in [
                 &section.base_color,
@@ -655,10 +668,11 @@ impl CachedMesh {
                 let key = Arc::as_ptr(source) as usize;
                 if let std::collections::hash_map::Entry::Vacant(entry) = textures.entry(key) {
                     entry.insert(upload_texture(renderer, source)?);
+                    gpu_texture_bytes = gpu_texture_bytes.saturating_add(estimate_texture_resident_bytes(source));
                 }
             }
         }
-        Ok(Self { mesh, textures, last_used: 0 })
+        Ok(Self { mesh, textures, gpu_texture_bytes, last_used: 0 })
     }
 
     fn load(renderer: &ForwardRenderer, name: &str, bytes: &[u8]) -> Result<Self, GpuError> {
@@ -692,9 +706,26 @@ fn estimate_mesh_upload_payload_bytes(mesh: &Mesh) -> usize {
         })
         .flatten()
         .filter(|texture| textures.insert(Arc::as_ptr(texture) as usize))
-        .map(|texture| texture.rgba.len())
+        .map(|texture| estimate_texture_resident_bytes(texture))
         .fold(0usize, usize::saturating_add);
     geometry_bytes.saturating_add(texture_bytes)
+}
+
+fn estimate_texture_resident_bytes(texture: &MaterialTexture) -> usize {
+    let [mut width, mut height] = texture.size;
+    if width == 0 || height == 0 {
+        return 0;
+    }
+    let levels = if texture.linear_mip.is_some() { width.max(height).ilog2() + 1 } else { 1 };
+    let mut bytes = 0usize;
+    for _ in 0..levels {
+        bytes = bytes.saturating_add(
+            u64::from(width).saturating_mul(u64::from(height)).saturating_mul(4).min(usize::MAX as u64) as usize,
+        );
+        width = (width / 2).max(1);
+        height = (height / 2).max(1);
+    }
+    bytes
 }
 
 /// Build forward vertices and indices for a sampled terrain region.
@@ -831,16 +862,22 @@ impl PartitionScene {
         self.mesh_cache_clock = self.mesh_cache_clock.saturating_add(1);
         mesh.last_used = self.mesh_cache_clock;
         let bytes = mesh.cpu_bytes();
+        let gpu_texture_bytes = mesh.gpu_texture_bytes;
         if let Some(previous) = self.cache.insert(name, mesh) {
             self.mesh_cache_cpu_bytes = self.mesh_cache_cpu_bytes.saturating_sub(previous.cpu_bytes());
+            self.cached_mesh_gpu_texture_bytes =
+                self.cached_mesh_gpu_texture_bytes.saturating_sub(previous.gpu_texture_bytes);
         }
         self.mesh_cache_cpu_bytes = self.mesh_cache_cpu_bytes.saturating_add(bytes);
+        self.cached_mesh_gpu_texture_bytes = self.cached_mesh_gpu_texture_bytes.saturating_add(gpu_texture_bytes);
         Ok(())
     }
 
     fn remove_cached_mesh(&mut self, name: &str) -> bool {
         if let Some(mesh) = self.cache.remove(name) {
             self.mesh_cache_cpu_bytes = self.mesh_cache_cpu_bytes.saturating_sub(mesh.cpu_bytes());
+            self.cached_mesh_gpu_texture_bytes =
+                self.cached_mesh_gpu_texture_bytes.saturating_sub(mesh.gpu_texture_bytes);
             true
         } else {
             false
@@ -855,7 +892,8 @@ impl PartitionScene {
     }
 
     fn trim_mesh_cache(&mut self, target: usize) {
-        if self.mesh_cache_cpu_bytes <= target {
+        let texture_target = self.mesh_cache_gpu_texture_budget.unwrap_or(usize::MAX);
+        if self.mesh_cache_cpu_bytes <= target && self.cached_mesh_gpu_texture_bytes <= texture_target {
             return;
         }
         let mut victims = std::mem::take(&mut self.mesh_eviction_scratch);
@@ -876,7 +914,7 @@ impl PartitionScene {
             .sort_unstable_by(|(a_used, a_name), (b_used, b_name)| a_used.cmp(b_used).then_with(|| a_name.cmp(b_name)));
         let mut evicted = false;
         for (_, name) in &victims {
-            if self.mesh_cache_cpu_bytes <= target {
+            if self.mesh_cache_cpu_bytes <= target && self.cached_mesh_gpu_texture_bytes <= texture_target {
                 break;
             }
             if self.remove_cached_mesh(name) {
@@ -892,7 +930,7 @@ impl PartitionScene {
         self.mesh_eviction_scratch = victims;
     }
 
-    /// Enable bounded background CPU decoding for streamed OBJ and glTF meshes.
+    /// Enable bounded background CPU decoding for streamed OBJ, glTF and GVM meshes.
     /// GPU texture creation and batch submission remain on the renderer thread.
     /// Calling this again replaces the decoder and requests cooperative
     /// cancellation. Individual bounded glTF decode steps may finish first.
@@ -934,8 +972,8 @@ impl PartitionScene {
         self.decoded_mesh_staging_budget = None;
     }
 
-    /// Limit estimated geometry and material texel bytes admitted for mesh
-    /// upload during each background-decoding sync. One mesh may exceed it.
+    /// Limit estimated geometry and mipmapped material texture residency
+    /// admitted per background-decoding sync. One mesh may exceed it.
     pub fn set_background_mesh_upload_byte_budget(&mut self, bytes: usize) {
         self.mesh_upload_payload_budget = Some(bytes);
     }
@@ -1527,6 +1565,7 @@ impl PartitionScene {
         self.asset_names = HashMap::new();
         self.cache = HashMap::new();
         self.mesh_cache_cpu_bytes = 0;
+        self.cached_mesh_gpu_texture_bytes = 0;
         self.mesh_cache_clock = 0;
         self.decode_tasks = HashMap::new();
         self.decoded_meshes = HashMap::new();
@@ -2319,8 +2358,8 @@ impl PartitionScene {
         std::mem::swap(&mut self.terrain_strides, &mut strides);
         strides.clear();
         self.terrain_strides_scratch = strides;
-        if let Some(budget) = self.mesh_cache_budget {
-            self.trim_mesh_cache(budget);
+        if self.mesh_cache_budget.is_some() || self.mesh_cache_gpu_texture_budget.is_some() {
+            self.trim_mesh_cache(self.mesh_cache_budget.unwrap_or(usize::MAX));
         }
         Ok(SceneUpdate {
             rebuilt: true,
@@ -2367,6 +2406,12 @@ impl PartitionScene {
         self.mesh_cache_cpu_bytes
     }
 
+    /// Estimated GPU texel bytes retained by cached streamed mesh materials.
+    /// Includes mip chains and excludes driver allocation alignment.
+    pub fn cached_mesh_gpu_texture_bytes(&self) -> usize {
+        self.cached_mesh_gpu_texture_bytes
+    }
+
     /// Number of decoded mesh entries removed by CPU cache budget trimming.
     pub fn mesh_cache_evictions(&self) -> u64 {
         self.mesh_cache_evictions
@@ -2377,9 +2422,9 @@ impl PartitionScene {
         self.mesh_cache_budget
     }
 
-    /// Snapshot CPU payload capacities in all retained partition scene caches.
-    /// In-flight worker allocations, GPU resources and allocator overhead are
-    /// excluded. Query on demand; pending decoded payloads are summed here.
+    /// Snapshot retained CPU payload and cached streamed material GPU texture
+    /// estimates. In-flight worker allocations, GPU buffers and allocator
+    /// overhead are excluded. Query on demand; pending decoded payloads are summed here.
     pub fn memory_usage(&self) -> PartitionSceneMemory {
         let decoded_meshes_waiting_upload =
             self.decoded_meshes.values().map(mesh_cpu_bytes).fold(0usize, usize::saturating_add);
@@ -2394,6 +2439,13 @@ impl PartitionScene {
         let scene_instance_scratch =
             self.instance_scratch.capacity().saturating_mul(std::mem::size_of::<SceneInstance>());
         let active_asset_scratch = self.active_asset_scratch.capacity().saturating_mul(std::mem::size_of::<Arc<str>>());
+        let asset_name_cache =
+            self.asset_names.capacity().saturating_mul(std::mem::size_of::<(String, Arc<str>)>()).saturating_add(
+                self.asset_names
+                    .iter()
+                    .map(|(key, value)| key.capacity().saturating_add(value.len()))
+                    .fold(0usize, usize::saturating_add),
+            );
         let mesh_name_scratch = self
             .stale_mesh_names
             .capacity()
@@ -2425,13 +2477,16 @@ impl PartitionScene {
             .saturating_add(previous_scene_instances)
             .saturating_add(scene_instance_scratch)
             .saturating_add(active_asset_scratch)
+            .saturating_add(asset_name_cache)
             .saturating_add(mesh_name_scratch)
             .saturating_add(cache_eviction_scratch)
             .saturating_add(terrain_lod_scratch);
         PartitionSceneMemory {
             mesh_cache_budget_bytes: self.mesh_cache_budget,
+            mesh_cache_gpu_texture_budget_bytes: self.mesh_cache_gpu_texture_budget,
             decoded_mesh_staging_budget_bytes: self.decoded_mesh_staging_budget,
             mesh_upload_payload_budget_bytes: self.mesh_upload_payload_budget,
+            cached_mesh_gpu_texture_bytes: self.cached_mesh_gpu_texture_bytes,
             mesh_cache_evictions: self.mesh_cache_evictions,
             instance_cache_budget_bytes: self.instance_budget.unwrap_or(64 * 1024 * 1024),
             instance_cache_evictions: self.instance_evictions,
@@ -2446,6 +2501,7 @@ impl PartitionScene {
             previous_scene_instances,
             scene_instance_scratch,
             active_asset_scratch,
+            asset_name_cache,
             mesh_name_scratch,
             cache_eviction_scratch,
             terrain_lod_scratch,
@@ -2465,6 +2521,7 @@ impl PartitionScene {
         if bytes == 0 {
             self.cache = HashMap::new();
             self.mesh_cache_cpu_bytes = 0;
+            self.cached_mesh_gpu_texture_bytes = 0;
         }
     }
 
@@ -2472,6 +2529,19 @@ impl PartitionScene {
     /// until a later scene sync needs them.
     pub fn clear_mesh_cache_budget(&mut self) {
         self.mesh_cache_budget = None;
+    }
+
+    /// Bound GPU texture estimates held by the streamed mesh cache.
+    /// Mip chains are included; one mesh may exceed the budget before LRU trim.
+    /// Active renderer bind groups may keep textures alive until the next batch upload.
+    pub fn set_mesh_cache_gpu_texture_budget(&mut self, bytes: usize) {
+        self.mesh_cache_gpu_texture_budget = Some(bytes);
+        self.trim_mesh_cache(self.mesh_cache_budget.unwrap_or(usize::MAX));
+    }
+
+    /// Remove the retained GPU texture budget without restoring evicted meshes.
+    pub fn clear_mesh_cache_gpu_texture_budget(&mut self) {
+        self.mesh_cache_gpu_texture_budget = None;
     }
 
     fn remove_terrain_mesh(&mut self, id: gv_terrain::RegionId) -> bool {

@@ -879,7 +879,7 @@ impl Studio {
 
     fn add_mesh(&mut self, name: String) {
         let terrain = name.ends_with(".gvc");
-        let authored_colors = terrain || name.ends_with(".glb") || name.ends_with(".gltf");
+        let authored_colors = terrain || name.ends_with(".glb") || name.ends_with(".gltf") || name.ends_with(".gvm");
         self.objects.push(Object {
             id: uuid::Uuid::new_v4(),
             parent: None,

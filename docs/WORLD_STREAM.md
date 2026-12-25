@@ -166,10 +166,15 @@ Run `cargo run --locked --release -q -p gv-render-wgpu --features world-physics 
 This combines partition IO, terrain activation, native collision installation,
 ray queries, forward rendering and GPU synchronization in a 4 x 4 region scene.
 Pass `-- --mesh-cache-budget BYTES` to cap retained decoded mesh CPU payload.
+The benchmark also reports peak retained asset-name cache storage, including
+map slots and owned key/value strings.
+Pass `-- --mesh-gpu-texture-cache-budget BYTES` to trim the decoded mesh cache
+by estimated mip-inclusive GPU material texture bytes; active batch references
+can remain alive until a later upload.
 Pass `-- --background-decode` to enable bounded worker decoding.
-Either byte-budget flag enables background decoding automatically.
+Decode staging and upload byte budgets enable background decoding automatically.
 Pass `-- --decode-staging-budget BYTES` to cap completed decodes waiting for upload; a single mesh may push the staging total over the limit.
-Pass `-- --mesh-upload-byte-budget BYTES` to cap estimated per-sync mesh payload uploads.
+Pass `-- --mesh-upload-byte-budget BYTES` to cap estimated per-sync geometry and texture residency admitted for upload.
 Pass `-- --instance-scratch-budget BYTES` to bound retained sync scratch; zero releases it.
 Pass `-- --mesh-variants COUNT` (1 to 16) to include distinct glTF assets in the decode queue workload.
 The integrated workload includes 16 instances of the embedded-texture glTF mesh.
@@ -178,8 +183,8 @@ synchronized render. Process working set is sampled after each frame on Windows
 and RSS on Linux. Other platforms report no process-memory value. The sampled
 peak excludes GPU VRAM and does not capture allocations between samples.
 The JSON report separates logical peak resident payload bytes, resident buffer
-capacity, and the combined tracked stream estimate including manifest and
-retained evictions.
+capacity, cached streamed material texture residency and the combined tracked
+GPU estimate. The stream estimate includes manifest and retained evictions.
 
 The [local RTX 3050 release result](../benchmarks/results/integrated-world-rtx3050.json)
 recorded p95 1.038 ms, 79 collision hits, and 16 streamed instances of an

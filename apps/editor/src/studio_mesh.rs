@@ -7,13 +7,14 @@ use gv_assets::{
 };
 use gv_render_wgpu::MeshVertex;
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::PathBuf;
 
 const DEFAULT_COLLISION_CACHE_BUDGET_BYTES: usize = 256 * 1024 * 1024;
 
 pub fn valid_mesh_name(name: &str) -> bool {
     let Some((stem, extension)) = name.rsplit_once('.') else { return false };
-    matches!(extension, "obj" | "glb" | "gltf" | "gvc")
+    matches!(extension, "obj" | "glb" | "gltf" | "gvc" | "gvm")
         && !stem.is_empty()
         && name.len() <= 80
         && stem.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
@@ -26,6 +27,18 @@ fn read_source(path: &std::path::Path) -> Result<Vec<u8>, String> {
 fn read_asset_source(path: &std::path::Path) -> Result<Vec<u8>, String> {
     match path.extension().and_then(|e| e.to_str()) {
         Some("gltf" | "glb") => read_gltf_file(path),
+        Some("gvm") => {
+            let mut bytes = Vec::new();
+            std::fs::File::open(path)
+                .map_err(|error| error.to_string())?
+                .take((256 * 1024 * 1024 + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|error| error.to_string())?;
+            if bytes.len() > 256 * 1024 * 1024 {
+                return Err("Cooked mesh exceeds 256 MiB".into());
+            }
+            Ok(bytes)
+        }
         _ => read_source(path),
     }
 }
@@ -34,6 +47,8 @@ fn decode_mesh(name: &str, bytes: &[u8]) -> Result<Mesh, String> {
     let mesh = if name.ends_with(".gvc") {
         let cell = gv_editor::Cell::decode(bytes).ok_or("Invalid World Editor cell")?;
         cell.mesh().ok_or_else(|| "Terrain cell contains no visible surface or blocks".into())
+    } else if name.ends_with(".gvm") {
+        gv_assets::mesh_asset::decode(bytes)
     } else if name.ends_with(".obj") {
         import_obj(std::str::from_utf8(bytes).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
     } else {
@@ -347,7 +362,9 @@ impl MeshLibrary {
     }
 
     fn reload_mesh_from(&mut self, name: &str, path: &std::path::Path) -> Result<(), String> {
-        let mesh = read_asset_source(path).and_then(|bytes| decode_mesh(name, &bytes))?;
+        let mesh = read_asset_source(path)
+            .and_then(|bytes| decode_mesh(name, &bytes))
+            .map_err(|error| format!("{}: {error}", path.display()))?;
         self.cache.insert(name.to_owned(), mesh);
         if let Some(collision) = self.collision.remove(name) {
             self.collision_cache_bytes = self.collision_cache_bytes.saturating_sub(collision.memory_bytes());
@@ -460,13 +477,15 @@ impl MeshLibrary {
             }
             if !self.cache.contains_key(name) {
                 let path = std::path::Path::new("assets/meshes").join(name);
-                let mesh = read_asset_source(&path).and_then(|bytes| decode_mesh(name, &bytes));
+                let mesh = read_asset_source(&path)
+                    .and_then(|bytes| decode_mesh(name, &bytes))
+                    .map_err(|error| format!("{}: {error}", path.display()));
                 match mesh {
                     Ok(mesh) => {
                         self.cache.insert(name.clone(), mesh);
                     }
                     Err(error) => {
-                        self.error = Some(format!("{name}: {error}"));
+                        self.error = Some(error);
                         continue;
                     }
                 }

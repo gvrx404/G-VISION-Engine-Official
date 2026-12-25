@@ -71,11 +71,13 @@ impl ImportLedger {
     }
 
     pub fn to_json(&self) -> Result<String, String> {
-        let mut entries: Vec<_> = self.entries.iter().map(|(&id, &key)| (id, key)).collect();
-        if entries.len() > 100_000 {
+        if self.entries.len() > 100_000 {
             return Err("Import ledger exceeds entry limit".into());
         }
-        entries.sort_unstable_by_key(|(id, _)| id.to_string());
+        let mut entries = Vec::new();
+        entries.try_reserve_exact(self.entries.len()).map_err(|_| "Unable to allocate import ledger entries")?;
+        entries.extend(self.entries.iter().map(|(&id, &key)| (id, key)));
+        entries.sort_unstable_by_key(|(id, _)| *id);
         let json = serde_json::to_string(&LedgerFile { version: 1, entries }).map_err(|e| e.to_string())?;
         if json.len() > MAX_LEDGER_BYTES {
             return Err("Import ledger exceeds size limit".into());
@@ -91,10 +93,12 @@ impl ImportLedger {
         if file.version != 1 || file.entries.len() > 100_000 {
             return Err("Unsupported import ledger".into());
         }
-        let count = file.entries.len();
-        let entries: std::collections::HashMap<_, _> = file.entries.into_iter().collect();
-        if entries.len() != count {
-            return Err("Duplicate import ledger ID".into());
+        let mut entries = std::collections::HashMap::new();
+        entries.try_reserve(file.entries.len()).map_err(|_| "Unable to allocate import ledger map")?;
+        for (id, fingerprint) in file.entries {
+            if entries.insert(id, fingerprint).is_some() {
+                return Err("Duplicate import ledger ID".into());
+            }
         }
         Ok(Self { entries })
     }

@@ -98,14 +98,14 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Texture format import (in progress)
 - [x] External glTF base-color image packaging
 - [ ] Audio source import
-- [ ] Material source import
+- [ ] Material source import (in progress)
 - [ ] Skeleton source import
 - [ ] Import dependency graph
 - [ ] Import settings persistence
-- [ ] Deterministic import hashes
-- [ ] Incremental reimport
+- [x] Deterministic import hashes
+- [ ] Incremental reimport (in progress)
 - [ ] Import job cancellation
-- [ ] Import diagnostics
+- [ ] Import diagnostics (in progress)
 - [ ] Import preview thumbnails
 - [ ] Asset rename tracking
 - [ ] Asset move tracking
@@ -116,6 +116,10 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Import regression fixtures
 - [ ] Import performance tests
 - [ ] Import batch processing
+- [ ] Versioned static mesh cooking
+- [ ] Checksummed cooked mesh verification
+- [ ] Cooked mesh loading in Studio
+- [x] Deterministic and fallible incremental static mesh publication ledger
 
 ## Assets / Runtime
 
@@ -859,9 +863,9 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [x] Streamed mesh camera range culling
 - [x] Bounded background streamed mesh decoding
 - [x] Budget completed streamed mesh decode staging bytes
-- [x] Budget streamed mesh upload payload bytes per sync
+- [x] Budget streamed mesh geometry and mip-aware texture residency per sync
 - [x] Budgeted streamed mesh GPU uploads
-- [x] Cooperative streamed mesh import cancellation
+- [x] Cooperative source and cooked mesh decode and validation cancellation
 - [x] Preallocated streamed scene batch buffers
 - [x] Revision-gated unchanged partition scene sync
 - [x] Revision-gated unchanged terrain scene sync
@@ -869,8 +873,12 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [x] Budgeted decoded mesh CPU cache residency
 - [x] Streamed mesh cache eviction telemetry
 - [x] Streamed mesh geometry GPU buffer byte telemetry
+- [x] Track cached streamed mesh GPU texture residency
+- [x] LRU budget for cached streamed GPU texture residency
+- [x] Benchmark configuration and reporting for streamed texture cache budget
 - [x] Bound and reuse streamed scene instance scratch allocation
 - [x] Avoid streamed scene active asset name copies
+- [x] Track retained streamed asset-name cache memory
 - [x] Batch LRU victim selection for scene CPU caches
 - [x] LRU eviction counters for all scene CPU caches
 - [x] Aggregate partition scene CPU memory snapshot
@@ -900,7 +908,8 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Procedural mesh updates
 - [ ] Geometry batching benchmarks
 - [ ] Geometry debug overlays
-- [ ] Mesh import validation
+- [x] Mesh import validation
+- [x] Linear-time cooked texture deduplication and validation
 
 ## Rendering / Lighting
 
@@ -945,6 +954,7 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Physically based surface model (in progress)
 - [x] glTF metallic and roughness factors
 - [x] Embedded glTF base-color textures
+- [x] Fallible glTF texture cache growth
 - [x] GPU base-color mipmap generation
 - [x] Metallic roughness textures
 - [x] Normal map decoding

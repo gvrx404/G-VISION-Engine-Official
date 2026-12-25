@@ -24,9 +24,20 @@ use wgpu::*;
 mod process_memory;
 use process_memory::resident_bytes;
 
+struct BenchmarkOptions {
+    mesh_cache_budget: Option<usize>,
+    mesh_gpu_texture_cache_budget: Option<usize>,
+    decode_staging_budget: Option<usize>,
+    mesh_upload_byte_budget: Option<usize>,
+    instance_scratch_budget: Option<usize>,
+    mesh_variants: usize,
+    background_decode: bool,
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let mut mesh_cache_budget = None;
+    let mut mesh_gpu_texture_cache_budget = None;
     let mut decode_staging_budget = None;
     let mut mesh_upload_byte_budget = None;
     let mut instance_scratch_budget = None;
@@ -37,6 +48,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--mesh-cache-budget" => {
                 let bytes = args.next().ok_or("--mesh-cache-budget requires BYTES")?;
                 mesh_cache_budget = Some(bytes.parse::<usize>()?);
+            }
+            "--mesh-gpu-texture-cache-budget" => {
+                let bytes = args.next().ok_or("--mesh-gpu-texture-cache-budget requires BYTES")?;
+                mesh_gpu_texture_cache_budget = Some(bytes.parse::<usize>()?);
             }
             "--decode-staging-budget" => {
                 let bytes = args.next().ok_or("--decode-staging-budget requires BYTES")?;
@@ -55,7 +70,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--background-decode" => background_decode = true,
             _ => {
-                return Err("usage: integrated_world_benchmark [--mesh-cache-budget BYTES] [--decode-staging-budget BYTES] [--mesh-upload-byte-budget BYTES] [--instance-scratch-budget BYTES] [--mesh-variants COUNT] [--background-decode]".into())
+                return Err("usage: integrated_world_benchmark [--mesh-cache-budget BYTES] [--mesh-gpu-texture-cache-budget BYTES] [--decode-staging-budget BYTES] [--mesh-upload-byte-budget BYTES] [--instance-scratch-budget BYTES] [--mesh-variants COUNT] [--background-decode]".into())
             }
         }
     }
@@ -65,28 +80,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::id(),
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
     ));
-    let result = run(
-        &path,
+    let options = BenchmarkOptions {
         mesh_cache_budget,
+        mesh_gpu_texture_cache_budget,
         decode_staging_budget,
         mesh_upload_byte_budget,
         instance_scratch_budget,
         mesh_variants,
         background_decode,
-    );
+    };
+    let result = run(&path, options);
     let _ = std::fs::remove_file(path);
     result
 }
 
-fn run(
-    path: &std::path::Path,
-    mesh_cache_budget: Option<usize>,
-    decode_staging_budget: Option<usize>,
-    mesh_upload_byte_budget: Option<usize>,
-    instance_scratch_budget: Option<usize>,
-    mesh_variants: usize,
-    background_decode: bool,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn run(path: &std::path::Path, options: BenchmarkOptions) -> Result<(), Box<dyn std::error::Error>> {
+    let BenchmarkOptions {
+        mesh_cache_budget,
+        mesh_gpu_texture_cache_budget,
+        decode_staging_budget,
+        mesh_upload_byte_budget,
+        instance_scratch_budget,
+        mesh_variants,
+        background_decode,
+    } = options;
     let mesh_bytes = include_bytes!("../../../assets/meshes/CheckerPanel.gltf").to_vec();
     let mut entries = BTreeMap::new();
     let mut cells = Vec::new();
@@ -137,6 +154,9 @@ fn run(
     let mut scene = PartitionScene::default();
     if let Some(budget) = mesh_cache_budget {
         scene.set_mesh_cache_budget(budget);
+    }
+    if let Some(budget) = mesh_gpu_texture_cache_budget {
+        scene.set_mesh_cache_gpu_texture_budget(budget);
     }
     if background_decode {
         scene.enable_background_mesh_decoding(1, 2);
@@ -200,9 +220,11 @@ fn run(
     let mut peak_previous_scene_instances_bytes = 0;
     let mut peak_scene_instance_scratch_bytes = 0;
     let mut peak_active_asset_scratch_bytes = 0;
+    let mut peak_asset_name_cache_bytes = 0;
     let mut peak_mesh_cache_bytes = 0;
     let mut peak_instance_cache_bytes = 0;
     let mut peak_mesh_gpu_buffer_bytes = 0u64;
+    let mut peak_cached_mesh_gpu_texture_bytes = 0usize;
     let mut peak_attachment_pool_bytes = 0u64;
     let mut peak_tracked_gpu_bytes = 0u64;
     let mut peak_mesh_upload_payload_bytes = 0usize;
@@ -213,6 +235,7 @@ fn run(
     let mut scene_instance_scratch_budget_bytes = 0;
     let mut decoded_mesh_staging_budget_bytes = None;
     let mut mesh_upload_payload_budget_bytes = None;
+    let mut mesh_gpu_texture_cache_budget_bytes = None;
     let mut mesh_cache_evictions = 0;
     let mut instance_cache_evictions = 0;
     let mut terrain_cache_evictions = 0;
@@ -277,13 +300,20 @@ fn run(
             peak_previous_scene_instances_bytes.max(scene_memory.previous_scene_instances);
         peak_scene_instance_scratch_bytes = peak_scene_instance_scratch_bytes.max(scene_memory.scene_instance_scratch);
         peak_active_asset_scratch_bytes = peak_active_asset_scratch_bytes.max(scene_memory.active_asset_scratch);
+        peak_asset_name_cache_bytes = peak_asset_name_cache_bytes.max(scene_memory.asset_name_cache);
         peak_mesh_cache_bytes = peak_mesh_cache_bytes.max(scene_memory.decoded_mesh_assets);
         peak_instance_cache_bytes = peak_instance_cache_bytes.max(scene_memory.transformed_instances);
         let mesh_gpu_bytes = renderer.mesh_buffer_memory().total_bytes();
         let attachment_pool_bytes = renderer.attachment_pool_bytes()?;
+        peak_cached_mesh_gpu_texture_bytes =
+            peak_cached_mesh_gpu_texture_bytes.max(scene_memory.cached_mesh_gpu_texture_bytes);
         peak_mesh_gpu_buffer_bytes = peak_mesh_gpu_buffer_bytes.max(mesh_gpu_bytes);
         peak_attachment_pool_bytes = peak_attachment_pool_bytes.max(attachment_pool_bytes);
-        peak_tracked_gpu_bytes = peak_tracked_gpu_bytes.max(mesh_gpu_bytes.saturating_add(attachment_pool_bytes));
+        peak_tracked_gpu_bytes = peak_tracked_gpu_bytes.max(
+            mesh_gpu_bytes
+                .saturating_add(attachment_pool_bytes)
+                .saturating_add(scene_memory.cached_mesh_gpu_texture_bytes as u64),
+        );
         peak_decoded_mesh_staging_bytes =
             peak_decoded_mesh_staging_bytes.max(scene_memory.decoded_meshes_waiting_upload);
         instance_cache_budget_bytes = scene_memory.instance_cache_budget_bytes;
@@ -292,6 +322,7 @@ fn run(
         scene_instance_scratch_budget_bytes = scene_memory.scene_instance_scratch_budget_bytes;
         decoded_mesh_staging_budget_bytes = scene_memory.decoded_mesh_staging_budget_bytes;
         mesh_upload_payload_budget_bytes = scene_memory.mesh_upload_payload_budget_bytes;
+        mesh_gpu_texture_cache_budget_bytes = scene_memory.mesh_cache_gpu_texture_budget_bytes;
         mesh_cache_evictions = scene.mesh_cache_evictions();
         instance_cache_evictions = scene_memory.instance_cache_evictions;
         terrain_cache_evictions = scene_memory.terrain_cache_evictions;
@@ -334,9 +365,10 @@ fn run(
     let scene_p95 = p95(&mut scene_samples);
     let render_p95 = p95(&mut render_samples);
     println!(
-        "{{\"frames\":80,\"measured_frames\":{},\"mesh_instances\":{mesh_instances},\"mesh_variants\":{mesh_variants},\"mesh_uploads\":{mesh_uploads},\"mesh_cache_evictions\":{mesh_cache_evictions},\"instance_cache_evictions\":{instance_cache_evictions},\"terrain_cache_evictions\":{terrain_cache_evictions},\"mesh_cache_budget_bytes\":{},\"decoded_mesh_staging_budget_bytes\":{},\"mesh_upload_payload_budget_bytes\":{},\"peak_mesh_upload_payload_bytes_per_sync\":{peak_mesh_upload_payload_bytes},\"instance_cache_budget_bytes\":{instance_cache_budget_bytes},\"terrain_cache_budget_bytes\":{terrain_cache_budget_bytes},\"scene_snapshot_budget_bytes\":{scene_snapshot_budget_bytes},\"scene_instance_scratch_budget_bytes\":{scene_instance_scratch_budget_bytes},\"background_decode\":{background_decode},\"peak_pending_mesh_decodes\":{peak_pending_mesh_decodes},\"peak_deferred_mesh_decodes\":{peak_deferred_mesh_decodes},\"peak_decoded_mesh_staging_bytes\":{peak_decoded_mesh_staging_bytes},\"peak_mesh_gpu_buffer_bytes\":{peak_mesh_gpu_buffer_bytes},\"peak_attachment_pool_bytes\":{peak_attachment_pool_bytes},\"peak_tracked_gpu_bytes\":{peak_tracked_gpu_bytes},\"peak_previous_scene_instances_bytes\":{peak_previous_scene_instances_bytes},\"peak_scene_instance_scratch_bytes\":{peak_scene_instance_scratch_bytes},\"peak_active_asset_scratch_bytes\":{peak_active_asset_scratch_bytes},\"collision_hits\":{hits},\"collider_installs\":{installs},\"scene_rebuilds\":{scene_rebuilds},\"scene_full_uploads\":{scene_full_uploads},\"scene_full_upload_bytes\":{scene_full_upload_bytes},\"scene_partial_upload_bytes\":{scene_partial_upload_bytes},\"scene_vertex_updates\":{scene_vertex_updates},\"scene_index_updates\":{scene_index_updates},\"scene_unchanged_frames\":{scene_unchanged},\"peak_stream_bytes\":{peak_stream_bytes},\"peak_stream_capacity_bytes\":{peak_stream_capacity_bytes},\"peak_stream_retained_evicted_bytes\":{peak_stream_retained_evicted_bytes},\"peak_stream_retained_evicted_capacity_bytes\":{peak_stream_retained_evicted_capacity_bytes},\"peak_stream_retired_metadata_capacity_bytes\":{peak_stream_retired_metadata_capacity_bytes},\"peak_stream_manifest_bytes\":{peak_stream_manifest_bytes},\"peak_stream_accounted_bytes\":{peak_stream_accounted_bytes},\"peak_terrain_cache_bytes\":{peak_terrain_cache_bytes},\"peak_snapshot_bytes\":{peak_snapshot_bytes},\"peak_scene_cpu_bytes\":{peak_scene_cpu_bytes},\"peak_mesh_cache_bytes\":{peak_mesh_cache_bytes},\"peak_instance_cache_bytes\":{peak_instance_cache_bytes},\"peak_process_rss_bytes\":{},\"wall_p95_ms\":{wall_p95:.3},\"stream_p95_ms\":{stream_p95:.3},\"physics_p95_ms\":{physics_p95:.3},\"scene_p95_ms\":{scene_p95:.3},\"render_p95_ms\":{render_p95:.3},\"wall_max_ms\":{:.3}}}",
+        "{{\"frames\":80,\"measured_frames\":{},\"mesh_instances\":{mesh_instances},\"mesh_variants\":{mesh_variants},\"mesh_uploads\":{mesh_uploads},\"mesh_cache_evictions\":{mesh_cache_evictions},\"instance_cache_evictions\":{instance_cache_evictions},\"terrain_cache_evictions\":{terrain_cache_evictions},\"mesh_cache_budget_bytes\":{},\"mesh_gpu_texture_cache_budget_bytes\":{},\"decoded_mesh_staging_budget_bytes\":{},\"mesh_upload_payload_budget_bytes\":{},\"peak_mesh_upload_payload_bytes_per_sync\":{peak_mesh_upload_payload_bytes},\"instance_cache_budget_bytes\":{instance_cache_budget_bytes},\"terrain_cache_budget_bytes\":{terrain_cache_budget_bytes},\"scene_snapshot_budget_bytes\":{scene_snapshot_budget_bytes},\"scene_instance_scratch_budget_bytes\":{scene_instance_scratch_budget_bytes},\"background_decode\":{background_decode},\"peak_pending_mesh_decodes\":{peak_pending_mesh_decodes},\"peak_deferred_mesh_decodes\":{peak_deferred_mesh_decodes},\"peak_decoded_mesh_staging_bytes\":{peak_decoded_mesh_staging_bytes},\"peak_mesh_gpu_buffer_bytes\":{peak_mesh_gpu_buffer_bytes},\"peak_cached_mesh_gpu_texture_bytes\":{peak_cached_mesh_gpu_texture_bytes},\"peak_attachment_pool_bytes\":{peak_attachment_pool_bytes},\"peak_tracked_gpu_bytes\":{peak_tracked_gpu_bytes},\"peak_previous_scene_instances_bytes\":{peak_previous_scene_instances_bytes},\"peak_scene_instance_scratch_bytes\":{peak_scene_instance_scratch_bytes},\"peak_active_asset_scratch_bytes\":{peak_active_asset_scratch_bytes},\"peak_asset_name_cache_bytes\":{peak_asset_name_cache_bytes},\"collision_hits\":{hits},\"collider_installs\":{installs},\"scene_rebuilds\":{scene_rebuilds},\"scene_full_uploads\":{scene_full_uploads},\"scene_full_upload_bytes\":{scene_full_upload_bytes},\"scene_partial_upload_bytes\":{scene_partial_upload_bytes},\"scene_vertex_updates\":{scene_vertex_updates},\"scene_index_updates\":{scene_index_updates},\"scene_unchanged_frames\":{scene_unchanged},\"peak_stream_bytes\":{peak_stream_bytes},\"peak_stream_capacity_bytes\":{peak_stream_capacity_bytes},\"peak_stream_retained_evicted_bytes\":{peak_stream_retained_evicted_bytes},\"peak_stream_retained_evicted_capacity_bytes\":{peak_stream_retained_evicted_capacity_bytes},\"peak_stream_retired_metadata_capacity_bytes\":{peak_stream_retired_metadata_capacity_bytes},\"peak_stream_manifest_bytes\":{peak_stream_manifest_bytes},\"peak_stream_accounted_bytes\":{peak_stream_accounted_bytes},\"peak_terrain_cache_bytes\":{peak_terrain_cache_bytes},\"peak_snapshot_bytes\":{peak_snapshot_bytes},\"peak_scene_cpu_bytes\":{peak_scene_cpu_bytes},\"peak_mesh_cache_bytes\":{peak_mesh_cache_bytes},\"peak_instance_cache_bytes\":{peak_instance_cache_bytes},\"peak_process_rss_bytes\":{},\"wall_p95_ms\":{wall_p95:.3},\"stream_p95_ms\":{stream_p95:.3},\"physics_p95_ms\":{physics_p95:.3},\"scene_p95_ms\":{scene_p95:.3},\"render_p95_ms\":{render_p95:.3},\"wall_max_ms\":{:.3}}}",
         samples.len(),
         mesh_cache_budget.map_or("null".to_owned(), |n| n.to_string()),
+        mesh_gpu_texture_cache_budget_bytes.map_or("null".to_owned(), |n| n.to_string()),
         decoded_mesh_staging_budget_bytes.map_or("null".to_owned(), |n| n.to_string()),
         mesh_upload_payload_budget_bytes.map_or("null".to_owned(), |n| n.to_string()),
         peak_rss.map_or("null".to_owned(), |n| n.to_string()),

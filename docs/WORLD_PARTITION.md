@@ -49,16 +49,22 @@ capturing edits.
 
 Enable `gv-render-wgpu/world-partition` to use `PartitionScene`. After
 streaming and ECS synchronization, call `PartitionScene::sync` with the renderer,
-stream and ECS world. It decodes resident OBJ or embedded glTF/GLB meshes,
+stream and ECS world. It decodes resident OBJ, embedded glTF/GLB and cooked GVM meshes,
 uploads material textures, and builds the forward mesh batch from transforms.
 Unchanged scenes skip rebuilding. Call `clear` to release the batch and cache. `PartitionScene::mesh_cache_cpu_bytes` and
 `SceneUpdate::mesh_cache_cpu_bytes` report retained CPU payload capacity for
-decoded vertices, indices, section records and unique material pixels. GPU
-texture allocations and allocator overhead are excluded.
+decoded vertices, indices, section records and unique material pixels.
+`PartitionScene::memory_usage` also reports estimated retained GPU material
+texture texels, including mip chains, in `cached_mesh_gpu_texture_bytes`; GPU
+buffer allocation and driver alignment are excluded. Cache budget accounting
+excludes renderer-held bind-group references.
 Use `PartitionScene::set_mesh_cache_budget` to bound retained CPU mesh and
 material payload capacity. Least recently used decoded meshes are evicted
 when the limit is exceeded; the uploaded GPU batch remains valid. A zero
 budget drops all decoded mesh cache entries.
+Use `PartitionScene::set_mesh_cache_gpu_texture_budget` to trim by estimated
+mip-inclusive GPU texture bytes. Active batch references can remain alive until
+a later batch upload. `clear_mesh_cache_gpu_texture_budget` removes the limit.
 `PartitionScene::mesh_cache_evictions` reports the cumulative number of entries
 removed by budget trimming.
 The budget covers retained decoded CPU payload capacity, not pending decode
@@ -66,8 +72,8 @@ results or temporary scene-build allocations; a rebuild can temporarily
 exceed it before least recently used entries are released.
 `PartitionScene::memory_usage` summarizes decoded assets, meshes waiting for
 GPU upload, transformed instances, terrain meshes and scene snapshots. It
-excludes in-flight worker allocations, GPU resources and allocator overhead.
-The snapshot reports the configured mesh budget and effective instance, terrain
+excludes in-flight worker allocations and allocator overhead; cached streamed GPU texture estimates are reported separately.
+The snapshot reports configured CPU mesh and GPU texture cache budgets, plus effective instance, terrain
 and scene snapshot budgets, including defaults.
 It also reports cumulative LRU evictions for mesh, transformed-instance and
 terrain caches.
@@ -75,7 +81,7 @@ The scene reuses one scratch instance vector across syncs rather than allocating
 a new list on each rebuild. Active asset membership keeps borrowed names from the
 instance list, avoiding a duplicate owned string for each resident mesh. Its retained capacity is limited to 1 MiB by default;
 `set_scene_instance_scratch_budget` can change the limit, and zero drops scratch
-capacity after use. Memory snapshots include both instance-list capacities.
+capacity after use. Memory snapshots include both instance-list capacities and the retained asset-name cache storage estimate.
 `ForwardRenderer::mesh_buffer_memory` reports the active geometry vertex,
 previous-position and index buffer allocation sizes. Its total excludes material
 textures, transient render attachments and driver allocations.
@@ -99,7 +105,7 @@ bounds while mesh range tests use entity origins.
 
 Background mesh decoding is opt in through
 `PartitionScene::enable_background_mesh_decoding(workers, queued_jobs)`. The
-bounded G-VISION worker pool decodes resident OBJ and embedded glTF/GLB payloads
+bounded G-VISION worker pool decodes resident OBJ, embedded glTF/GLB and cooked GVM payloads
 off the renderer thread; texture creation and GPU uploads stay on the renderer
 thread. Assets outside the current visible entity set cancel their task. Queue
 pressure leaves assets pending so later sync calls can retry submission.
@@ -108,15 +114,18 @@ for upload; `deferred_mesh_decodes` is the subset waiting for a free task slot.
 With background decoding enabled, at most two completed meshes upload per sync
 by default; configure this with
 `set_background_mesh_upload_budget`. `SceneUpdate::mesh_uploads` reports actual
-GPU uploads during that call. Decoded meshes waiting for upload remain bounded by
+GPU uploads during that call. The optional set_background_mesh_upload_byte_budget
+limits estimated geometry plus unique material texture residency per sync;
+mipmapped textures include their full mip chain. A single mesh may exceed this
+limit so it can still make progress. Decoded meshes waiting for upload remain bounded by
 the worker and queue task limit. `set_background_mesh_staging_budget` adds a
 byte limit for completed meshes waiting on the renderer thread. One completed
 mesh may push staging over the limit because payloads cannot be split; worker
 allocations and running tasks are outside this staging budget.
 Completed tasks are inspected in sorted asset-name order for repeatable upload
 selection. Tasks for assets that leave residency or the visible range receive a
-cooperative cancellation request. OBJ and glTF geometry
-loops check it periodically. Bounded JSON, base64 and image decode steps can
+cooperative cancellation request. OBJ, glTF and cooked GVM geometry
+loops check cancellation periodically. Bounded JSON, base64 and image decode steps can
 finish before releasing their buffers.
 Cancelled results are discarded. Call `disable_background_mesh_decoding` to
 return to synchronous loading. Worker and queue capacities also bound decoded

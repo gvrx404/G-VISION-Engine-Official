@@ -9,6 +9,10 @@ const USAGE: &str = "Usage: gv-cook <source-directory> <new-pack-file>
        gv-cook --dependency-check <manifest-json>
        gv-cook --skin-list <model> <skin-index>
        gv-cook --skin-fingerprint <model> <settings>
+       gv-cook --mesh-fingerprint <model>
+       gv-cook --mesh-cook <model> <new-cooked-mesh>
+       gv-cook --mesh-verify <cooked-mesh>
+       gv-cook --mesh-reimport <model> <asset-id> <ledger-json> <cooked-mesh>
        gv-cook --lod-check <model> <mesh> <primitive> <skin> <animation> <joint-budget> <samples> <max-error> [required-joints-comma-separated]";
 
 fn lod_check(args: &[std::ffi::OsString]) -> Result<bool, String> {
@@ -72,6 +76,10 @@ fn main() {
         "--bound-clip",
         "--bound-clips",
         "--skin-fingerprint",
+        "--mesh-fingerprint",
+        "--mesh-cook",
+        "--mesh-verify",
+        "--mesh-reimport",
         "--skin-list",
         "--events",
         "--inspect",
@@ -215,6 +223,119 @@ fn main() {
             Ok(key) => println!("{}", key.hex()),
             Err(error) => {
                 eprintln!("Fingerprint failed: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if args.first().is_some_and(|arg| arg == "--mesh-fingerprint") {
+        if args.len() != 2 {
+            eprintln!("Usage: gv-cook --mesh-fingerprint <model.gltf|model.glb>");
+            std::process::exit(2);
+        }
+        match gv_assets::gltf_reimport::prepare_static_file(Path::new(&args[1])) {
+            Ok(prepared) => println!("{}", prepared.fingerprint().hex()),
+            Err(error) => {
+                eprintln!("Fingerprint failed: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if args.first().is_some_and(|arg| arg == "--mesh-cook") {
+        let result = (|| -> Result<_, String> {
+            if args.len() != 3 {
+                return Err("Usage: gv-cook --mesh-cook <model.gltf|model.glb> <new-cooked-mesh>".into());
+            }
+            let prepared = gv_assets::gltf_reimport::prepare_static_file(Path::new(&args[1]))?;
+            let mesh = prepared.import()?;
+            let encoded = gv_assets::mesh_asset::encode(&mesh)?;
+            let decoded = gv_assets::mesh_asset::decode(&encoded)?;
+            if decoded.vertices.len() != mesh.vertices.len() || decoded.indices != mesh.indices {
+                return Err("Cooked mesh round-trip validation failed".into());
+            }
+            let output = Path::new(&args[2]);
+            if output.exists() {
+                return Err("Cooked mesh output already exists".into());
+            }
+            let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            let temp = parent.join(format!(".gv-mesh-{}.tmp", uuid::Uuid::new_v4()));
+            let result = (|| -> std::io::Result<()> {
+                use std::io::Write;
+                let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+                file.write_all(&encoded)?;
+                file.sync_all()?;
+                std::fs::hard_link(&temp, output)
+            })();
+            let _ = std::fs::remove_file(temp);
+            result.map_err(|error| error.to_string())?;
+            let max_emissive = mesh.vertices.iter().map(|vertex| vertex.emissive.max_element()).fold(0.0, f32::max);
+            Ok(serde_json::json!({"vertices": mesh.vertices.len(), "indices": mesh.indices.len(),
+                "sections": mesh.sections.len(), "bytes": encoded.len(), "max_emissive": max_emissive,
+                "fingerprint": prepared.fingerprint().hex()}))
+        })();
+        match result {
+            Ok(summary) => println!("{}", serde_json::to_string_pretty(&summary).unwrap()),
+            Err(error) => {
+                eprintln!("Mesh cooking failed: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if args.first().is_some_and(|arg| arg == "--mesh-verify") {
+        let result = (|| -> Result<_, String> {
+            if args.len() != 2 {
+                return Err("Usage: gv-cook --mesh-verify <cooked-mesh>".into());
+            }
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            std::fs::File::open(Path::new(&args[1]))
+                .map_err(|error| error.to_string())?
+                .take(256 * 1024 * 1024 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|error| error.to_string())?;
+            let mesh = gv_assets::mesh_asset::decode(&bytes)?;
+            let max_emissive = mesh.vertices.iter().map(|vertex| vertex.emissive.max_element()).fold(0.0, f32::max);
+            Ok(serde_json::json!({"valid": true, "vertices": mesh.vertices.len(), "indices": mesh.indices.len(),
+                "sections": mesh.sections.len(), "bytes": bytes.len(), "max_emissive": max_emissive}))
+        })();
+        match result {
+            Ok(summary) => println!("{}", serde_json::to_string_pretty(&summary).unwrap()),
+            Err(error) => {
+                eprintln!("Cooked mesh verification failed: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if args.first().is_some_and(|arg| arg == "--mesh-reimport") {
+        let result = (|| -> Result<_, String> {
+            if args.len() != 5 {
+                return Err(
+                    "Usage: gv-cook --mesh-reimport <model.gltf|model.glb> <asset-id> <ledger.json> <mesh.gvm>".into(),
+                );
+            }
+            let id = args[2]
+                .to_str()
+                .ok_or("Invalid asset ID")?
+                .parse::<gv_assets::AssetId>()
+                .map_err(|error| format!("Invalid asset ID: {error}"))?;
+            let outcome = gv_assets::gltf_reimport::reimport_static_file(
+                Path::new(&args[1]),
+                id,
+                Path::new(&args[3]),
+                Path::new(&args[4]),
+            )?;
+            Ok(serde_json::json!({"outcome": match outcome {
+                gv_assets::gltf_settings::ImportOutcome::Reused => "reused",
+                gv_assets::gltf_settings::ImportOutcome::Published => "published",
+            }}))
+        })();
+        match result {
+            Ok(summary) => println!("{}", serde_json::to_string_pretty(&summary).unwrap()),
+            Err(error) => {
+                eprintln!("Mesh reimport failed: {error}");
                 std::process::exit(1);
             }
         }

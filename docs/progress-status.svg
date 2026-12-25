@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="11434" viewBox="0 0 1000 11434" role="img" aria-label="G-VISION milestone progress"><rect width="1000" height="11434" rx="14" fill="#000000"/><g font-family="Segoe UI,Arial,sans-serif">
 <text x="28" y="34" fill="#a8a8a8" font-size="12" font-weight="700" text-anchor="start">G-VISION / ENGINE PROGRESS</text>
 <text x="28" y="72" fill="#ffffff" font-size="31" font-weight="700" text-anchor="start">Development status</text>
-<text x="972" y="72" fill="#ffffff" font-size="34" font-weight="700" text-anchor="end">24.8%</text>
+<text x="972" y="72" fill="#ffffff" font-size="34" font-weight="700" text-anchor="end">25.7%</text>
 <rect x="28" y="90" width="944" height="8" rx="4" fill="#292929"/>
-<rect x="28" y="90" width="234.1" height="8" rx="4" fill="#30c96b"/>
-<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">363/1464 complete · 82 partial · 1019 planned</text>
+<rect x="28" y="90" width="242.6" height="8" rx="4" fill="#30c96b"/>
+<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">381/1483 complete · 85 partial · 1017 planned</text>
 <text x="28" y="164" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Prototype milestones</text>
 <circle cx="720" cy="159" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="730" y="164" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Done</text>
@@ -69,7 +69,7 @@
 <text x="58" y="971" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Asset records</text>
 <rect x="348" y="182" width="304" height="6852" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="362" y="205" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Rendering</text>
-<text x="362" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">19/22 complete</text>
+<text x="362" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">27/30 complete</text>
 <circle cx="366" cy="251" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="378" y="255" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Forward renderer</text>
 <circle cx="366" cy="279" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
@@ -127,6 +127,31 @@
 <text x="378" y="1023" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Ambient occlusion inputs</text>
 <circle cx="366" cy="1047" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
 <text x="378" y="1051" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Material parameter blocks</text>
+<circle cx="366" cy="1075" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1079" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Mip-aware streamed mesh GPU</text>
+<text x="378" y="1095" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">upload admission estimate</text>
+<circle cx="366" cy="1119" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1123" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Cancellation-aware cooked</text>
+<text x="378" y="1139" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">mesh index validation</text>
+<circle cx="366" cy="1163" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1167" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Linear-time deterministic</text>
+<text x="378" y="1183" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">cooked texture indexing</text>
+<circle cx="366" cy="1207" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1211" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Fallible glTF material texture</text>
+<text x="378" y="1227" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">cache growth</text>
+<circle cx="366" cy="1251" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1255" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Track retained streamed mesh</text>
+<text x="378" y="1271" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">GPU texture residency</text>
+<circle cx="366" cy="1295" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1299" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">LRU budget for retained</text>
+<text x="378" y="1315" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">streamed mesh GPU textures</text>
+<circle cx="366" cy="1339" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1343" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Benchmark configuration and</text>
+<text x="378" y="1359" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">reporting for streamed</text>
+<text x="378" y="1375" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">texture cache budget</text>
+<circle cx="366" cy="1399" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1403" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Track retained streamed</text>
+<text x="378" y="1419" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">asset-name cache memory</text>
 <rect x="668" y="182" width="304" height="6852" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="682" y="205" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Simulation</text>
 <text x="682" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">147/154 complete</text>
@@ -658,7 +683,7 @@
 <text x="378" y="7207" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Production multiplayer</text>
 <rect x="668" y="7050" width="304" height="808" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="682" y="7073" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Production</text>
-<text x="682" y="7098" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">3/6 complete</text>
+<text x="682" y="7098" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">4/7 complete</text>
 <circle cx="686" cy="7119" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="698" y="7123" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Asset cooking</text>
 <circle cx="686" cy="7147" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
@@ -672,12 +697,15 @@
 <text x="698" y="7251" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World streaming</text>
 <circle cx="686" cy="7275" r="4" fill="#101010" stroke="#666666" stroke-width="1"/>
 <text x="698" y="7279" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Release packaging</text>
-<text x="28" y="7892" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Production roadmap · 1239 deliverables</text>
+<circle cx="686" cy="7303" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="698" y="7307" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Fallible deterministic import</text>
+<text x="698" y="7323" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">ledger serialization</text>
+<text x="28" y="7892" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Production roadmap · 1249 deliverables</text>
 <rect x="28" y="7908" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="42" y="7928" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Rendering</text>
-<text x="42" y="7951" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">52/219 complete</text>
+<text x="42" y="7951" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">59/225 complete</text>
 <rect x="42" y="7960" width="276" height="4" rx="2" fill="#303030"/>
-<rect x="42" y="7960" width="65.5" height="4" rx="2" fill="#30c96b"/>
+<rect x="42" y="7960" width="72.4" height="4" rx="2" fill="#30c96b"/>
 <rect x="348" y="7908" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="362" y="7928" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World</text>
 <text x="362" y="7951" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">52/129 complete</text>
@@ -705,9 +733,9 @@
 <rect x="682" y="8034" width="0.0" height="4" rx="2" fill="#30c96b"/>
 <rect x="28" y="8056" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="42" y="8076" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Assets</text>
-<text x="42" y="8099" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">14/78 complete</text>
+<text x="42" y="8099" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">16/82 complete</text>
 <rect x="42" y="8108" width="276" height="4" rx="2" fill="#303030"/>
-<rect x="42" y="8108" width="49.5" height="4" rx="2" fill="#30c96b"/>
+<rect x="42" y="8108" width="53.9" height="4" rx="2" fill="#30c96b"/>
 <rect x="348" y="8056" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="362" y="8076" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Studio</text>
 <text x="362" y="8099" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">26/66 complete</text>
@@ -1335,5 +1363,5 @@
 <circle cx="366" cy="11339" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="378" y="11343" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Procedural terrain detail</text>
 <text x="378" y="11359" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">texture in World View</text>
-<text x="28" y="11418" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision f55e4cf · Repository milestones</text>
+<text x="28" y="11418" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision f55e4cfe · Repository milestones</text>
 </g></svg>

@@ -255,10 +255,23 @@ pub fn import_gltf_with_cancellation(source: &[u8], mut is_cancelled: impl FnMut
         }
         if let Some(source_mesh) = node.mesh() {
             if node.skin().is_some() {
-                return Err("Skinned glTF meshes require animation import".into());
+                return Err(format!(
+                    "glTF node {} mesh {} is skinned; use animation import",
+                    node.index(),
+                    source_mesh.index()
+                ));
             }
             for primitive in source_mesh.primitives() {
-                append_material_primitive(&mut mesh, primitive, &buffers, transform, &mut textures, &mut is_cancelled)?;
+                let primitive_index = primitive.index();
+                append_material_primitive(&mut mesh, primitive, &buffers, transform, &mut textures, &mut is_cancelled)
+                    .map_err(|error| {
+                        format!(
+                            "glTF node {} mesh {} primitive {}: {error}",
+                            node.index(),
+                            source_mesh.index(),
+                            primitive_index
+                        )
+                    })?;
             }
         }
     }
@@ -458,6 +471,7 @@ impl TextureCache<'_> {
         if length > self.remaining as u64 {
             return Err("glTF decoded material texture exceeds import limits".into());
         }
+        self.decoded.try_reserve(1).map_err(|_| "Unable to allocate glTF texture cache")?;
         let mut reader = make_reader();
         let mut limits = image::Limits::default();
         limits.max_image_width = Some(width);
@@ -662,12 +676,19 @@ fn append_primitive(
     let material = primitive.material();
     let [r, g, b, factor_alpha] = material.pbr_metallic_roughness().base_color_factor();
     let base_color = Vec3::new(r, g, b);
-    let emissive = Vec3::from(material.emissive_factor());
+    let emissive_strength = material.emissive_strength().unwrap_or(1.);
+    if !emissive_strength.is_finite() || !(0. ..=1_000_000.).contains(&emissive_strength) {
+        return Err("Invalid glTF emissive strength".into());
+    }
+    let emissive_factor = Vec3::from(material.emissive_factor());
+    let emissive = emissive_factor * emissive_strength;
     let pbr = material.pbr_metallic_roughness();
     let factors = [pbr.metallic_factor(), pbr.roughness_factor()];
     let cutoff = if alpha_mode == AlphaMode::Mask { material.alpha_cutoff().unwrap_or(0.5) } else { 0. };
     if !valid_color(base_color)
-        || !valid_color(emissive)
+        || !valid_color(emissive_factor)
+        || !emissive.is_finite()
+        || emissive.max_element() > 1_000_000.
         || factors.iter().any(|value| !value.is_finite() || !(0. ..=1.).contains(value))
         || !factor_alpha.is_finite()
         || !(0. ..=1.).contains(&factor_alpha)
