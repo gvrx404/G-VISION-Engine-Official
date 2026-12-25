@@ -34,5 +34,23 @@
       "partial": 82,
       "total": 1394
     }
+  },
+  {
+    "date": "2026-12-25",
+    "prototype": {
+      "done": 164,
+      "partial": 14,
+      "total": 181
+    },
+    "production": {
+      "done": 155,
+      "partial": 68,
+      "total": 1239
+    },
+    "overall": {
+      "done": 319,
+      "partial": 82,
+      "total": 1420
+    }
   }
 ]

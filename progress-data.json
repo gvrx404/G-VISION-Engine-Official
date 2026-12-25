@@ -954,10 +954,27 @@
       "name": "Simulation",
       "items": [
         {
+          "name": "Batched retired-payload bookkeeping for world stream unloads",
+          "status": "done",
+          "paths": [
+            "crates/gv-world/src/partition_stream.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
           "name": "Jolt box physics",
           "status": "done",
           "paths": [
             "crates/gv-jolt/src/lib.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Stream decoded mesh positions directly into collision mesh construction",
+          "status": "done",
+          "paths": [
+            "crates/gv-physics/src/triangle_mesh.rs",
+            "apps/editor/src/studio_mesh.rs"
           ],
           "evidencePresent": true
         },
@@ -1984,6 +2001,106 @@
           "evidencePresent": true
         },
         {
+          "name": "Prune inactive decoded mesh and collision cache entries",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/studio_mesh.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Shrink oversized Studio scene scratch buffers after reductions",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/studio_mesh.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Show Studio scene assembly scratch capacity in viewport resources",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/studio_mesh.rs",
+            "apps/editor/src/bin/gv-studio.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Show decoded mesh and collision cache capacities in viewport resources",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/studio_mesh.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "crates/gv-physics/src/triangle_mesh.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Show Studio viewport color-target allocation estimate",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Show retained Studio material texture allocation estimate",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Show active Studio mesh GPU buffer capacities",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Reuse retained CPU position snapshots across mesh uploads",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Show Studio shadow depth texture memory estimate",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/src/shadow_atlas.rs",
+            "crates/gv-render-wgpu/src/shadow_cascades.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Show Studio tracked CPU and GPU resource subtotals",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/STUDIO_PHASES.md"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Validate decoded Studio mesh payloads before caching",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/studio_mesh.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
           "name": "Move and scale",
           "status": "done",
           "paths": [
@@ -2114,10 +2231,10 @@
     }
   ],
   "roadmap": {
-    "total": 1394,
-    "done": 293,
+    "total": 1420,
+    "done": 319,
     "partial": 82,
-    "productionTotal": 1226,
+    "productionTotal": 1239,
     "areas": [
       {
         "name": "Rendering",
@@ -2128,8 +2245,8 @@
       },
       {
         "name": "World",
-        "total": 128,
-        "done": 51,
+        "total": 129,
+        "done": 52,
         "partial": 22,
         "groups": 5
       },
@@ -2142,8 +2259,8 @@
       },
       {
         "name": "Simulation",
-        "total": 74,
-        "done": 1,
+        "total": 75,
+        "done": 2,
         "partial": 4,
         "groups": 3
       },
@@ -2170,8 +2287,8 @@
       },
       {
         "name": "Studio",
-        "total": 55,
-        "done": 15,
+        "total": 66,
+        "done": 26,
         "partial": 5,
         "groups": 2
       },
@@ -2238,6 +2355,11 @@
   },
   "commits": [
     {
+      "hash": "a258c02",
+      "subject": "Track editor memory and reclaim streamed payloads",
+      "date": "2026-12-25T07:33:03+05:30"
+    },
+    {
       "hash": "16597c5",
       "subject": "Budget asset reloads and report renderer memory",
       "date": "2026-12-24T21:28:51+05:30"
@@ -2271,11 +2393,6 @@
       "hash": "e5e0248",
       "subject": "Optimize open-world streaming and foliage updates",
       "date": "2026-12-24T13:57:02+05:30"
-    },
-    {
-      "hash": "a1af6ce",
-      "subject": "Skip unchanged streamed foliage uploads",
-      "date": "2026-12-24T12:56:22+05:30"
     }
   ],
   "groups": [
@@ -3302,6 +3419,10 @@
           "status": "done"
         },
         {
+          "name": "Batched retired-payload bookkeeping for world stream unloads",
+          "status": "done"
+        },
+        {
           "name": "Streaming debug map",
           "status": "partial"
         },
@@ -3663,6 +3784,10 @@
         },
         {
           "name": "Triangle mesh colliders",
+          "status": "done"
+        },
+        {
+          "name": "Stream decoded mesh positions directly into collision mesh construction",
           "status": "done"
         },
         {
@@ -4718,6 +4843,50 @@
         {
           "name": "Scene editing tests",
           "status": "planned"
+        },
+        {
+          "name": "Prune inactive decoded mesh and collision cache entries",
+          "status": "done"
+        },
+        {
+          "name": "Shrink oversized Studio scene scratch buffers after reductions",
+          "status": "done"
+        },
+        {
+          "name": "Show Studio scene assembly scratch capacity in viewport resources",
+          "status": "done"
+        },
+        {
+          "name": "Show decoded mesh and collision cache capacities in viewport resources",
+          "status": "done"
+        },
+        {
+          "name": "Show Studio viewport color-target allocation estimate",
+          "status": "done"
+        },
+        {
+          "name": "Show retained Studio material texture allocation estimate",
+          "status": "done"
+        },
+        {
+          "name": "Show active Studio mesh GPU buffer capacities",
+          "status": "done"
+        },
+        {
+          "name": "Reuse retained CPU position snapshots across mesh uploads",
+          "status": "done"
+        },
+        {
+          "name": "Show Studio shadow depth texture memory estimate",
+          "status": "done"
+        },
+        {
+          "name": "Show Studio tracked CPU and GPU resource subtotals",
+          "status": "done"
+        },
+        {
+          "name": "Validate decoded Studio mesh payloads before caching",
+          "status": "done"
         }
       ]
     },
@@ -7468,5 +7637,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "16597c5"
+  "head": "a258c02"
 }
