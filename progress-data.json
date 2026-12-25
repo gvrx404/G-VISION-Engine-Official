@@ -2355,6 +2355,11 @@
   },
   "commits": [
     {
+      "hash": "c2c4dfe",
+      "subject": "Bound mesh import and editor cache memory",
+      "date": "2026-12-25T08:34:23+05:30"
+    },
+    {
       "hash": "a258c02",
       "subject": "Track editor memory and reclaim streamed payloads",
       "date": "2026-12-25T07:33:03+05:30"
@@ -2388,11 +2393,6 @@
       "hash": "40432f1",
       "subject": "Improve bounded world scene synchronization",
       "date": "2026-12-24T15:02:08+05:30"
-    },
-    {
-      "hash": "e5e0248",
-      "subject": "Optimize open-world streaming and foliage updates",
-      "date": "2026-12-24T13:57:02+05:30"
     }
   ],
   "groups": [
@@ -7637,5 +7637,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "a258c02"
+  "head": "c2c4dfe"
 }
