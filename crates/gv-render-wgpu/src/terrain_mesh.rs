@@ -36,7 +36,7 @@ impl TerrainBuildOptions {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct TerrainBatch {
     pub vertices: Vec<MeshVertex>,
     pub indices: Vec<u32>,
@@ -146,12 +146,7 @@ impl TerrainMeshCache {
     }
 
     fn batch_bytes(batch: &TerrainBatch) -> usize {
-        batch
-            .vertices
-            .capacity()
-            .saturating_mul(std::mem::size_of::<MeshVertex>())
-            .saturating_add(batch.indices.capacity().saturating_mul(std::mem::size_of::<u32>()))
-            .saturating_add(batch.tiles.capacity().saturating_mul(std::mem::size_of::<(Tile, Range<u32>)>()))
+        batch.capacity_bytes()
     }
 
     /// Evict least recently used inactive tiles until the array budget is met.
@@ -202,18 +197,42 @@ impl TerrainMeshCache {
         height: impl Fn(f64, f64) -> f64,
         material: impl Fn(DVec3, DVec3) -> TerrainMaterial,
     ) -> Option<(TerrainBatch, TerrainCacheStats)> {
+        let mut output = TerrainBatch { vertices: Vec::new(), indices: Vec::new(), tiles: Vec::new() };
+        let stats = self.update_into(&mut output, selected, height, material)?;
+        Some((output, stats))
+    }
+
+    /// Rebuild the selected draw batch in caller-owned storage, retaining its
+    /// vertex, index and tile-range capacities across camera updates. On failure,
+    /// the output is cleared but keeps its allocated capacity.
+    pub fn update_into(
+        &mut self,
+        output: &mut TerrainBatch,
+        selected: &[Tile],
+        height: impl Fn(f64, f64) -> f64,
+        material: impl Fn(DVec3, DVec3) -> TerrainMaterial,
+    ) -> Option<TerrainCacheStats> {
+        output.vertices.clear();
+        output.indices.clear();
+        output.tiles.clear();
         self.generated_scratch.clear();
-        let result = self.update_inner(selected, height, material);
+        let result = self.update_inner(output, selected, height, material);
         self.generated_scratch.clear();
+        if result.is_none() {
+            output.vertices.clear();
+            output.indices.clear();
+            output.tiles.clear();
+        }
         result
     }
 
     fn update_inner(
         &mut self,
+        result: &mut TerrainBatch,
         selected: &[Tile],
         height: impl Fn(f64, f64) -> f64,
         material: impl Fn(DVec3, DVec3) -> TerrainMaterial,
-    ) -> Option<(TerrainBatch, TerrainCacheStats)> {
+    ) -> Option<TerrainCacheStats> {
         if selected.len() > self.capacity {
             return None;
         }
@@ -231,7 +250,6 @@ impl TerrainMeshCache {
         )?;
         let frame = self.frame.saturating_add(1);
         let mut stats = TerrainCacheStats::default();
-        let mut result = TerrainBatch { vertices: Vec::new(), indices: Vec::new(), tiles: Vec::new() };
         self.generated_scratch.try_reserve(selected.len()).ok()?;
         let samples = usize::try_from(self.options.resolution).ok()?;
         let quads = samples.checked_sub(1)?;
@@ -243,9 +261,9 @@ impl TerrainMeshCache {
         if vertex_capacity > 2_000_000 || index_capacity > 6_000_000 {
             return None;
         }
-        result.vertices.try_reserve_exact(vertex_capacity).ok()?;
-        result.indices.try_reserve_exact(index_capacity).ok()?;
-        result.tiles.try_reserve_exact(selected.len()).ok()?;
+        result.vertices.try_reserve(vertex_capacity).ok()?;
+        result.indices.try_reserve(index_capacity).ok()?;
+        result.tiles.try_reserve(selected.len()).ok()?;
         for &tile in selected {
             let mask = *self.edge_masks_scratch.get(&tile)?;
             let batch = if let Some((batch, _, _)) = self.tiles.get(&tile).filter(|(_, _, m)| *m == mask) {
@@ -299,11 +317,21 @@ impl TerrainMeshCache {
                 *last = frame;
             }
         }
-        Some((result, stats))
+        Some(stats)
     }
 }
 
 impl TerrainBatch {
+    /// Heap capacity of the batch's vertex, index and per-tile draw-range arrays.
+    /// Allocator overhead is excluded.
+    pub fn capacity_bytes(&self) -> usize {
+        self.vertices
+            .capacity()
+            .saturating_mul(std::mem::size_of::<MeshVertex>())
+            .saturating_add(self.indices.capacity().saturating_mul(std::mem::size_of::<u32>()))
+            .saturating_add(self.tiles.capacity().saturating_mul(std::mem::size_of::<(Tile, Range<u32>)>()))
+    }
+
     /// Map world XZ into normalized virtual-texture coordinates.
     /// `origin` is the floating origin used when building this batch.
     pub fn set_virtual_uv(&mut self, origin: DVec3, min: glam::DVec2, max: glam::DVec2) -> Result<(), GpuError> {
@@ -836,6 +864,34 @@ mod tests {
         assert_eq!(cache.eviction_scratch.capacity(), eviction_capacity);
         assert!(cache.update(&[tiles[0], tiles[1], third], |_, _| 0., material).is_none());
         assert_eq!(cache.active_scratch.capacity(), active_capacity);
+    }
+
+    #[test]
+    fn update_into_reuses_output_capacity_and_clears_failed_batches() {
+        let options = TerrainBuildOptions {
+            config: LodConfig { origin_xz: [0., 0.], ..config() },
+            resolution: 5,
+            skirt_depth: 1.,
+            origin: DVec3::ZERO,
+            normal_step: 0.5,
+            uv_meters: 8.,
+        };
+        let mut cache = TerrainMeshCache::new(options, 2).unwrap();
+        let tiles = [Tile { level: 1, x: 0, z: 0 }, Tile { level: 1, x: 1, z: 0 }];
+        let material = |_, _| TerrainMaterial { color: [0.2, 0.3, 0.1], metallic: 0., roughness: 1. };
+        let mut output = TerrainBatch { vertices: Vec::new(), indices: Vec::new(), tiles: Vec::new() };
+        assert_eq!(cache.update_into(&mut output, &tiles, |_, _| 0., material).unwrap().generated, 2);
+        let capacities = (output.vertices.capacity(), output.indices.capacity(), output.tiles.capacity());
+        let capacity_bytes = output.capacity_bytes();
+        assert!(capacity_bytes > 0);
+        assert_eq!(cache.update_into(&mut output, &tiles, |_, _| 0., material).unwrap().hits, 2);
+        assert_eq!((output.vertices.capacity(), output.indices.capacity(), output.tiles.capacity()), capacities);
+        assert_eq!(output.capacity_bytes(), capacity_bytes);
+        assert!(cache.update_into(&mut output, &[tiles[0], tiles[0]], |_, _| 0., material).is_none());
+        assert!(output.vertices.is_empty());
+        assert!(output.indices.is_empty());
+        assert!(output.tiles.is_empty());
+        assert_eq!((output.vertices.capacity(), output.indices.capacity(), output.tiles.capacity()), capacities);
     }
 
     #[test]

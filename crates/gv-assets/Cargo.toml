@@ -13,7 +13,7 @@ serde.workspace = true
 serde_json = "1"
 glam.workspace = true
 gv-animation = { path = "../gv-animation" }
-gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
+gltf = { version = "1.4.1", default-features = false, features = ["utils", "names", "extensions", "KHR_texture_transform"] }
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 percent-encoding = "2.3"

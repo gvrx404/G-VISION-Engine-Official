@@ -122,8 +122,9 @@ fn changed_vertex_ranges_into(
 fn update_water_opacity(
     values: &mut [[f32; 2]],
     mut update: impl FnMut(usize, [f32; 2]) -> [f32; 2],
-) -> Vec<std::ops::Range<usize>> {
-    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    ranges: &mut Vec<std::ops::Range<usize>>,
+) {
+    ranges.clear();
     let mut full_upload = false;
     for (i, value) in values.iter_mut().enumerate() {
         let next = update(i, *value);
@@ -147,13 +148,12 @@ fn update_water_opacity(
         ranges.clear();
         ranges.push(0..values.len());
     }
-    ranges
 }
 
-fn upload_water_opacity(queue: &Queue, buffer: &Buffer, values: &[[f32; 2]], ranges: Vec<std::ops::Range<usize>>) {
+fn upload_water_opacity(queue: &Queue, buffer: &Buffer, values: &[[f32; 2]], ranges: &[std::ops::Range<usize>]) {
     for range in ranges {
         let offset = (range.start * std::mem::size_of::<[f32; 2]>()) as u64;
-        queue.write_buffer(buffer, offset, bytemuck::cast_slice(&values[range]));
+        queue.write_buffer(buffer, offset, bytemuck::cast_slice(&values[range.clone()]));
     }
 }
 
@@ -203,6 +203,8 @@ pub struct WaterRenderer {
     upload_vertex_ranges: std::sync::Mutex<Vec<std::ops::Range<usize>>>,
     motion_dirty: std::sync::atomic::AtomicBool,
     upload_opacity: std::sync::Mutex<Vec<[f32; 2]>>,
+    upload_opacity_ranges: std::sync::Mutex<Vec<std::ops::Range<usize>>>,
+    shore_foam_scratch: std::sync::Mutex<Vec<f32>>,
     vertex_count: usize,
     index_count: u32,
     index_capacity: usize,
@@ -276,6 +278,14 @@ impl WaterRenderer {
         let mut index_range_scratch = Vec::new();
         index_range_scratch
             .try_reserve_exact(33)
+            .map_err(|_| GpuError::Frame("water update scratch allocation failed"))?;
+        let mut upload_opacity_ranges = Vec::new();
+        upload_opacity_ranges
+            .try_reserve_exact(33)
+            .map_err(|_| GpuError::Frame("water update scratch allocation failed"))?;
+        let mut shore_foam_scratch = Vec::new();
+        shore_foam_scratch
+            .try_reserve_exact(mesh.positions.len())
             .map_err(|_| GpuError::Frame("water update scratch allocation failed"))?;
         let limits = gpu.device.limits();
         if std::mem::size_of_val(verts.as_slice()) as u64 > limits.max_buffer_size
@@ -566,12 +576,49 @@ impl WaterRenderer {
             upload_vertex_ranges: std::sync::Mutex::new(upload_vertex_ranges),
             motion_dirty: std::sync::atomic::AtomicBool::new(false),
             upload_opacity: std::sync::Mutex::new(vec![[1., 0.]; mesh.positions.len()]),
+            upload_opacity_ranges: std::sync::Mutex::new(upload_opacity_ranges),
+            shore_foam_scratch: std::sync::Mutex::new(shore_foam_scratch),
             vertex_count: mesh.positions.len(),
             index_count,
             index_capacity: initial_indices.len(),
             index_shadow: mesh.indices.clone(),
             index_range_scratch,
         })
+    }
+
+    /// Retained CPU capacity used by water geometry, opacity and update scratch.
+    /// GPU buffers, allocator overhead and renderer metadata are excluded.
+    pub fn retained_cpu_update_capacity_bytes(&self) -> Result<usize, GpuError> {
+        let upload_vertices =
+            self.upload_vertices.lock().map_err(|_| GpuError::Frame("water upload buffer poisoned"))?.capacity();
+        let upload_vertex_ranges =
+            self.upload_vertex_ranges.lock().map_err(|_| GpuError::Frame("water range scratch poisoned"))?.capacity();
+        let upload_opacity =
+            self.upload_opacity.lock().map_err(|_| GpuError::Frame("water opacity buffer poisoned"))?.capacity();
+        let upload_opacity_ranges =
+            self.upload_opacity_ranges.lock().map_err(|_| GpuError::Frame("water range scratch poisoned"))?.capacity();
+        let shore_foam_scratch =
+            self.shore_foam_scratch.lock().map_err(|_| GpuError::Frame("water foam scratch poisoned"))?.capacity();
+        Ok(upload_vertices
+            .saturating_mul(std::mem::size_of::<Vertex>())
+            .saturating_add(upload_vertex_ranges.saturating_mul(std::mem::size_of::<std::ops::Range<usize>>()))
+            .saturating_add(upload_opacity.saturating_mul(std::mem::size_of::<[f32; 2]>()))
+            .saturating_add(upload_opacity_ranges.saturating_mul(std::mem::size_of::<std::ops::Range<usize>>()))
+            .saturating_add(shore_foam_scratch.saturating_mul(std::mem::size_of::<f32>()))
+            .saturating_add(self.index_shadow.capacity().saturating_mul(std::mem::size_of::<u32>()))
+            .saturating_add(
+                self.index_range_scratch.capacity().saturating_mul(std::mem::size_of::<std::ops::Range<usize>>()),
+            ))
+    }
+
+    /// Allocated GPU bytes for water vertex, history, shoreline and index buffers.
+    /// Small parameter buffers and driver allocation overhead are excluded.
+    pub fn geometry_buffer_bytes(&self) -> u64 {
+        self.vertices
+            .size()
+            .saturating_add(self.previous_vertices.size())
+            .saturating_add(self.shoreline.size())
+            .saturating_add(self.indices.size())
     }
 
     /// Bind a single-sampled, filterable opaque scene snapshot matching the output size.
@@ -781,23 +828,34 @@ impl WaterRenderer {
             return Err(GpuError::Frame("invalid water shoreline depths"));
         }
         let mut opacity = self.upload_opacity.lock().map_err(|_| GpuError::Frame("water opacity buffer poisoned"))?;
-        let ranges = update_water_opacity(&mut opacity, |i, mut value| {
-            let t = (depths[i] / fade_distance).clamp(0., 1.);
-            value[0] = t * t * (3. - 2. * t);
-            value
-        });
-        upload_water_opacity(queue, &self.shoreline, &opacity, ranges);
+        let mut ranges =
+            self.upload_opacity_ranges.lock().map_err(|_| GpuError::Frame("water range scratch poisoned"))?;
+        update_water_opacity(
+            &mut opacity,
+            |i, mut value| {
+                let t = (depths[i] / fade_distance).clamp(0., 1.);
+                value[0] = t * t * (3. - 2. * t);
+                value
+            },
+            &mut ranges,
+        );
+        upload_water_opacity(queue, &self.shoreline, &opacity, &ranges);
         Ok(())
     }
 
     /// Restore uniform opacity across the surface.
     pub fn clear_shoreline(&self, queue: &Queue) {
         if let Ok(mut values) = self.upload_opacity.lock() {
-            let ranges = update_water_opacity(&mut values, |_, mut value| {
-                value[0] = 1.;
-                value
-            });
-            upload_water_opacity(queue, &self.shoreline, &values, ranges);
+            let Ok(mut ranges) = self.upload_opacity_ranges.lock() else { return };
+            update_water_opacity(
+                &mut values,
+                |_, mut value| {
+                    value[0] = 1.;
+                    value
+                },
+                &mut ranges,
+            );
+            upload_water_opacity(queue, &self.shoreline, &values, &ranges);
         }
     }
 
@@ -810,10 +868,25 @@ impl WaterRenderer {
         mesh: &WaterMesh,
         mapping: gv_terrain::shore_field::ShoreMapping,
     ) -> Result<(), GpuError> {
-        let foam = field
-            .mesh_foam(mesh, mapping.mesh_origin, mapping.field_origin, mapping.spacing, mapping.foam_width)
-            .ok_or(GpuError::Frame("invalid water shoreline field"))?;
-        self.set_foam_mask(queue, &foam)
+        if mesh.positions.len() != self.vertex_count {
+            return Err(GpuError::Frame("water topology changed"));
+        }
+        {
+            let mut foam =
+                self.shore_foam_scratch.lock().map_err(|_| GpuError::Frame("water foam scratch poisoned"))?;
+            field
+                .mesh_foam_into(
+                    mesh,
+                    mapping.mesh_origin,
+                    mapping.field_origin,
+                    mapping.spacing,
+                    mapping.foam_width,
+                    &mut foam,
+                )
+                .ok_or(GpuError::Frame("invalid water shoreline field"))?;
+            self.set_foam_mask(queue, &foam)?;
+        }
+        Ok(())
     }
 
     /// Set per-vertex foam coverage in [0,1], preserving shoreline opacity.
@@ -822,11 +895,17 @@ impl WaterRenderer {
             return Err(GpuError::Frame("invalid water foam mask"));
         }
         let mut values = self.upload_opacity.lock().map_err(|_| GpuError::Frame("water opacity buffer poisoned"))?;
-        let ranges = update_water_opacity(&mut values, |i, mut value| {
-            value[1] = foam[i];
-            value
-        });
-        upload_water_opacity(queue, &self.shoreline, &values, ranges);
+        let mut ranges =
+            self.upload_opacity_ranges.lock().map_err(|_| GpuError::Frame("water range scratch poisoned"))?;
+        update_water_opacity(
+            &mut values,
+            |i, mut value| {
+                value[1] = foam[i];
+                value
+            },
+            &mut ranges,
+        );
+        upload_water_opacity(queue, &self.shoreline, &values, &ranges);
         Ok(())
     }
 
@@ -1069,21 +1148,34 @@ mod gpu_tests {
     #[test]
     fn opacity_updates_only_upload_changed_runs() {
         let mut values = vec![[1., 0.]; 6];
-        let ranges = update_water_opacity(&mut values, |i, mut value| {
-            if (1..3).contains(&i) || i == 5 {
-                value[1] = 0.5;
-            }
-            value
-        });
+        let mut ranges = Vec::with_capacity(33);
+        update_water_opacity(
+            &mut values,
+            |i, mut value| {
+                if (1..3).contains(&i) || i == 5 {
+                    value[1] = 0.5;
+                }
+                value
+            },
+            &mut ranges,
+        );
         assert_eq!(ranges, vec![1..3, 5..6]);
-        assert!(update_water_opacity(&mut values, |_, value| value).is_empty());
+        let capacity = ranges.capacity();
+        update_water_opacity(&mut values, |_, value| value, &mut ranges);
+        assert!(ranges.is_empty());
+        assert_eq!(ranges.capacity(), capacity);
         let mut scattered = vec![[1., 0.]; 70];
-        let ranges = update_water_opacity(&mut scattered, |i, mut value| {
-            if i % 2 == 0 {
-                value[0] = 0.;
-            }
-            value
-        });
+        update_water_opacity(
+            &mut scattered,
+            |i, mut value| {
+                if i % 2 == 0 {
+                    value[0] = 0.;
+                }
+                value
+            },
+            &mut ranges,
+        );
+        assert_eq!(ranges.capacity(), capacity);
         assert_eq!(ranges, vec![0..70]);
         assert_eq!(scattered[68][0], 0.);
     }

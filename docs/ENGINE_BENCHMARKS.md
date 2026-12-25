@@ -116,7 +116,7 @@ For a comparison, implement the same geometry and timing boundaries in the refer
 ## Terrain streaming planning
 
 Run `cargo run --locked --release -q -p gv-terrain --example streaming_benchmark`.
-The workload follows 256 camera positions, plans requests, simulates successful completions and releases distant regions. It reports total planning time and request counts after two warmups and ten measured runs. It excludes disk access, decoding, rendering and actual resource lifetime costs. Use the same path, radii, budgets and completion policy for reference measurements.
+The workload follows 256 camera positions, plans requests, simulates successful completions and releases distant regions. It compares allocating convenience methods with reused output buffers over the same path and reports retained capacity for the reusable case. Two warmups precede ten measured runs for each path. It excludes disk access, decoding, rendering and actual resource lifetime costs. Use the same path, radii, budgets and completion policy for reference measurements.
 
 ## COWT CPU frame traversal
 
@@ -149,7 +149,7 @@ The portable implementation indexes layers of a single texture array. Layers sha
 ## Indexed forward mesh rendering
 
 Run `cargo run --locked --release -q -p gv-render-wgpu --example indexed_forward`.
-The 256-triangle, two-draw scene renders at 256 by 256. After three warmups, twenty samples measure frame encoding, submission and synchronous device completion with cached shadows. Local RTX 3050 samples ranged from 0.1310 to 0.1836 ms. This workload excludes initial uploads and shadow-map rebuilding.
+The 256-triangle, two-draw scene renders at 256 by 256. After three warmups, twenty samples measure frame encoding, submission and synchronous device completion with cached shadows. The JSON includes estimated material GPU payload bytes: 136 bytes for the two records and color array, or 296 bytes when all four PBR arrays are enabled. Local RTX 3050 samples ranged from 0.1310 to 0.1836 ms. This workload excludes initial uploads and shadow-map rebuilding.
 
 Indexed color is multiplied by the existing per-draw base texture and vertex color. The same indexed alpha participates in shadow masking. Record and layer updates invalidate cached shadows. Array layers share dimensions and format. Record factors multiply metallic, roughness and emissive strength. Optional indexed PBR arrays are enabled with GV_INDEXED_PBR=1. In a local RTX 3050 run the indexed PBR samples ranged from 0.1160 to 0.1662 ms. This small run is not a reliable comparison of the two modes.
 

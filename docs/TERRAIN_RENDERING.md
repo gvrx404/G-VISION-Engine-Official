@@ -15,8 +15,25 @@ Stitched boundaries require an odd sample resolution and a balanced 2:1 LOD.
 `TerrainMeshCache` reuses sampled tiles across selections, evicts inactive
 tiles within a bounded capacity and invalidates tiles overlapping edited
 regions, including the normal sampling margin. Callers must invalidate after
-height or material changes. GPU uploads currently replace the full batch.
+height or material changes. `update_into` rebuilds a selected batch in
+caller-owned storage and retains its vertex, index and tile-range capacities;
+`TerrainBatch::capacity_bytes` reports those retained array capacities. GPU
+uploads currently replace the full batch. A rejected update clears the output
+but keeps its allocated capacity for a later retry.
 Neighbor LOD changes also invalidate affected cached tiles.
+
+Region streaming reservations accept caller-owned ticket output. The planner
+retains its nearest-candidate vector and bounded selection heap between updates;
+it also reuses cancellation and unload output buffers when the camera crosses a
+region boundary. `WorldStream::update_scratch_capacity_bytes` reports those
+capacities together with ticket output storage. Resident and pending hash tables
+are accounted separately from that scratch figure.
+
+`cargo run --release --locked -p gv-terrain --example streaming_benchmark`
+prints paired timings for the allocating convenience APIs and reused-output
+APIs over the same 256-step CPU planning workload, plus retained output
+capacity. It excludes disk and GPU work; use its output for local comparisons
+rather than cross-machine claims.
 
 The forward renderer supports `update_mesh_vertex_range` for contiguous
 vertices in an existing mesh with unchanged indices and draw ranges. It updates

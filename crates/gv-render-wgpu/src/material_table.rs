@@ -71,6 +71,19 @@ impl MaterialTable {
     pub fn capacity(&self) -> u32 {
         self.capacity
     }
+
+    /// Estimated GPU payload bytes for the record buffer and material arrays.
+    /// Driver metadata, row alignment and implementation-specific mip padding are excluded.
+    pub fn estimated_gpu_storage_bytes(&self) -> u64 {
+        let mip_texels = (0..self.levels).fold(0u64, |total, level| {
+            let width = u64::from((self.size[0] >> level).max(1));
+            let height = u64::from((self.size[1] >> level).max(1));
+            total.saturating_add(width.saturating_mul(height).saturating_mul(u64::from(self.layers)))
+        });
+        let array_count = if self.maps.is_some() { 5 } else { 1 };
+        self.records.size().saturating_add(mip_texels.saturating_mul(4).saturating_mul(array_count))
+    }
+
     pub fn new(
         device: &Device,
         capacity: u32,

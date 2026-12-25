@@ -2174,6 +2174,20 @@ impl ForwardRenderer {
         })
     }
 
+    /// Retained CPU capacity for water geometry mirrors and update scratch.
+    /// GPU buffers and allocator overhead are excluded.
+    pub fn water_cpu_update_capacity_bytes(&self) -> Result<usize, GpuError> {
+        self.water.values().try_fold(0usize, |total, surface| {
+            surface.renderer.retained_cpu_update_capacity_bytes().map(|bytes| total.saturating_add(bytes))
+        })
+    }
+
+    /// Allocated GPU bytes for all water geometry buffers, excluding parameters
+    /// and driver allocation overhead.
+    pub fn water_geometry_buffer_bytes(&self) -> u64 {
+        self.water.values().fold(0u64, |total, surface| total.saturating_add(surface.renderer.geometry_buffer_bytes()))
+    }
+
     /// Allocated GPU buffers and retained CPU arrays for clustered point lighting.
     /// Driver overhead and allocator metadata are excluded.
     pub fn clustered_light_memory_bytes(&self) -> (u64, u64) {
@@ -3457,6 +3471,11 @@ impl ForwardRenderer {
             }
         }
         Ok(())
+    }
+
+    /// Estimated GPU payload bytes retained by the indexed material table.
+    pub fn indexed_material_storage_bytes(&self) -> u64 {
+        self.indexed_materials.as_ref().map_or(0, |(table, _, _, _)| table.estimated_gpu_storage_bytes())
     }
 
     /// Update records and invalidate cached alpha-tested shadows.

@@ -50,6 +50,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut renderer = ForwardRenderer::new(gpu, TextureFormat::Rgba8Unorm, 256, 256)?;
     renderer.set_indexed_materials(Some(table))?;
+    let material_gpu_payload_bytes = renderer.indexed_material_storage_bytes();
     for layer in 0..2 {
         renderer.upload_indexed_layer(layer, &[255; 16])?;
         if pbr_maps {
@@ -109,7 +110,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     println!(
-        "{{\"workload\":\"indexed-forward-256-triangles-v1\",\"pbr_maps\":{pbr_maps},\"wall_ms\":[{}]}}",
+        "{{\"workload\":\"indexed-forward-256-triangles-v1\",\"pbr_maps\":{pbr_maps},\"material_gpu_payload_bytes\":{material_gpu_payload_bytes},\"wall_ms\":[{}]}}",
         samples.join(",")
     );
     Ok(())

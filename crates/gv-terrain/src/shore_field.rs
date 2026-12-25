@@ -141,20 +141,24 @@ impl ShoreField {
             return None;
         }
         let [w, h] = self.size.to_array();
-        if !x.is_finite() || !z.is_finite() || x < 0. || z < 0. || x > f64::from(w - 1) || z > f64::from(h - 1) {
-            return Some(0.);
-        }
-        let x0 = x.floor() as usize;
-        let z0 = z.floor() as usize;
-        let x1 = (x0 + 1).min(w as usize - 1);
-        let z1 = (z0 + 1).min(h as usize - 1);
-        let u = x - x0 as f64;
-        let v = z - z0 as f64;
         let count = (w as usize).checked_mul(h as usize)?;
         if self.distance.len() != count {
             return None;
         }
-        let at = |x: usize, z: usize| f64::from(self.distance[z * w as usize + x]);
+        self.sample_foam(x, z, width, w as usize, h as usize)
+    }
+
+    fn sample_foam(&self, x: f64, z: f64, width: f32, w: usize, h: usize) -> Option<f32> {
+        if !x.is_finite() || !z.is_finite() || x < 0. || z < 0. || x > (w - 1) as f64 || z > (h - 1) as f64 {
+            return Some(0.);
+        }
+        let x0 = x.floor() as usize;
+        let z0 = z.floor() as usize;
+        let x1 = (x0 + 1).min(w - 1);
+        let z1 = (z0 + 1).min(h - 1);
+        let u = x - x0 as f64;
+        let v = z - z0 as f64;
+        let at = |x: usize, z: usize| f64::from(self.distance[z * w + x]);
         let d = (at(x0, z0) * (1. - u) + at(x1, z0) * u) * (1. - v) + (at(x0, z1) * (1. - u) + at(x1, z1) * u) * v;
         if d <= 0. {
             return Some(0.);
@@ -172,20 +176,46 @@ impl ShoreField {
         spacing: f64,
         width: f32,
     ) -> Option<Vec<f32>> {
+        let mut foam = Vec::new();
+        foam.try_reserve_exact(mesh.positions.len()).ok()?;
+        self.mesh_foam_into(mesh, mesh_origin, field_origin, spacing, width, &mut foam)?;
+        Some(foam)
+    }
+
+    /// Fill reusable storage with a world-aligned foam sample for each water vertex.
+    /// Clears the destination first and retains its capacity for subsequent calls.
+    pub fn mesh_foam_into(
+        &self,
+        mesh: &crate::water::WaterMesh,
+        mesh_origin: glam::DVec3,
+        field_origin: glam::DVec2,
+        spacing: f64,
+        width: f32,
+        foam: &mut Vec<f32>,
+    ) -> Option<()> {
         if !mesh_origin.is_finite() || !field_origin.is_finite() || !spacing.is_finite() || spacing <= 0. {
             return None;
         }
-        let mut foam = Vec::new();
-        foam.try_reserve_exact(mesh.positions.len()).ok()?;
+        if !width.is_finite() || width <= 0. {
+            return None;
+        }
+        let [w, h] = self.size.to_array();
+        let count = (w as usize).checked_mul(h as usize)?;
+        if w == 0 || h == 0 || self.distance.len() != count {
+            return None;
+        }
+        let (w, h) = (w as usize, h as usize);
+        foam.clear();
+        foam.try_reserve(mesh.positions.len()).ok()?;
         for p in &mesh.positions {
             let world = mesh_origin + glam::Vec3::from_array(*p).as_dvec3();
             if !world.is_finite() {
                 return None;
             }
             let grid = (glam::DVec2::new(world.x, world.z) - field_origin) / spacing;
-            foam.push(self.foam_at(grid.x, grid.y, width)?);
+            foam.push(self.sample_foam(grid.x, grid.y, width, w, h)?);
         }
-        Some(foam)
+        Some(())
     }
 
     /// Wet-side foam strength, fading to zero at the requested width.
@@ -252,6 +282,17 @@ mod tests {
             field.mesh_foam(&mesh, glam::DVec3::new(10., 0., 20.), glam::DVec2::new(10., 20.), 1., 2.).unwrap(),
             [0.5, 0.]
         );
+        let mut foam = Vec::with_capacity(8);
+        assert!(field
+            .mesh_foam_into(&mesh, glam::DVec3::new(10., 0., 20.), glam::DVec2::new(10., 20.), 1., 2., &mut foam)
+            .is_some());
+        assert_eq!(foam, [0.5, 0.]);
+        let capacity = foam.capacity();
+        assert!(field
+            .mesh_foam_into(&mesh, glam::DVec3::new(10., 0., 20.), glam::DVec2::new(10., 20.), 1., 2., &mut foam)
+            .is_some());
+        assert_eq!(foam, [0.5, 0.]);
+        assert_eq!(foam.capacity(), capacity);
     }
 
     #[test]

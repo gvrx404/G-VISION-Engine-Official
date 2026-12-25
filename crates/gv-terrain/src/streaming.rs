@@ -37,6 +37,8 @@ pub struct RegionStreamer {
     stream_id: u64,
     load_radius: i32,
     keep_radius: i32,
+    candidate_scratch: Vec<RegionId>,
+    candidate_heap_scratch: BinaryHeap<(i64, i32, i32)>,
 }
 
 impl RegionStreamer {
@@ -53,6 +55,8 @@ impl RegionStreamer {
             stream_id,
             load_radius: load_radius as i32,
             keep_radius: keep_radius as i32,
+            candidate_scratch: Vec::new(),
+            candidate_heap_scratch: BinaryHeap::new(),
         })
     }
 
@@ -64,20 +68,53 @@ impl RegionStreamer {
 
     /// Reserve requests before handing them to an asynchronous loader.
     pub fn reserve(&mut self, center: RegionId, budget: usize, max_pending: usize) -> Vec<LoadTicket> {
+        let mut tickets = Vec::new();
+        self.reserve_into(center, budget, max_pending, &mut tickets);
+        tickets
+    }
+
+    /// Reserve requests into caller-owned storage, retaining ticket capacity.
+    pub fn reserve_into(&mut self, center: RegionId, budget: usize, max_pending: usize, tickets: &mut Vec<LoadTicket>) {
+        tickets.clear();
         let available = budget.min(max_pending.saturating_sub(self.pending.len()));
-        let candidates = self.load_candidates(center, available, None);
-        self.reserve_candidates(candidates)
+        load_candidates_into(
+            &self.resident,
+            &self.pending,
+            (self.load_radius, self.keep_radius),
+            center,
+            available,
+            None,
+            (&mut self.candidate_scratch, &mut self.candidate_heap_scratch),
+        );
+        reserve_candidates_into(
+            &mut self.pending,
+            &mut self.generation,
+            self.stream_id,
+            &self.candidate_scratch,
+            tickets,
+        );
     }
 
     /// Reserve the center alone when it is missing, before speculative requests.
     pub fn reserve_center(&mut self, center: RegionId, max_pending: usize) -> Option<LoadTicket> {
+        let mut tickets = Vec::new();
+        self.reserve_center_into(center, max_pending, &mut tickets);
+        tickets.pop()
+    }
+
+    /// Reserve the center into reusable caller-owned ticket storage.
+    pub fn reserve_center_into(&mut self, center: RegionId, max_pending: usize, tickets: &mut Vec<LoadTicket>) {
+        tickets.clear();
         if self.pending.len() >= max_pending || self.resident.contains(&center) || self.pending.contains_key(&center) {
-            return None;
+            return;
         }
-        let mut candidates = Vec::new();
-        candidates.try_reserve_exact(1).ok()?;
-        candidates.push(center);
-        self.reserve_candidates(candidates).pop()
+        if tickets.try_reserve(1).is_err() || self.pending.try_reserve(1).is_err() {
+            return;
+        }
+        let Some(generation) = self.generation.checked_add(1) else { return };
+        self.generation = generation;
+        self.pending.insert(center, generation);
+        tickets.push(LoadTicket { region: center, generation, stream_id: self.stream_id });
     }
 
     /// Reserve ahead of the camera while keeping every request inside its keep radius.
@@ -88,13 +125,42 @@ impl RegionStreamer {
         budget: usize,
         max_pending: usize,
     ) -> Vec<LoadTicket> {
+        let mut tickets = Vec::new();
+        self.reserve_prefetch_into(center, ahead, budget, max_pending, &mut tickets);
+        tickets
+    }
+
+    /// Reserve predicted requests into caller-owned storage, retaining ticket capacity.
+    pub fn reserve_prefetch_into(
+        &mut self,
+        center: RegionId,
+        ahead: RegionId,
+        budget: usize,
+        max_pending: usize,
+        tickets: &mut Vec<LoadTicket>,
+    ) {
+        tickets.clear();
         let available = budget.min(max_pending.saturating_sub(self.pending.len()));
         if available == 0 {
-            return Vec::new();
+            return;
         }
         let ahead = self.prefetch_center(center, ahead);
-        let candidates = self.load_candidates(ahead, available, Some(center));
-        self.reserve_candidates(candidates)
+        load_candidates_into(
+            &self.resident,
+            &self.pending,
+            (self.load_radius, self.keep_radius),
+            ahead,
+            available,
+            Some(center),
+            (&mut self.candidate_scratch, &mut self.candidate_heap_scratch),
+        );
+        reserve_candidates_into(
+            &mut self.pending,
+            &mut self.generation,
+            self.stream_id,
+            &self.candidate_scratch,
+            tickets,
+        );
     }
 
     fn prefetch_center(&self, center: RegionId, ahead: RegionId) -> RegionId {
@@ -125,85 +191,24 @@ impl RegionStreamer {
 
     /// Keep only the nearest requested candidates while scanning the load area.
     fn load_candidates(&self, center: RegionId, budget: usize, keep_center: Option<RegionId>) -> Vec<RegionId> {
-        if budget == 0 {
-            return Vec::new();
-        }
-        // The center has distance zero. Avoid scanning rings for a single
-        // request when the center is eligible.
-        if budget == 1
-            && !self.resident.contains(&center)
-            && !self.pending.contains_key(&center)
-            && keep_center.is_none_or(|keep| {
-                (i64::from(center.0.x) - i64::from(keep.0.x))
-                    .abs()
-                    .max((i64::from(center.0.y) - i64::from(keep.0.y)).abs())
-                    <= i64::from(self.keep_radius)
-            })
-        {
-            let mut candidates = Vec::new();
-            if candidates.try_reserve_exact(1).is_err() {
-                return candidates;
-            }
-            candidates.push(center);
-            return candidates;
-        }
-        let mut nearest = BinaryHeap::new();
-        let side = self.load_radius as usize * 2 + 1;
-        let capacity = budget.min(side * side);
-        if nearest.try_reserve(capacity).is_err() {
-            return Vec::new();
-        }
-        for ring in 0..=self.load_radius {
-            let horizontal =
-                (-ring..=ring).map(|x| (x, -ring)).chain((-ring..=ring).filter(|_| ring > 0).map(|x| (x, ring)));
-            let vertical = (-ring + 1..ring).flat_map(|y| [(-ring, y), (ring, y)]);
-            for (dx, dy) in horizontal.chain(vertical) {
-                let (Some(x), Some(y)) = (center.0.x.checked_add(dx), center.0.y.checked_add(dy)) else { continue };
-                if keep_center.is_some_and(|keep| {
-                    (i64::from(x) - i64::from(keep.0.x)).abs().max((i64::from(y) - i64::from(keep.0.y)).abs())
-                        > i64::from(self.keep_radius)
-                }) {
-                    continue;
-                }
-                let id = RegionId(IVec2Compat { x, y });
-                if self.resident.contains(&id) || self.pending.contains_key(&id) {
-                    continue;
-                }
-                let candidate = (i64::from(dx).pow(2) + i64::from(dy).pow(2), x, y);
-                if nearest.len() < budget {
-                    nearest.push(candidate);
-                } else if nearest.peek().is_some_and(|worst| candidate < *worst) {
-                    nearest.pop();
-                    nearest.push(candidate);
-                }
-            }
-            // Every unvisited cell has squared distance at least (ring + 1)^2.
-            // Continue on equality to preserve coordinate tie ordering.
-            if nearest.len() == budget && nearest.peek().is_some_and(|worst| worst.0 < i64::from(ring + 1).pow(2)) {
-                break;
-            }
-        }
-        let sorted = nearest.into_sorted_vec();
         let mut candidates = Vec::new();
-        if candidates.try_reserve_exact(sorted.len()).is_err() {
-            return Vec::new();
-        }
-        candidates.extend(sorted.into_iter().map(|(_, x, y)| RegionId(IVec2Compat { x, y })));
+        load_candidates_into(
+            &self.resident,
+            &self.pending,
+            (self.load_radius, self.keep_radius),
+            center,
+            budget,
+            keep_center,
+            (&mut candidates, &mut BinaryHeap::new()),
+        );
         candidates
     }
 
-    fn reserve_candidates(&mut self, candidates: Vec<RegionId>) -> Vec<LoadTicket> {
-        let mut tickets = Vec::new();
-        if tickets.try_reserve_exact(candidates.len()).is_err() || self.pending.try_reserve(candidates.len()).is_err() {
-            return tickets;
-        }
-        for region in candidates {
-            let Some(generation) = self.generation.checked_add(1) else { break };
-            self.generation = generation;
-            self.pending.insert(region, generation);
-            tickets.push(LoadTicket { region, generation, stream_id: self.stream_id });
-        }
-        tickets
+    /// Retained capacity used by nearest-region reservation planning.
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        self.candidate_scratch.capacity().saturating_mul(std::mem::size_of::<RegionId>()).saturating_add(
+            self.candidate_heap_scratch.capacity().saturating_mul(std::mem::size_of::<(i64, i32, i32)>()),
+        )
     }
 
     /// Accept only the current attempt. A failed attempt becomes eligible for retry.
@@ -226,6 +231,13 @@ impl RegionStreamer {
     /// Invalidate requests outside the keep radius. The loader can cancel returned work.
     pub fn cancel_outside(&mut self, center: RegionId) -> Vec<LoadTicket> {
         let mut cancelled = Vec::new();
+        self.cancel_outside_into(center, &mut cancelled);
+        cancelled
+    }
+
+    /// Cancel outside requests into caller-owned storage, retaining its capacity.
+    pub fn cancel_outside_into(&mut self, center: RegionId, cancelled: &mut Vec<LoadTicket>) {
+        cancelled.clear();
         let outside = self
             .pending
             .keys()
@@ -236,7 +248,7 @@ impl RegionStreamer {
             })
             .count();
         if cancelled.try_reserve_exact(outside).is_err() {
-            return cancelled;
+            return;
         }
         for (&region, &generation) in &self.pending {
             let dx = (i64::from(region.0.x) - i64::from(center.0.x)).abs();
@@ -246,10 +258,9 @@ impl RegionStreamer {
             }
         }
         cancelled.sort_unstable_by_key(|t| (t.region.0.x, t.region.0.y));
-        for ticket in &cancelled {
+        for ticket in cancelled.iter() {
             self.pending.remove(&ticket.region);
         }
-        cancelled
     }
 
     /// Call after releasing the region's resources.
@@ -259,25 +270,124 @@ impl RegionStreamer {
 
     /// List resident regions outside the keep radius in stable coordinate order.
     pub fn unload_candidates(&self, center: RegionId) -> Vec<RegionId> {
+        let mut unload = Vec::new();
+        self.unload_candidates_into(center, &mut unload);
+        unload
+    }
+
+    /// List unload candidates into caller-owned storage, retaining its capacity.
+    pub fn unload_candidates_into(&self, center: RegionId, unload: &mut Vec<RegionId>) {
+        unload.clear();
         let distance = |id: RegionId| {
             let dx = i64::from(id.0.x) - i64::from(center.0.x);
             let dy = i64::from(id.0.y) - i64::from(center.0.y);
             dx.abs().max(dy.abs())
         };
-        let mut unload = Vec::new();
         let outside = self.resident.iter().filter(|&&id| distance(id) > i64::from(self.keep_radius)).count();
         if unload.try_reserve_exact(outside).is_err() {
-            return unload;
+            return;
         }
         unload.extend(self.resident.iter().copied().filter(|&id| distance(id) > i64::from(self.keep_radius)));
         unload.sort_unstable_by_key(|id| (id.0.x, id.0.y));
-        unload
     }
 
     /// Plan new requests, nearest first, and list regions to unload.
     pub fn plan(&self, center: RegionId, load_budget: usize) -> StreamPlan {
         StreamPlan { load: self.load_candidates(center, load_budget, None), unload: self.unload_candidates(center) }
     }
+}
+
+fn reserve_candidates_into(
+    pending: &mut HashMap<RegionId, u64>,
+    generation: &mut u64,
+    stream_id: u64,
+    candidates: &[RegionId],
+    tickets: &mut Vec<LoadTicket>,
+) {
+    if tickets.try_reserve(candidates.len()).is_err() || pending.try_reserve(candidates.len()).is_err() {
+        tickets.clear();
+        return;
+    }
+    let Some(end_generation) = u64::try_from(candidates.len()).ok().and_then(|count| generation.checked_add(count))
+    else {
+        tickets.clear();
+        return;
+    };
+    for &region in candidates {
+        *generation += 1;
+        pending.insert(region, *generation);
+        tickets.push(LoadTicket { region, generation: *generation, stream_id });
+    }
+    debug_assert_eq!(*generation, end_generation);
+}
+
+fn load_candidates_into(
+    resident: &HashSet<RegionId>,
+    pending: &HashMap<RegionId, u64>,
+    (load_radius, keep_radius): (i32, i32),
+    center: RegionId,
+    budget: usize,
+    keep_center: Option<RegionId>,
+    (candidates, nearest): (&mut Vec<RegionId>, &mut BinaryHeap<(i64, i32, i32)>),
+) {
+    candidates.clear();
+    nearest.clear();
+    if budget == 0 {
+        return;
+    }
+    if budget == 1
+        && !resident.contains(&center)
+        && !pending.contains_key(&center)
+        && keep_center.is_none_or(|keep| {
+            (i64::from(center.0.x) - i64::from(keep.0.x)).abs().max((i64::from(center.0.y) - i64::from(keep.0.y)).abs())
+                <= i64::from(keep_radius)
+        })
+    {
+        if candidates.try_reserve(1).is_ok() {
+            candidates.push(center);
+        }
+        return;
+    }
+    let side = load_radius as usize * 2 + 1;
+    let capacity = budget.min(side * side);
+    if candidates.try_reserve(capacity).is_err() {
+        return;
+    }
+    if nearest.try_reserve(capacity).is_err() {
+        return;
+    }
+    for ring in 0..=load_radius {
+        let horizontal =
+            (-ring..=ring).map(|x| (x, -ring)).chain((-ring..=ring).filter(|_| ring > 0).map(|x| (x, ring)));
+        let vertical = (-ring + 1..ring).flat_map(|y| [(-ring, y), (ring, y)]);
+        for (dx, dy) in horizontal.chain(vertical) {
+            let (Some(x), Some(y)) = (center.0.x.checked_add(dx), center.0.y.checked_add(dy)) else { continue };
+            if keep_center.is_some_and(|keep| {
+                (i64::from(x) - i64::from(keep.0.x)).abs().max((i64::from(y) - i64::from(keep.0.y)).abs())
+                    > i64::from(keep_radius)
+            }) {
+                continue;
+            }
+            let id = RegionId(IVec2Compat { x, y });
+            if resident.contains(&id) || pending.contains_key(&id) {
+                continue;
+            }
+            let candidate = (i64::from(dx).pow(2) + i64::from(dy).pow(2), x, y);
+            if nearest.len() < budget {
+                nearest.push(candidate);
+            } else if nearest.peek().is_some_and(|worst| candidate < *worst) {
+                nearest.pop();
+                nearest.push(candidate);
+            }
+        }
+        if nearest.len() == budget && nearest.peek().is_some_and(|worst| worst.0 < i64::from(ring + 1).pow(2)) {
+            break;
+        }
+    }
+    while let Some((_, x, y)) = nearest.pop() {
+        candidates.push(RegionId(IVec2Compat { x, y }));
+    }
+    candidates.reverse();
 }
 
 #[cfg(test)]
@@ -334,6 +444,29 @@ mod tests {
         let final_attempt = stream.reserve(id(0, 0), 1, 1)[0];
         assert!(stream.complete(final_attempt, true));
         assert!(stream.reserve(id(0, 0), 1, 1).is_empty());
+    }
+
+    #[test]
+    fn reserve_into_reuses_ticket_capacity_for_center_and_prefetch() {
+        let mut stream = RegionStreamer::new(1, 2).unwrap();
+        let center = id(0, 0);
+        let mut tickets = Vec::with_capacity(8);
+        stream.reserve_into(center, 1, 4, &mut tickets);
+        assert_eq!(tickets.len(), 1);
+        assert_eq!(tickets[0].region, center);
+        let candidate_scratch_bytes = stream.scratch_capacity_bytes();
+        assert!(candidate_scratch_bytes >= std::mem::size_of::<RegionId>());
+        let capacity = tickets.capacity();
+        assert!(stream.complete(tickets[0], true));
+
+        stream.reserve_prefetch_into(center, id(1, 0), 1, 4, &mut tickets);
+        assert_eq!(tickets.len(), 1);
+        assert_eq!(tickets[0].region, id(1, 0));
+        assert_eq!(tickets.capacity(), capacity);
+        assert_eq!(stream.scratch_capacity_bytes(), candidate_scratch_bytes);
+        stream.reserve_into(center, 0, 4, &mut tickets);
+        assert!(tickets.is_empty());
+        assert_eq!(tickets.capacity(), capacity);
     }
 
     #[test]

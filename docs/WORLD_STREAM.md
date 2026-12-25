@@ -15,6 +15,13 @@ queued reads when the order of selected cells or dependencies changes.
 `stats` reports resident, pending and retrying counts. The interactive viewport
 shows these counts in its window title.
 
+`update_with_activation_budget_into` writes change events into caller-owned
+vectors. Reuse one `WorldChanges` value across updates to retain event storage.
+`update_scratch_capacity_bytes` reports retained ticket, cancellation, unload
+and nearest-region planning buffers; it excludes allocator overhead and the
+resident and pending hash tables. World View includes this scratch estimate in
+its live title diagnostics.
+
 `surface` samples height and the upward component of the rendered triangle
 normal. `scatter_region` uses those samples for deterministic vegetation
 placement with species rules and a caller-supplied density mask. Load the

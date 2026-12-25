@@ -276,6 +276,7 @@ struct App {
     cache: TerrainMeshCache,
     cache_stats: TerrainCacheStats,
     uploaded: Option<TerrainBatch>,
+    terrain_output: TerrainBatch,
     upload_stats: TerrainUploadStats,
     lod: LodConfig,
     lod_selector: quadtree::LodSelector,
@@ -825,9 +826,15 @@ impl App {
         }
         if now >= self.last_stats + std::time::Duration::from_secs(1) {
             let stats = self.world.stats();
+            let terrain_batch_bytes = self
+                .uploaded
+                .as_ref()
+                .map_or(0, TerrainBatch::capacity_bytes)
+                .saturating_add(self.terrain_output.capacity_bytes());
+            let stream_scratch_bytes = self.world.update_scratch_capacity_bytes();
             d.window.set_title(&format!(
-                "G-VISION World View | {:.1} ms/frame | resident {} · pending {} · retrying {} | terrain {:.1} MiB · mesh cache {:.1} MiB | tile cache {} hit / {} new | vegetation visible {} | upload {} KiB / {} spans | brush {} m · {:.1} strength | camera {:.1} m/s · {} | F10 capture {}",
-                self.frame_ms, stats.resident, stats.pending, stats.retrying, self.world.resident_terrain_bytes() as f64 / 1_048_576., self.cache.array_capacity_bytes() as f64 / 1_048_576., self.cache_stats.hits, self.cache_stats.generated, self.visible_vegetation, self.upload_stats.bytes / 1024, self.upload_stats.spans, self.brush_radius, self.brush_strength, self.camera_speed, if self.flying { if self.flight_collision { "flight collision on" } else { "flight collision off" } } else { "ground" }, if self.recording.is_some() { "ON" } else { "OFF" }
+                "G-VISION World View | {:.1} ms/frame | resident {} · pending {} · retrying {} | terrain {:.1} MiB · stream scratch {:.1} KiB · mesh cache {:.1} MiB · batches {:.1} MiB | tile cache {} hit / {} new | vegetation visible {} | upload {} KiB / {} spans | brush {} m · {:.1} strength | camera {:.1} m/s · {} | F10 capture {}",
+                self.frame_ms, stats.resident, stats.pending, stats.retrying, self.world.resident_terrain_bytes() as f64 / 1_048_576., stream_scratch_bytes as f64 / 1024., self.cache.array_capacity_bytes() as f64 / 1_048_576., terrain_batch_bytes as f64 / 1_048_576., self.cache_stats.hits, self.cache_stats.generated, self.visible_vegetation, self.upload_stats.bytes / 1024, self.upload_stats.spans, self.brush_radius, self.brush_strength, self.camera_speed, if self.flying { if self.flight_collision { "flight collision on" } else { "flight collision off" } } else { "ground" }, if self.recording.is_some() { "ON" } else { "OFF" }
             ));
             self.last_stats = now;
         }
@@ -851,34 +858,40 @@ impl App {
         stages[3] = tree_sync_ms;
         stages[4] = grass_sync_ms;
         if (tiles != self.tiles || !self.terrain_ready) && self.world.resident_count() >= 49 {
-            let base = self.cache.update(&tiles, |x, z| self.world.height(x, z).unwrap_or(f64::NAN), material).map(
-                |(mut batch, mut stats)| {
+            let base = self
+                .cache
+                .update_into(
+                    &mut self.terrain_output,
+                    &tiles,
+                    |x, z| self.world.height(x, z).unwrap_or(f64::NAN),
+                    material,
+                )
+                .map(|mut stats| {
                     stats.evicted += self.cache.trim_inactive_to_bytes(&tiles, 64 * 1024 * 1024);
                     self.cache_stats = stats;
-                    for vertex in &mut batch.vertices {
+                    for vertex in &mut self.terrain_output.vertices {
                         vertex.uv_normal = vertex.uv;
                         vertex.map_factors[0] = 0.75;
                     }
-                    batch
-                },
-            );
+                });
             stages[0] = mesh_start.elapsed().as_secs_f64() * 1000.;
-            if let Some(batch) = base {
+            if base.is_some() {
                 let upload_start = Instant::now();
                 let update = match &self.uploaded {
-                    Some(previous) => batch.update_vertices_with_stats(previous, &mut d.renderer)?,
+                    Some(previous) => self.terrain_output.update_vertices_with_stats(previous, &mut d.renderer)?,
                     None => None,
                 };
                 let updated = update.is_some();
                 if self.smoke
                     && self.smoke_edited
                     && !updated
-                    && self.uploaded.as_ref().is_some_and(|previous| previous.indices == batch.indices)
+                    && self.uploaded.as_ref().is_some_and(|previous| previous.indices == self.terrain_output.indices)
                 {
                     return Err("smoke terrain edit unexpectedly replaced GPU buffers".into());
                 }
                 if !updated {
-                    let draws = batch
+                    let draws = self
+                        .terrain_output
                         .tiles
                         .iter()
                         .map(|(_, range)| gv_render_wgpu::MeshDraw {
@@ -891,16 +904,20 @@ impl App {
                             ambient_occlusion: None,
                         })
                         .collect();
-                    d.renderer.upload_mesh_draws(&batch.vertices, &batch.indices, draws)?;
+                    d.renderer.upload_mesh_draws(&self.terrain_output.vertices, &self.terrain_output.indices, draws)?;
                 }
                 self.upload_stats = update.unwrap_or(TerrainUploadStats {
                     spans: 1,
-                    vertices: batch.vertices.len(),
-                    bytes: batch.vertices.len() * std::mem::size_of::<gv_render_wgpu::MeshVertex>(),
+                    vertices: self.terrain_output.vertices.len(),
+                    bytes: self.terrain_output.vertices.len() * std::mem::size_of::<gv_render_wgpu::MeshVertex>(),
                 });
                 self.terrain_ready = true;
-                self.uploaded = Some(batch);
                 self.tiles = tiles;
+                if let Some(previous) = self.uploaded.as_mut() {
+                    std::mem::swap(previous, &mut self.terrain_output);
+                } else {
+                    self.uploaded = Some(std::mem::take(&mut self.terrain_output));
+                }
                 stages[2] = upload_start.elapsed().as_secs_f64() * 1000.;
             }
         }
@@ -1494,6 +1511,7 @@ fn run(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
         cache,
         cache_stats: TerrainCacheStats::default(),
         uploaded: None,
+        terrain_output: TerrainBatch::default(),
         upload_stats: TerrainUploadStats::default(),
         lod,
         lod_selector: Default::default(),

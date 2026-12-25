@@ -26,6 +26,11 @@ disabled and alpha blending. Intersecting transparent sections can still sort
 imperfectly because sorting is per section rather than per triangle.
 Transparent sections do not cast shadow maps.
 
+Static material maps support `KHR_texture_transform` offset, rotation, scale
+and per-map `texCoord` override for base color, metallic-roughness, emissive,
+normal and occlusion UVs. Transformed coordinates are baked into imported
+vertices, so renderer sampling and alpha-tested shadows use the same base UVs.
+
 ## GPU skinning
 
 Enable the renderer's `asset-skinning` feature and pass the imported geometry to

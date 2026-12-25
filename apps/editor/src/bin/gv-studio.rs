@@ -2319,14 +2319,27 @@ impl eframe::App for Studio {
                         viewport.mesh_buffer_bytes as f64 / 1_048_576.
                     ));
                     ui.label(format!(
+                        "Water geometry GPU buffers: {:.1} MiB",
+                        viewport.water_geometry_buffer_bytes as f64 / 1_048_576.
+                    ));
+                    ui.label(format!(
+                        "Indexed material GPU payload estimate: {:.1} MiB",
+                        viewport.indexed_material_bytes as f64 / 1_048_576.
+                    ));
+                    ui.label(format!(
                         "Shadow depth textures: {:.1} MiB",
                         viewport.shadow_texture_bytes as f64 / 1_048_576.
                     ));
                     ui.label(format!("Decoded mesh cache: {:.1} MiB", decoded_mesh_bytes as f64 / 1_048_576.));
                     ui.label(format!("Collision cache: {:.1} MiB", collision_bytes as f64 / 1_048_576.));
                     ui.label(format!("Scene mesh scratch: {:.1} MiB", scene_scratch_bytes as f64 / 1_048_576.));
-                    let tracked_cpu_bytes =
-                        decoded_mesh_bytes.saturating_add(collision_bytes).saturating_add(scene_scratch_bytes);
+                    if let Some(bytes) = viewport.water_cpu_update_bytes {
+                        ui.label(format!("Water update storage: {:.1} MiB", bytes as f64 / 1_048_576.));
+                    }
+                    let tracked_cpu_bytes = decoded_mesh_bytes
+                        .saturating_add(collision_bytes)
+                        .saturating_add(scene_scratch_bytes)
+                        .saturating_add(viewport.water_cpu_update_bytes.unwrap_or(0));
                     ui.label(format!("Tracked CPU subtotal: {:.1} MiB", tracked_cpu_bytes as f64 / 1_048_576.));
                     if let Some(bytes) = viewport.hdr_depth_bytes {
                         ui.label(format!("HDR + depth: {:.1} MiB", bytes as f64 / 1_048_576.));
@@ -2334,6 +2347,8 @@ impl eframe::App for Studio {
                             .viewport_color_bytes
                             .saturating_add(viewport.mesh_texture_bytes as u64)
                             .saturating_add(viewport.mesh_buffer_bytes)
+                            .saturating_add(viewport.water_geometry_buffer_bytes)
+                            .saturating_add(viewport.indexed_material_bytes)
                             .saturating_add(viewport.shadow_texture_bytes)
                             .saturating_add(bytes);
                         ui.label(format!("Tracked GPU subtotal: {:.1} MiB", tracked_gpu_bytes as f64 / 1_048_576.));

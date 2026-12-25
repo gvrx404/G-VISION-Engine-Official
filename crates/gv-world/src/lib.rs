@@ -55,6 +55,29 @@ pub struct WorldChanges {
     pub failure_details: Vec<(RegionId, StreamFailure)>,
 }
 
+impl WorldChanges {
+    fn clear(&mut self) {
+        self.submitted.clear();
+        self.loaded.clear();
+        self.unloaded.clear();
+        self.failed.clear();
+        self.failure_details.clear();
+    }
+
+    /// Heap capacity of the streaming event arrays, excluding allocator overhead.
+    pub fn capacity_bytes(&self) -> usize {
+        self.submitted
+            .capacity()
+            .saturating_add(self.loaded.capacity())
+            .saturating_add(self.unloaded.capacity())
+            .saturating_add(self.failed.capacity())
+            .saturating_mul(std::mem::size_of::<RegionId>())
+            .saturating_add(
+                self.failure_details.capacity().saturating_mul(std::mem::size_of::<(RegionId, StreamFailure)>()),
+            )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamFailure {
     Missing,
@@ -76,6 +99,9 @@ pub struct WorldStream {
     side: u32,
     io: AsyncPackLoader,
     planner: RegionStreamer,
+    ticket_scratch: Vec<LoadTicket>,
+    cancelled_scratch: Vec<LoadTicket>,
+    unload_scratch: Vec<RegionId>,
     pending: HashMap<Ticket, LoadTicket>,
     resident: HashMap<RegionId, Resident>,
     failures: HashMap<RegionId, (u32, u64)>,
@@ -108,6 +134,9 @@ impl WorldStream {
             side,
             io: AsyncPackLoader::new(path, workers, max_pending)?,
             planner: RegionStreamer::new(load_radius, keep_radius)?,
+            ticket_scratch: Vec::new(),
+            cancelled_scratch: Vec::new(),
+            unload_scratch: Vec::new(),
             pending: HashMap::new(),
             resident: HashMap::new(),
             failures: HashMap::new(),
@@ -125,6 +154,17 @@ impl WorldStream {
         self.update_with_prefetch(camera, None, submit_budget, activate_budget)
     }
 
+    /// Update into caller-owned event arrays, retaining their capacities.
+    pub fn update_into(
+        &mut self,
+        camera: DVec3,
+        submit_budget: usize,
+        activate_budget: usize,
+        changes: &mut WorldChanges,
+    ) -> Option<()> {
+        self.update_with_activation_budget_into(camera, None, submit_budget, activate_budget, None, changes)
+    }
+
     /// Request the current region first, then predicted regions and nearby regions.
     /// Prefetch is confined to the camera keep radius.
     pub fn update_with_prefetch(
@@ -137,6 +177,18 @@ impl WorldStream {
         self.update_with_activation_budget(camera, predicted, submit_budget, activate_budget, None)
     }
 
+    /// Request current and predicted regions while reusing caller-owned event arrays.
+    pub fn update_with_prefetch_into(
+        &mut self,
+        camera: DVec3,
+        predicted: Option<DVec3>,
+        submit_budget: usize,
+        activate_budget: usize,
+        changes: &mut WorldChanges,
+    ) -> Option<()> {
+        self.update_with_activation_budget_into(camera, predicted, submit_budget, activate_budget, None, changes)
+    }
+
     /// Limit activation by count and optionally elapsed time. The time limit is
     /// checked between regions, so a single decode may exceed it.
     pub fn update_with_activation_budget(
@@ -147,6 +199,30 @@ impl WorldStream {
         activate_budget: usize,
         activation_time: Option<std::time::Duration>,
     ) -> Option<WorldChanges> {
+        let mut changes = WorldChanges::default();
+        self.update_with_activation_budget_into(
+            camera,
+            predicted,
+            submit_budget,
+            activate_budget,
+            activation_time,
+            &mut changes,
+        )?;
+        Some(changes)
+    }
+
+    /// Update streaming into caller-owned output vectors, retaining their
+    /// capacities across frames. The output is cleared before validation.
+    pub fn update_with_activation_budget_into(
+        &mut self,
+        camera: DVec3,
+        predicted: Option<DVec3>,
+        submit_budget: usize,
+        activate_budget: usize,
+        activation_time: Option<std::time::Duration>,
+        changes: &mut WorldChanges,
+    ) -> Option<()> {
+        changes.clear();
         if !camera.is_finite() {
             return None;
         }
@@ -171,19 +247,21 @@ impl WorldStream {
                 *deadline = u64::MAX;
             }
         }
-        let mut changes = WorldChanges::default();
         if center_changed {
             self.last_center = Some(center);
-            let cancelled: HashMap<_, _> =
-                self.planner.cancel_outside(center).into_iter().map(|ticket| (ticket.region, ticket)).collect();
+            self.planner.cancel_outside_into(center, &mut self.cancelled_scratch);
             // Keep pending entries until completion so cancelled IO still counts
             // against loader capacity. Match generations to protect newer attempts.
             for (&key, &ticket) in &self.pending {
-                if cancelled.get(&ticket.region) == Some(&ticket) {
+                let coords = (ticket.region.0.x, ticket.region.0.y);
+                let index =
+                    self.cancelled_scratch.binary_search_by_key(&coords, |entry| (entry.region.0.x, entry.region.0.y));
+                if index.ok().and_then(|index| self.cancelled_scratch.get(index)) == Some(&ticket) {
                     self.io.cancel(key);
                 }
             }
-            for id in self.planner.unload_candidates(center) {
+            self.planner.unload_candidates_into(center, &mut self.unload_scratch);
+            for &id in &self.unload_scratch {
                 let was_resident = self.resident.remove(&id).is_some();
                 self.failures.remove(&id);
                 self.planner.mark_unloaded(id);
@@ -255,20 +333,39 @@ impl WorldStream {
         let limit = 20usize.checked_add((self.side as usize).pow(2).checked_mul(9)?)?;
         // Cancelled reads still occupy loader slots until their completions are polled.
         let submit_budget = submit_budget.min(self.io.available_capacity());
-        let mut tickets = Vec::new();
+        let mut tickets = std::mem::take(&mut self.ticket_scratch);
+        let mut reserved = 0usize;
         if let Some(ahead) = ahead {
             if submit_budget > 0 {
-                tickets.extend(self.planner.reserve_center(center, self.max_pending));
+                self.planner.reserve_center_into(center, self.max_pending, &mut tickets);
+                reserved = reserved.saturating_add(tickets.len());
+                self.submit_tickets(&tickets, center, Some(ahead), limit, changes);
             }
-            tickets.extend(self.planner.reserve_prefetch(
+            self.planner.reserve_prefetch_into(
                 center,
                 ahead,
-                submit_budget.saturating_sub(tickets.len()),
+                submit_budget.saturating_sub(reserved),
                 self.max_pending,
-            ));
+                &mut tickets,
+            );
+            reserved = reserved.saturating_add(tickets.len());
+            self.submit_tickets(&tickets, center, Some(ahead), limit, changes);
         }
-        tickets.extend(self.planner.reserve(center, submit_budget.saturating_sub(tickets.len()), self.max_pending));
-        for ticket in tickets {
+        self.planner.reserve_into(center, submit_budget.saturating_sub(reserved), self.max_pending, &mut tickets);
+        self.submit_tickets(&tickets, center, ahead, limit, changes);
+        self.ticket_scratch = tickets;
+        Some(())
+    }
+
+    fn submit_tickets(
+        &mut self,
+        tickets: &[LoadTicket],
+        center: RegionId,
+        ahead: Option<RegionId>,
+        limit: usize,
+        changes: &mut WorldChanges,
+    ) {
+        for &ticket in tickets {
             let rank = self.planner.dispatch_rank(ticket.region, center, ahead);
             if let Some(key) = self.io.request_ranked(region_entry(ticket.region), limit, rank) {
                 self.pending.insert(key, ticket);
@@ -277,7 +374,6 @@ impl WorldStream {
                 self.planner.complete(ticket, false);
             }
         }
-        Some(changes)
     }
 
     fn defer_failure(&mut self, id: RegionId) {
@@ -307,6 +403,17 @@ impl WorldStream {
 
     pub fn stats(&self) -> StreamingStats {
         StreamingStats { resident: self.resident.len(), pending: self.pending.len(), retrying: self.failures.len() }
+    }
+
+    /// Retained capacity for ticket output and nearest-region candidate scratch.
+    /// Excludes allocator overhead and the planner's resident/pending hash tables.
+    pub fn update_scratch_capacity_bytes(&self) -> usize {
+        self.ticket_scratch
+            .capacity()
+            .saturating_mul(std::mem::size_of::<LoadTicket>())
+            .saturating_add(self.cancelled_scratch.capacity().saturating_mul(std::mem::size_of::<LoadTicket>()))
+            .saturating_add(self.unload_scratch.capacity().saturating_mul(std::mem::size_of::<RegionId>()))
+            .saturating_add(self.planner.scratch_capacity_bytes())
     }
 
     /// Allocated heap capacity of resident terrain arrays, including edited copies.
@@ -617,13 +724,38 @@ mod tests {
         }
         std::fs::write(&path, stream_pack::encode(&entries).unwrap()).unwrap();
         let mut world = WorldStream::new(path.clone(), 3, 1, 2, 2, 20).unwrap();
-        let first =
-            world.update_with_activation_budget(DVec3::new(0.5, 0., 0.5), None, 1, 20, Some(Duration::ZERO)).unwrap();
-        assert_eq!(first.submitted, vec![id(0, 0)]);
+        let mut changes = WorldChanges::default();
+        world
+            .update_with_activation_budget_into(
+                DVec3::new(0.5, 0., 0.5),
+                None,
+                1,
+                20,
+                Some(Duration::ZERO),
+                &mut changes,
+            )
+            .unwrap();
+        assert_eq!(changes.submitted, vec![id(0, 0)]);
+        let submitted_capacity = changes.submitted.capacity();
+        let changes_capacity_bytes = changes.capacity_bytes();
+        let ticket_scratch_bytes = world.update_scratch_capacity_bytes();
+        assert!(ticket_scratch_bytes > 0);
         std::thread::sleep(Duration::from_millis(5));
-        let paused =
-            world.update_with_activation_budget(DVec3::new(0.5, 0., 0.5), None, 20, 20, Some(Duration::ZERO)).unwrap();
-        assert!(paused.loaded.is_empty());
+        world
+            .update_with_activation_budget_into(
+                DVec3::new(0.5, 0., 0.5),
+                None,
+                0,
+                20,
+                Some(Duration::ZERO),
+                &mut changes,
+            )
+            .unwrap();
+        assert!(changes.loaded.is_empty());
+        assert!(changes.submitted.is_empty());
+        assert_eq!(changes.submitted.capacity(), submitted_capacity);
+        assert_eq!(changes.capacity_bytes(), changes_capacity_bytes);
+        assert_eq!(world.update_scratch_capacity_bytes(), ticket_scratch_bytes);
         assert_eq!(world.resident_count(), 0);
         let deadline = Instant::now() + Duration::from_secs(5);
         while world.region(id(0, 0)).is_none() {
@@ -641,6 +773,13 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(world.region(id(0, 0)).is_some());
+        changes.loaded.push(id(99, 99));
+        let loaded_capacity = changes.loaded.capacity();
+        assert!(world
+            .update_with_activation_budget_into(DVec3::ZERO, Some(DVec3::splat(f64::NAN)), 1, 1, None, &mut changes,)
+            .is_none());
+        assert!(changes.loaded.is_empty());
+        assert_eq!(changes.loaded.capacity(), loaded_capacity);
         assert!(world.update_with_prefetch(DVec3::ZERO, Some(DVec3::splat(f64::NAN)), 1, 1).is_none());
         drop(world);
         std::fs::remove_file(path).unwrap();

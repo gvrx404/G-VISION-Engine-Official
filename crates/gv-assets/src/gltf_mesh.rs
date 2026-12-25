@@ -10,6 +10,94 @@ const MAX_VERTICES: usize = 2_000_000;
 const MAX_INDICES: usize = 6_000_000;
 const EMBEDDED_PREFIXES: [&str; 2] = ["data:application/octet-stream;base64,", "data:application/gltf-buffer;base64,"];
 
+#[derive(Clone, Copy)]
+struct UvTransform {
+    offset: Vec2,
+    scale: Vec2,
+    rotation: f32,
+}
+
+impl Default for UvTransform {
+    fn default() -> Self {
+        Self { offset: Vec2::ZERO, scale: Vec2::ONE, rotation: 0. }
+    }
+}
+
+impl UvTransform {
+    fn apply(self, uv: Vec2) -> Vec2 {
+        let scaled = uv * self.scale;
+        let (sin, cos) = self.rotation.sin_cos();
+        self.offset + Vec2::new(cos * scaled.x - sin * scaled.y, sin * scaled.x + cos * scaled.y)
+    }
+
+    fn valid(self) -> bool {
+        self.offset.is_finite()
+            && self.offset.abs().max_element() <= 1_000_000.
+            && self.scale.is_finite()
+            && self.scale.abs().max_element() <= 1_000_000.
+            && self.rotation.is_finite()
+    }
+}
+
+fn info_uv_transform(info: Option<&gltf::texture::Info>) -> Result<(u32, UvTransform), String> {
+    let Some(info) = info else { return Ok((0, UvTransform::default())) };
+    let Some(transform) = info.texture_transform() else { return Ok((info.tex_coord(), UvTransform::default())) };
+    let value = UvTransform {
+        offset: Vec2::from_array(transform.offset()),
+        scale: Vec2::from_array(transform.scale()),
+        rotation: transform.rotation(),
+    };
+    if !value.valid() {
+        return Err("Invalid glTF texture transform".into());
+    }
+    Ok((transform.tex_coord().unwrap_or_else(|| info.tex_coord()), value))
+}
+
+fn extension_uv_transform(tex_coord: u32, extension: Option<&serde_json::Value>) -> Result<(u32, UvTransform), String> {
+    let Some(extension) = extension else { return Ok((tex_coord, UvTransform::default())) };
+    if !extension.is_object() {
+        return Err("Invalid glTF texture transform object".into());
+    }
+    let vector = |name: &str, default: [f32; 2]| -> Result<[f32; 2], String> {
+        let Some(value) = extension.get(name) else { return Ok(default) };
+        let values = value.as_array().ok_or("Invalid glTF texture transform vector")?;
+        if values.len() != 2 {
+            return Err("Invalid glTF texture transform vector".into());
+        }
+        let mut result = default;
+        for (index, value) in values.iter().enumerate() {
+            result[index] = value
+                .as_f64()
+                .map(|value| value as f32)
+                .filter(|value| value.is_finite())
+                .ok_or("Invalid glTF texture transform vector")?;
+        }
+        Ok(result)
+    };
+    let offset = vector("offset", [0., 0.])?;
+    let scale = vector("scale", [1., 1.])?;
+    let rotation = match extension.get("rotation") {
+        Some(value) => value
+            .as_f64()
+            .map(|value| value as f32)
+            .filter(|value| value.is_finite())
+            .ok_or("Invalid glTF texture transform rotation")?,
+        None => 0.,
+    };
+    let tex_coord = match extension.get("texCoord") {
+        Some(value) => value
+            .as_u64()
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or("Invalid glTF texture transform texCoord")?,
+        None => tex_coord,
+    };
+    let transform = UvTransform { offset: Vec2::from_array(offset), scale: Vec2::from_array(scale), rotation };
+    if !transform.valid() {
+        return Err("Invalid glTF texture transform".into());
+    }
+    Ok((tex_coord, transform))
+}
+
 pub(crate) fn embedded_payload(uri: &str) -> Option<&str> {
     EMBEDDED_PREFIXES.iter().find_map(|prefix| uri.strip_prefix(prefix))
 }
@@ -219,11 +307,23 @@ fn append_material_primitive(
     let emissive_info = material.emissive_texture();
     let normal_info = material.normal_texture();
     let occlusion_info = material.occlusion_texture();
-    let tex_coord = color_info.as_ref().map_or(0, gltf::texture::Info::tex_coord);
-    let mr_tex_coord = mr_info.as_ref().map_or(tex_coord, gltf::texture::Info::tex_coord);
-    let emissive_tex_coord = emissive_info.as_ref().map_or(tex_coord, gltf::texture::Info::tex_coord);
-    let normal_tex_coord = normal_info.as_ref().map_or(tex_coord, |nt| nt.tex_coord());
-    let occlusion_tex_coord = occlusion_info.as_ref().map_or(tex_coord, |ot| ot.tex_coord());
+    let (tex_coord, base_uv_transform) = info_uv_transform(color_info.as_ref())?;
+    let (mr_tex_coord, mr_uv_transform) = match mr_info.as_ref() {
+        Some(info) => info_uv_transform(Some(info))?,
+        None => (tex_coord, UvTransform::default()),
+    };
+    let (emissive_tex_coord, emissive_uv_transform) = match emissive_info.as_ref() {
+        Some(info) => info_uv_transform(Some(info))?,
+        None => (tex_coord, UvTransform::default()),
+    };
+    let (normal_tex_coord, normal_uv_transform) = match normal_info.as_ref() {
+        Some(info) => extension_uv_transform(info.tex_coord(), info.extension_value("KHR_texture_transform"))?,
+        None => (tex_coord, UvTransform::default()),
+    };
+    let (occlusion_tex_coord, occlusion_uv_transform) = match occlusion_info.as_ref() {
+        Some(info) => extension_uv_transform(info.tex_coord(), info.extension_value("KHR_texture_transform"))?,
+        None => (tex_coord, UvTransform::default()),
+    };
     let map_factors = [
         normal_info.as_ref().map_or(0., |texture| texture.scale()),
         occlusion_info.as_ref().map_or(0., |texture| texture.strength()),
@@ -277,6 +377,7 @@ fn append_material_primitive(
         transform,
         alpha_mode,
         [tex_coord, mr_tex_coord, emissive_tex_coord, normal_tex_coord, occlusion_tex_coord],
+        [base_uv_transform, mr_uv_transform, emissive_uv_transform, normal_uv_transform, occlusion_uv_transform],
         map_factors,
         is_cancelled,
     )?;
@@ -457,6 +558,7 @@ fn append_primitive(
     transform: Mat4,
     alpha_mode: AlphaMode,
     uv_sets: [u32; 5],
+    uv_transforms: [UvTransform; 5],
     map_factors: [f32; 2],
     is_cancelled: &mut impl FnMut() -> bool,
 ) -> Result<(), String> {
@@ -612,11 +714,11 @@ fn append_primitive(
         let normal =
             normals.as_ref().map_or(Vec3::ZERO, |values| (normal_matrix * Vec3::from(values[i])).normalize_or_zero());
         let uv_at = |slot: usize| uv_values[slot].map_or(Vec2::ZERO, |values| values[i]);
-        let uv = uv_at(0);
-        let uv_mr = uv_at(1);
-        let uv_emissive = uv_at(2);
-        let uv_normal = uv_at(3);
-        let uv_occlusion = uv_at(4);
+        let uv = uv_transforms[0].apply(uv_at(0));
+        let uv_mr = uv_transforms[1].apply(uv_at(1));
+        let uv_emissive = uv_transforms[2].apply(uv_at(2));
+        let uv_normal = uv_transforms[3].apply(uv_at(3));
+        let uv_occlusion = uv_transforms[4].apply(uv_at(4));
         let rgba = colors.as_ref().map_or([1.; 4], |values| values[i]);
         let color = Vec3::from_array([rgba[0], rgba[1], rgba[2]]);
         if !position.is_finite()

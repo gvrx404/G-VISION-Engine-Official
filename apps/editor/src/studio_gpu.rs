@@ -43,8 +43,14 @@ pub struct ViewportStats {
     pub mesh_texture_bytes: usize,
     /// Allocated mesh vertex, previous-position, and index GPU buffers.
     pub mesh_buffer_bytes: u64,
+    /// Allocated water vertex, history, shoreline and index GPU buffers.
+    pub water_geometry_buffer_bytes: u64,
+    /// Estimated record and texture-array payload for indexed materials.
+    pub indexed_material_bytes: u64,
     /// Logical depth texture bytes across directional, spot, and point shadows.
     pub shadow_texture_bytes: u64,
+    /// Retained CPU water geometry mirrors and update scratch capacity.
+    pub water_cpu_update_bytes: Option<usize>,
     pub hdr_depth_bytes: Option<u64>,
     pub last_submit_time: Option<Duration>,
 }
@@ -137,7 +143,10 @@ impl GpuViewport {
             viewport_color_bytes: u64::from(self.size[0]) * u64::from(self.size[1]) * 4,
             mesh_texture_bytes: self.mesh_texture_bytes,
             mesh_buffer_bytes: self.renderer.mesh_buffer_bytes(),
+            water_geometry_buffer_bytes: self.renderer.water_geometry_buffer_bytes(),
+            indexed_material_bytes: self.renderer.indexed_material_storage_bytes(),
             shadow_texture_bytes: self.renderer.shadow_texture_bytes(),
+            water_cpu_update_bytes: self.renderer.water_cpu_update_capacity_bytes().ok(),
             hdr_depth_bytes: self.renderer.attachment_pool_bytes().ok(),
             last_submit_time: self.last_submit_time,
         }
