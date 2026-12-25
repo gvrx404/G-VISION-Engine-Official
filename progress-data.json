@@ -996,6 +996,16 @@
           "evidencePresent": true
         },
         {
+          "name": "glTF per-map texture transforms for all PBR maps",
+          "status": "done",
+          "paths": [
+            "crates/gv-assets/Cargo.toml",
+            "crates/gv-assets/src/gltf_mesh.rs",
+            "docs/GLTF_IMPORT.md"
+          ],
+          "evidencePresent": true
+        },
+        {
           "name": "Ambient occlusion inputs",
           "status": "done",
           "paths": [
@@ -1317,6 +1327,76 @@
           "evidencePresent": true
         },
         {
+          "name": "Reusable terrain LOD output and capacity reporting",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/terrain_mesh.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "World View reuses and reports terrain batch output capacity",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/examples/world_view.rs",
+            "crates/gv-render-wgpu/src/terrain_mesh.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "World View reports world streaming scratch capacity",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/examples/world_view.rs",
+            "crates/gv-world/src/lib.rs",
+            "crates/gv-terrain/src/streaming.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Reusable and accounted world streaming event and ticket scratch",
+          "status": "done",
+          "paths": [
+            "crates/gv-world/src/lib.rs",
+            "crates/gv-terrain/src/streaming.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Caller-owned region streaming ticket output",
+          "status": "done",
+          "paths": [
+            "crates/gv-terrain/src/streaming.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Reusable nearest-region candidate and heap scratch",
+          "status": "done",
+          "paths": [
+            "crates/gv-terrain/src/streaming.rs",
+            "crates/gv-world/src/lib.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Reusable region cancellation and unload event scratch",
+          "status": "done",
+          "paths": [
+            "crates/gv-terrain/src/streaming.rs",
+            "crates/gv-world/src/lib.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Streaming planner benchmark exercises reusable outputs",
+          "status": "done",
+          "paths": [
+            "crates/gv-terrain/examples/streaming_benchmark.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
           "name": "Allocation-free terrain skirt edge stitching",
           "status": "done",
           "paths": [
@@ -1350,10 +1430,43 @@
           "evidencePresent": true
         },
         {
-          "name": "Reusable bounded water mesh update ranges",
+          "name": "Reusable bounded water surface update ranges",
           "status": "done",
           "paths": [
             "crates/gv-render-wgpu/src/water_surface.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Reusable shoreline foam sampling storage",
+          "status": "done",
+          "paths": [
+            "crates/gv-terrain/src/shore_field.rs",
+            "crates/gv-render-wgpu/src/water_surface.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Water CPU and GPU capacity visible in Studio resource accounting",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/water_surface.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Indexed material table GPU payload estimate and benchmark output",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/material_table.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "crates/gv-render-wgpu/examples/indexed_forward.rs",
+            "docs/INDEXED_MATERIALS.md"
           ],
           "evidencePresent": true
         },
@@ -2508,8 +2621,8 @@
     }
   ],
   "roadmap": {
-    "total": 1452,
-    "done": 351,
+    "total": 1464,
+    "done": 363,
     "partial": 82,
     "productionTotal": 1239,
     "areas": [
@@ -2632,6 +2745,11 @@
   },
   "commits": [
     {
+      "hash": "f55e4cf",
+      "subject": "Reuse streaming and terrain update storage",
+      "date": "2026-12-26T03:12:32+05:30"
+    },
+    {
       "hash": "4e6b763",
       "subject": "Reuse bounded terrain and water update scratch",
       "date": "2026-12-26T02:12:08+05:30"
@@ -2665,11 +2783,6 @@
       "hash": "a2be269",
       "subject": "Harden asset, render, and world streaming paths",
       "date": "2026-12-25T20:15:58+05:30"
-    },
-    {
-      "hash": "48f54b7",
-      "subject": "Harden engine animation and terrain data paths",
-      "date": "2026-12-25T17:25:05+05:30"
     }
   ],
   "groups": [
@@ -7914,5 +8027,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "4e6b763"
+  "head": "f55e4cf"
 }
