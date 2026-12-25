@@ -38,9 +38,9 @@
   {
     "date": "2026-12-25",
     "prototype": {
-      "done": 164,
+      "done": 173,
       "partial": 14,
-      "total": 181
+      "total": 190
     },
     "production": {
       "done": 155,
@@ -48,9 +48,9 @@
       "total": 1239
     },
     "overall": {
-      "done": 319,
+      "done": 328,
       "partial": 82,
-      "total": 1420
+      "total": 1429
     }
   }
 ]
