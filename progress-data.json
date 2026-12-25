@@ -2355,6 +2355,11 @@
   },
   "commits": [
     {
+      "hash": "a2be269",
+      "subject": "Harden asset, render, and world streaming paths",
+      "date": "2026-12-25T20:15:58+05:30"
+    },
+    {
       "hash": "48f54b7",
       "subject": "Harden engine animation and terrain data paths",
       "date": "2026-12-25T17:25:05+05:30"
@@ -2388,11 +2393,6 @@
       "hash": "a258c02",
       "subject": "Track editor memory and reclaim streamed payloads",
       "date": "2026-12-25T07:33:03+05:30"
-    },
-    {
-      "hash": "16597c5",
-      "subject": "Budget asset reloads and report renderer memory",
-      "date": "2026-12-24T21:28:51+05:30"
     }
   ],
   "groups": [
@@ -7637,5 +7637,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "48f54b7"
+  "head": "a2be269"
 }
