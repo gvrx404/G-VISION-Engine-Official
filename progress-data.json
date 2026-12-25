@@ -2355,6 +2355,11 @@
   },
   "commits": [
     {
+      "hash": "48f54b7",
+      "subject": "Harden engine animation and terrain data paths",
+      "date": "2026-12-25T17:25:05+05:30"
+    },
+    {
       "hash": "b883257",
       "subject": "Bound streamed terrain collision and edit memory",
       "date": "2026-12-25T16:25:02+05:30"
@@ -2388,11 +2393,6 @@
       "hash": "16597c5",
       "subject": "Budget asset reloads and report renderer memory",
       "date": "2026-12-24T21:28:51+05:30"
-    },
-    {
-      "hash": "1c977ce",
-      "subject": "Report frame graph GPU memory usage",
-      "date": "2026-12-24T19:45:39+05:30"
     }
   ],
   "groups": [
@@ -7637,5 +7637,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "b883257"
+  "head": "48f54b7"
 }
