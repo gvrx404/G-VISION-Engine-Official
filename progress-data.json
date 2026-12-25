@@ -2494,44 +2494,44 @@
   },
   "commits": [
     {
-      "hash": "98abb161",
+      "hash": "fee0938",
+      "subject": "Harden query allocation and terrain culling",
+      "date": "2026-12-26T01:11:00+05:30"
+    },
+    {
+      "hash": "98abb16",
       "subject": "Improve streamed residency and native editor builds",
       "date": "2026-12-26T00:17:47+05:30"
     },
     {
-      "hash": "310ca2f8",
+      "hash": "310ca2f",
       "subject": "Reduce streamed scene and shadow allocation churn",
       "date": "2026-12-25T23:17:16+05:30"
     },
     {
-      "hash": "92e969a8",
+      "hash": "92e969a",
       "subject": "Harden streamed world and render graph memory paths",
       "date": "2026-12-25T22:16:55+05:30"
     },
     {
-      "hash": "768c0c51",
+      "hash": "768c0c5",
       "subject": "Harden terrain and renderer memory paths",
       "date": "2026-12-25T21:16:31+05:30"
     },
     {
-      "hash": "a2be2696",
+      "hash": "a2be269",
       "subject": "Harden asset, render, and world streaming paths",
       "date": "2026-12-25T20:15:58+05:30"
     },
     {
-      "hash": "48f54b7a",
+      "hash": "48f54b7",
       "subject": "Harden engine animation and terrain data paths",
       "date": "2026-12-25T17:25:05+05:30"
     },
     {
-      "hash": "b883257a",
+      "hash": "b883257",
       "subject": "Bound streamed terrain collision and edit memory",
       "date": "2026-12-25T16:25:02+05:30"
-    },
-    {
-      "hash": "12bf4664",
-      "subject": "Fix world partition build and report collision memory",
-      "date": "2026-12-25T15:25:44+05:30"
     }
   ],
   "groups": [
@@ -7776,5 +7776,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "98abb161"
+  "head": "fee0938"
 }
