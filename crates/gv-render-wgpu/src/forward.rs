@@ -399,31 +399,38 @@ impl MeshBatch {
         self.bounds_updates.clear();
     }
 
-    fn visibility_into(&self, matrix: glam::Mat4, output: &mut Vec<bool>) {
+    fn visibility_into(&self, matrix: glam::Mat4, output: &mut Vec<bool>) -> Result<(), GpuError> {
         let frustum = gv_render::frustum::Frustum::from_matrix(matrix);
         if let (Some(tree), Some(frustum)) = (&self.bounds_tree, frustum) {
-            tree.visibility_into(&frustum, output);
+            if !tree.try_visibility_into(&frustum, output) {
+                return Err(GpuError::Frame("mesh visibility allocation failed"));
+            }
         } else {
             output.clear();
+            output.try_reserve(self.draws.len()).map_err(|_| GpuError::Frame("mesh visibility allocation failed"))?;
             output.extend(
                 self.draws.iter().map(|draw| frustum.is_none_or(|f| f.intersects_aabb(draw.bounds.0, draw.bounds.1))),
             );
         }
+        Ok(())
     }
 
-    fn update_visibility(&mut self, camera: glam::Mat4, shadow: glam::Mat4) {
+    fn update_visibility(&mut self, camera: glam::Mat4, shadow: glam::Mat4) -> Result<(), GpuError> {
         if self.camera_key != Some(camera) {
             let mut visible = std::mem::take(&mut self.camera_visible);
-            self.visibility_into(camera, &mut visible);
+            let result = self.visibility_into(camera, &mut visible);
             self.camera_visible = visible;
+            result?;
             self.camera_key = Some(camera);
         }
         if self.shadow_key != Some(shadow) {
             let mut visible = std::mem::take(&mut self.shadow_visible);
-            self.visibility_into(shadow, &mut visible);
+            let result = self.visibility_into(shadow, &mut visible);
             self.shadow_visible = visible;
+            result?;
             self.shadow_key = Some(shadow);
         }
+        Ok(())
     }
 }
 
@@ -4443,7 +4450,7 @@ impl RenderBackend for Frame<'_> {
             r.shadow_bias,
         )?;
         if let Some(batch) = &mut r.mesh_buffers {
-            batch.update_visibility(self.view_projection, light);
+            batch.update_visibility(self.view_projection, light)?;
             batch.transparent_order.clear();
             batch.transparent_order.extend(
                 batch

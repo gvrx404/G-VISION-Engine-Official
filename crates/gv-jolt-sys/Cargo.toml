@@ -9,9 +9,8 @@ build = "build.rs"
 
 [features]
 default = []
-native = ["dep:cc", "dep:bindgen"]
+native = ["dep:cc"]
 
 [build-dependencies]
 cc = { version = "1", features = ["parallel"], optional = true }
-bindgen = { version = "0.72", optional = true }
 

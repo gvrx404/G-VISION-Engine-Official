@@ -176,6 +176,7 @@ enum OverrideUpdate {
 pub struct PartitionEntities {
     world_id: Option<u64>,
     stream_id: Option<u64>,
+    residency_revision: Option<u64>,
     active: BTreeMap<String, ActiveBatch>,
     ids: HashMap<u64, Entity>,
     world_id_scratch: HashSet<u64>,
@@ -348,18 +349,21 @@ impl PartitionEntities {
         if self.world_id.is_some_and(|id| id != world.id()) {
             return None;
         }
-        let mut resident = HashSet::new();
-        resident.try_reserve(stream.assets().count()).ok()?;
-        resident.extend(stream.assets().map(|(name, _)| name));
+        let asset_count = stream.resident_asset_count();
+        let residency_revision = stream.residency_revision();
+        let residency_changed =
+            self.stream_id != Some(stream.id()) || self.residency_revision != Some(residency_revision);
         let mut removed = Vec::new();
-        removed.try_reserve_exact(self.active.len()).ok()?;
-        if !self.stream_id.is_some_and(|id| id != stream.id()) {
-            for name in self.active.keys().filter(|name| !resident.contains(name.as_str())) {
+        if residency_changed {
+            removed.try_reserve_exact(self.active.len()).ok()?;
+        }
+        if residency_changed && self.stream_id == Some(stream.id()) {
+            for name in self.active.keys().filter(|name| stream.asset(name.as_str()).is_none()) {
                 removed.push(try_clone_name(name)?);
             }
         }
         let mut changes = EntityChanges::default();
-        let rejection_capacity = batch_budget.min(resident.len());
+        let rejection_capacity = batch_budget.min(asset_count);
         changes.rejected.try_reserve(rejection_capacity).ok()?;
         self.rejected.try_reserve(rejection_capacity).ok()?;
         if self.stream_id.is_some_and(|id| id != stream.id()) {
@@ -383,7 +387,7 @@ impl PartitionEntities {
                 || self
                     .active
                     .iter()
-                    .filter(|(name, _)| resident.contains(name.as_str()))
+                    .filter(|(name, _)| !residency_changed || stream.asset(name.as_str()).is_some())
                     .flat_map(|(_, batch)| &batch.entities)
                     .any(|(_, entity)| {
                         world.get::<Transform>(*entity).is_none_or(|t| !shifted(t.translation).is_finite())
@@ -402,7 +406,9 @@ impl PartitionEntities {
                 }
             }
         }
-        self.rejected.retain(|name| resident.contains(name.as_str()));
+        if residency_changed {
+            self.rejected.retain(|name| stream.asset(name).is_some());
+        }
         if rebasing {
             for batch in self.active.values() {
                 for (_, entity) in &batch.entities {
@@ -499,6 +505,7 @@ impl PartitionEntities {
             }
             self.active.insert(batch_name, ActiveBatch { entities, records });
         }
+        self.residency_revision = Some(residency_revision);
         Some(changes)
     }
 

@@ -31,18 +31,6 @@ fn main() {
     println!("cargo:rerun-if-changed={}", root.join(".git/HEAD").display());
     println!("cargo:rerun-if-changed={}", dir.display());
     println!("cargo:rerun-if-changed=native");
-    println!("cargo:rerun-if-env-changed=LIBCLANG_PATH");
-    let sdk = Path::new("../../target/clang-sdk/clang/native");
-    if std::env::var_os("LIBCLANG_PATH").is_none() && sdk.is_dir() {
-        std::env::set_var("LIBCLANG_PATH", std::env::current_dir().unwrap().join(sdk));
-    }
-    bindgen::Builder::default()
-        .header("native/jolt_shim.h")
-        .allowlist_function("gv_.*")
-        .generate()
-        .unwrap()
-        .write_to_file(PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("bindings.rs"))
-        .unwrap();
     let mut sources = Vec::new();
     files(&dir, &mut sources);
     sources.sort();

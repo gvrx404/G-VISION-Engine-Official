@@ -337,6 +337,11 @@ impl PartitionStream {
         self.resident.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
     }
 
+    /// Number of resident assets without traversing their payload index.
+    pub fn resident_asset_count(&self) -> usize {
+        self.resident.len()
+    }
+
     pub fn resident_bytes(&self) -> usize {
         self.resident_bytes
     }
@@ -1353,6 +1358,8 @@ mod tests {
         }
         stream.resident_bytes = 12;
         stream.resident_capacity_bytes = stream.resident.values().map(|payload| payload.capacity()).sum();
+        let initial_residency_revision = stream.residency_revision();
+        assert_eq!(stream.resident_asset_count(), 3);
         let expected_resident_capacity = stream.resident["near"].capacity();
         let expected_retained_capacity = stream.resident["far"].capacity();
         let shared = stream.shared_asset("far").unwrap();
@@ -1361,6 +1368,8 @@ mod tests {
         assert_eq!(stream.resident_bytes(), 12);
         let changes = stream.set_resident_budget(4).unwrap();
         assert_eq!(changes.released, ["farther", "far"]);
+        assert_eq!(stream.residency_revision(), initial_residency_revision + 2);
+        assert_eq!(stream.resident_asset_count(), 1);
         assert_eq!(stream.resident_bytes(), 4);
         assert!(stream.shared_asset("far").is_none());
         assert_eq!(shared.as_slice(), &[0; 4]);
@@ -1385,6 +1394,8 @@ mod tests {
         assert!(stream.asset("near").is_some());
         assert_eq!(stream.stats().budget_blocked, 2);
         assert!(stream.set_resident_budget(12).unwrap().released.is_empty());
+        assert_eq!(stream.residency_revision(), initial_residency_revision + 2);
+        assert_eq!(stream.resident_asset_count(), 1);
         assert_eq!(stream.stats().budget_blocked, 0);
     }
 

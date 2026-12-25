@@ -796,6 +796,16 @@
           "evidencePresent": true
         },
         {
+          "name": "Libclang-free native physics shim bindings",
+          "status": "done",
+          "paths": [
+            "crates/gv-jolt-sys/src/lib.rs",
+            "crates/gv-jolt-sys/build.rs",
+            "crates/gv-jolt-sys/native/jolt_shim.h"
+          ],
+          "evidencePresent": true
+        },
+        {
           "name": "Jobs",
           "status": "done",
           "paths": [
@@ -1145,6 +1155,16 @@
           "paths": [
             "crates/gv-render-wgpu/src/terrain_mesh.rs",
             "crates/gv-render-wgpu/examples/world_view.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Fallible streamed scene cache growth and task tracking",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/partition_scene.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render/src/bounds_tree.rs"
           ],
           "evidencePresent": true
         },
@@ -1523,6 +1543,75 @@
           "paths": [
             "crates/gv-world/src/terrain_raycast.rs",
             "crates/gv-world/src/navigation_agent.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Reuse resident stream lookups in navigation and entity synchronization",
+          "status": "done",
+          "paths": [
+            "crates/gv-world/src/partition_navigation.rs",
+            "crates/gv-world/src/partition_navigation_async.rs",
+            "crates/gv-world/src/partition_entities.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Residency revision gated entity membership scans",
+          "status": "done",
+          "paths": [
+            "crates/gv-world/src/partition_stream.rs",
+            "crates/gv-world/src/partition_entities.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Residency revision gated terrain membership scans",
+          "status": "done",
+          "paths": [
+            "crates/gv-world/src/partition_stream.rs",
+            "crates/gv-world/src/partition_terrain.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Constant-time resident asset count for stream budget sizing",
+          "status": "done",
+          "paths": [
+            "crates/gv-world/src/partition_stream.rs",
+            "crates/gv-world/src/partition_entities.rs",
+            "crates/gv-world/src/partition_navigation.rs",
+            "crates/gv-world/src/partition_navigation_async.rs",
+            "crates/gv-world/src/partition_terrain.rs",
+            "crates/gv-world/src/partition_water.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Residency revision gated water membership scans",
+          "status": "done",
+          "paths": [
+            "crates/gv-world/src/partition_stream.rs",
+            "crates/gv-world/src/partition_water.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Fallible navigation residency cache growth",
+          "status": "done",
+          "paths": [
+            "crates/gv-world/src/partition_navigation.rs",
+            "crates/gv-world/src/partition_navigation_async.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Residency revision gated navigation membership scans",
+          "status": "done",
+          "paths": [
+            "crates/gv-world/src/partition_stream.rs",
+            "crates/gv-world/src/partition_navigation.rs",
+            "crates/gv-world/src/partition_navigation_async.rs"
           ],
           "evidencePresent": true
         },
@@ -2231,8 +2320,8 @@
     }
   ],
   "roadmap": {
-    "total": 1420,
-    "done": 319,
+    "total": 1429,
+    "done": 328,
     "partial": 82,
     "productionTotal": 1239,
     "areas": [
@@ -2355,42 +2444,42 @@
   },
   "commits": [
     {
-      "hash": "310ca2f",
+      "hash": "310ca2f8",
       "subject": "Reduce streamed scene and shadow allocation churn",
       "date": "2026-12-25T23:17:16+05:30"
     },
     {
-      "hash": "92e969a",
+      "hash": "92e969a8",
       "subject": "Harden streamed world and render graph memory paths",
       "date": "2026-12-25T22:16:55+05:30"
     },
     {
-      "hash": "768c0c5",
+      "hash": "768c0c51",
       "subject": "Harden terrain and renderer memory paths",
       "date": "2026-12-25T21:16:31+05:30"
     },
     {
-      "hash": "a2be269",
+      "hash": "a2be2696",
       "subject": "Harden asset, render, and world streaming paths",
       "date": "2026-12-25T20:15:58+05:30"
     },
     {
-      "hash": "48f54b7",
+      "hash": "48f54b7a",
       "subject": "Harden engine animation and terrain data paths",
       "date": "2026-12-25T17:25:05+05:30"
     },
     {
-      "hash": "b883257",
+      "hash": "b883257a",
       "subject": "Bound streamed terrain collision and edit memory",
       "date": "2026-12-25T16:25:02+05:30"
     },
     {
-      "hash": "12bf466",
+      "hash": "12bf4664",
       "subject": "Fix world partition build and report collision memory",
       "date": "2026-12-25T15:25:44+05:30"
     },
     {
-      "hash": "c17a0a9",
+      "hash": "c17a0a94",
       "subject": "Harden streaming memory and collision updates",
       "date": "2026-12-25T15:16:36+05:30"
     }
@@ -7635,7 +7724,7 @@
       ]
     }
   ],
-  "branch": "main",
+  "branch": "unknown",
   "dirty": false,
-  "head": "310ca2f"
+  "head": "310ca2f8"
 }

@@ -349,6 +349,7 @@ impl HeightTransaction {
 /// Owns decoded terrain for resident partition assets. Region IDs must be unique.
 pub struct PartitionTerrain {
     stream_id: Option<u64>,
+    residency_revision: Option<u64>,
     content_revision: u64,
     side: u32,
     active: BTreeMap<String, TerrainRegion>,
@@ -364,6 +365,7 @@ impl PartitionTerrain {
         }
         Some(Self {
             stream_id: None,
+            residency_revision: None,
             content_revision: 0,
             side,
             active: BTreeMap::new(),
@@ -1341,19 +1343,22 @@ impl PartitionTerrain {
         released.extend(self.ids.keys().copied());
         self.clear();
         self.stream_id = Some(id);
+        self.residency_revision = None;
         Some(TerrainChanges { released, ..Default::default() })
     }
 
     /// Non-terrain assets are ignored. Invalid or conflicting payloads are
     /// suppressed until released or explicitly retried.
     pub fn sync(&mut self, stream: &PartitionStream, budget: usize) -> TerrainChanges {
-        let resident_count = stream.assets().count();
+        let resident_count = stream.resident_asset_count();
         let switching_stream = self.stream_id.is_some_and(|id| id != stream.id());
+        let residency_revision = stream.residency_revision();
+        let residency_changed = switching_stream || self.residency_revision != Some(residency_revision);
         let mut removed = Vec::new();
-        if removed.try_reserve_exact(self.active.len()).is_err() {
+        if residency_changed && removed.try_reserve_exact(self.active.len()).is_err() {
             return TerrainChanges::default();
         }
-        if !switching_stream {
+        if residency_changed && !switching_stream {
             for name in self.active.keys().filter(|name| stream.asset(name).is_none()) {
                 let Some(copy) = try_clone_asset_name(name) else { return TerrainChanges::default() };
                 removed.push(copy);
@@ -1371,7 +1376,10 @@ impl PartitionTerrain {
                 changes.released.push(region.id);
             }
         }
-        self.rejected.retain(|name| stream.asset(name).is_some());
+        if residency_changed {
+            self.rejected.retain(|name| stream.asset(name).is_some());
+            self.residency_revision = Some(residency_revision);
+        }
         let processing_capacity = budget.min(resident_count);
         if changes.activated.try_reserve(processing_capacity).is_err()
             || changes.rejected.try_reserve(processing_capacity).is_err()
@@ -1431,6 +1439,7 @@ impl PartitionTerrain {
             self.advance_content_revision();
         }
         self.stream_id = None;
+        self.residency_revision = None;
         self.active.clear();
         self.ids.clear();
         self.fingerprints.clear();
@@ -1447,6 +1456,13 @@ mod tests {
         collections::BTreeMap,
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
+
+    fn insert_resident_region(terrain: &mut PartitionTerrain, name: &str, region: TerrainRegion) {
+        let fingerprint = terrain_fingerprint(&region).expect("test region should have a valid fingerprint");
+        terrain.ids.insert(region.id, name.to_owned());
+        terrain.fingerprints.insert(name.to_owned(), fingerprint);
+        terrain.active.insert(name.to_owned(), region);
+    }
 
     #[test]
     fn region_payload_memory_counts_retained_vector_capacities() {
@@ -1481,8 +1497,7 @@ mod tests {
         use crate::terrain_history::TerrainHistory;
         let id = RegionId(IVec2Compat { x: 0, y: 0 });
         let mut terrain = PartitionTerrain::new(5).unwrap();
-        terrain.ids.insert(id, "tile".into());
-        terrain.active.insert("tile".into(), TerrainRegion::new(id, UVec2::splat(5)));
+        insert_resident_region(&mut terrain, "tile", TerrainRegion::new(id, UVec2::splat(5)));
         let (_, first) = terrain.height_transaction(&[(1, 1, 1.)]).unwrap();
         let (_, second) = terrain.height_transaction(&[(2, 1, 2.)]).unwrap();
         let (_, redo) = terrain.swap_height_transaction(&second).unwrap();
@@ -1512,8 +1527,7 @@ mod tests {
     fn oversized_applied_edits_clear_stale_history() {
         let id = RegionId(IVec2Compat { x: 0, y: 0 });
         let mut terrain = PartitionTerrain::new(5).unwrap();
-        terrain.ids.insert(id, "tile".into());
-        terrain.active.insert("tile".into(), TerrainRegion::new(id, UVec2::splat(5)));
+        insert_resident_region(&mut terrain, "tile", TerrainRegion::new(id, UVec2::splat(5)));
         let mut history = crate::terrain_history::TerrainHistory::new(1, 4).unwrap();
         let (_, first) = terrain.height_transaction(&[(1, 1, 1.)]).unwrap();
         assert!(history.record_applied(first));
@@ -1528,8 +1542,7 @@ mod tests {
     fn height_journal_roundtrips_and_rejects_corruption() {
         let id = RegionId(IVec2Compat { x: -1, y: 2 });
         let mut terrain = PartitionTerrain::new(5).unwrap();
-        terrain.ids.insert(id, "tile".into());
-        terrain.active.insert("tile".into(), TerrainRegion::new(id, UVec2::splat(5)));
+        insert_resident_region(&mut terrain, "tile", TerrainRegion::new(id, UVec2::splat(5)));
         let (_, edit) = terrain.height_transaction(&[(-3, 9, 2.), (-2, 9, 4.)]).unwrap();
         let bytes = edit.encode().unwrap();
         assert!(HeightTransaction::decode(&bytes, 5, 1).is_none());
@@ -1553,8 +1566,7 @@ mod tests {
     fn merged_height_transactions_validate_continuity_and_roundtrip() {
         let id = RegionId(IVec2Compat { x: 0, y: 0 });
         let mut terrain = PartitionTerrain::new(5).unwrap();
-        terrain.ids.insert(id, "tile".into());
-        terrain.active.insert("tile".into(), TerrainRegion::new(id, UVec2::splat(5)));
+        insert_resident_region(&mut terrain, "tile", TerrainRegion::new(id, UVec2::splat(5)));
         let (_, first) = terrain.height_transaction(&[(1, 1, 2.)]).unwrap();
         let (_, second) = terrain.height_transaction(&[(1, 1, 4.), (2, 1, 3.)]).unwrap();
         assert!(HeightTransaction::merge([&second, &first]).is_err());
@@ -1574,8 +1586,7 @@ mod tests {
         let mut region = TerrainRegion::new(id, UVec2::splat(5));
         region.heights[12] = 8.;
         let mut terrain = PartitionTerrain::new(5).unwrap();
-        terrain.ids.insert(id, "tile".into());
-        terrain.active.insert("tile".into(), region);
+        insert_resident_region(&mut terrain, "tile", region);
         let config = gv_terrain::erosion::Erosion { iterations: 2, talus: 0.5, rate: 0.2 };
         let (changed, undo) = terrain.erode_region(id, config).unwrap();
         assert_eq!(changed, vec![id]);

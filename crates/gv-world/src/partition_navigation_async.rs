@@ -1,4 +1,6 @@
-use super::{ActiveTile, NavMesh, NavigationTile, PartitionNavigation, PartitionStream, MAGIC};
+use super::{
+    partition_navigation::LINK_MAGIC, ActiveTile, NavMesh, NavigationTile, PartitionNavigation, PartitionStream, MAGIC,
+};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{
@@ -316,6 +318,7 @@ impl AsyncNavigation {
         released.sort_unstable();
         released.dedup();
         self.stream_id = Some(id);
+        self.navigation.residency_revision = None;
         self.navigation.active.clear();
         self.navigation.links.clear();
         self.navigation.rejected.clear();
@@ -372,12 +375,17 @@ impl AsyncNavigation {
         completion_time: Option<Duration>,
     ) -> NavigationBakeUpdates {
         let mut updates = NavigationBakeUpdates::default();
-        let stream_asset_count = stream.assets().count();
-        let mut resident = HashSet::new();
-        if resident.try_reserve(stream_asset_count).is_err() {
-            return updates;
-        }
-        resident.extend(stream.assets().map(|(name, _)| name));
+        let stream_asset_count = stream.resident_asset_count();
+        let residency_revision = stream.residency_revision();
+        let residency_changed =
+            self.stream_id != Some(stream.id()) || self.navigation.residency_revision != Some(residency_revision);
+        let link_asset_count = if residency_changed {
+            stream.assets().filter(|(_, bytes)| bytes.starts_with(LINK_MAGIC)).count()
+        } else {
+            0
+        };
+        let completion_capacity = complete.min(self.pending.len());
+        let Some(change_capacity) = link_asset_count.checked_add(completion_capacity) else { return updates };
         let Some(release_capacity) = self
             .navigation
             .active
@@ -387,41 +395,43 @@ impl AsyncNavigation {
         else {
             return updates;
         };
-        let Some(asset_capacity) = self.terrain_sources.len().checked_add(stream_asset_count) else {
-            return updates;
-        };
         if updates.released.try_reserve_exact(release_capacity).is_err()
-            || updates.activated.try_reserve(asset_capacity).is_err()
-            || updates.rejected.try_reserve(asset_capacity).is_err()
+            || updates.activated.try_reserve(change_capacity).is_err()
+            || updates.rejected.try_reserve(change_capacity).is_err()
+            || self.navigation.active.try_reserve(completion_capacity).is_err()
+            || self.navigation.rejected.try_reserve(change_capacity).is_err()
         {
             return updates;
         }
         let Some(released) = self.bind_stream(stream.id()) else { return updates };
         updates.released.extend(released);
         updates.released.extend(std::mem::take(&mut self.released_terrain));
-        self.navigation.active.retain(|name, _| {
-            if self.terrain_sources.contains_key(name) || resident.contains(name.as_str()) {
-                true
-            } else {
-                updates.released.push(name.clone());
-                false
-            }
-        });
-        self.navigation
-            .rejected
-            .retain(|name| self.terrain_sources.contains_key(name) || resident.contains(name.as_str()));
-        let links = self.navigation.sync_links(stream, &resident);
-        updates.activated.extend(links.activated);
-        updates.released.extend(links.released);
-        updates.rejected.extend(links.rejected);
-        self.pending.retain(|name, (_, cancelled)| {
-            if self.terrain_sources.contains_key(name) || resident.contains(name.as_str()) {
-                true
-            } else {
-                cancelled.store(true, Ordering::Release);
-                false
-            }
-        });
+        if residency_changed {
+            self.navigation.active.retain(|name, _| {
+                if self.terrain_sources.contains_key(name) || stream.asset(name).is_some() {
+                    true
+                } else {
+                    updates.released.push(name.clone());
+                    false
+                }
+            });
+            self.navigation
+                .rejected
+                .retain(|name| self.terrain_sources.contains_key(name) || stream.asset(name).is_some());
+            let Some(links) = self.navigation.sync_links(stream, link_asset_count) else { return updates };
+            updates.activated.extend(links.activated);
+            updates.released.extend(links.released);
+            updates.rejected.extend(links.rejected);
+            self.pending.retain(|name, (_, cancelled)| {
+                if self.terrain_sources.contains_key(name) || stream.asset(name).is_some() {
+                    true
+                } else {
+                    cancelled.store(true, Ordering::Release);
+                    false
+                }
+            });
+            self.navigation.residency_revision = Some(residency_revision);
+        }
         let completion_start = Instant::now();
         for _ in 0..complete {
             if completion_time.is_some_and(|limit| completion_start.elapsed() >= limit) {

@@ -8,7 +8,7 @@ use std::{
 };
 
 const MAGIC: &[u8; 4] = b"GVN1";
-const LINK_MAGIC: &[u8; 4] = b"GVL1";
+pub(super) const LINK_MAGIC: &[u8; 4] = b"GVL1";
 const MAX_ROUTE_LINKS: usize = 4096;
 
 fn try_clone_name(name: &str) -> Option<String> {
@@ -349,6 +349,7 @@ impl NavigationLinks {
 #[derive(Default)]
 pub struct PartitionNavigation {
     stream_id: Option<u64>,
+    residency_revision: Option<u64>,
     active: BTreeMap<String, ActiveTile>,
     links: BTreeMap<String, Vec<NavigationLink>>,
     rejected: HashSet<String>,
@@ -383,9 +384,9 @@ impl PartitionNavigation {
         self.link_adjacency = None;
     }
 
-    fn sync_links(&mut self, stream: &PartitionStream, resident: &HashSet<&str>) -> NavigationChanges {
+    fn sync_links(&mut self, stream: &PartitionStream, link_asset_count: usize) -> Option<NavigationChanges> {
         let mut changes = NavigationChanges::default();
-        let Some(candidate_capacity) = resident.len().checked_add(self.links.len()) else { return changes };
+        let candidate_capacity = link_asset_count.checked_add(self.links.len())?;
         let mut removals = Vec::new();
         let mut additions = Vec::new();
         if removals.try_reserve_exact(self.links.len()).is_err()
@@ -393,21 +394,19 @@ impl PartitionNavigation {
             || changes.released.try_reserve_exact(self.links.len()).is_err()
             || changes.activated.try_reserve(candidate_capacity).is_err()
             || changes.rejected.try_reserve(candidate_capacity).is_err()
-            || self.rejected.try_reserve(candidate_capacity).is_err()
+            || self.links.try_reserve(link_asset_count).is_err()
+            || self.rejected.try_reserve(link_asset_count).is_err()
         {
-            return changes;
+            return None;
         }
-        for name in self.links.keys().filter(|name| !resident.contains(name.as_str())) {
-            let Some(copy) = try_clone_name(name) else { return NavigationChanges::default() };
-            removals.push(copy);
+        for name in self.links.keys().filter(|name| stream.asset(name.as_str()).is_none()) {
+            removals.push(try_clone_name(name)?);
         }
         for (name, bytes) in stream.assets() {
             if !bytes.starts_with(LINK_MAGIC) || self.links.contains_key(name) || self.rejected.contains(name) {
                 continue;
             }
-            let Some(key) = try_clone_name(name) else { return NavigationChanges::default() };
-            let Some(report_name) = try_clone_name(name) else { return NavigationChanges::default() };
-            additions.push((key, report_name, NavigationLinks::decode(bytes)));
+            additions.push((try_clone_name(name)?, try_clone_name(name)?, NavigationLinks::decode(bytes)));
         }
         for name in removals {
             self.links.remove(&name);
@@ -425,7 +424,7 @@ impl PartitionNavigation {
         if !changes.activated.is_empty() || !changes.released.is_empty() {
             self.invalidate_topology();
         }
-        changes
+        Some(changes)
     }
 
     fn bind_stream(&mut self, id: u64) -> Option<NavigationChanges> {
@@ -439,6 +438,7 @@ impl PartitionNavigation {
             released.push(try_clone_name(name)?);
         }
         self.stream_id = Some(id);
+        self.residency_revision = None;
         self.active.clear();
         self.links.clear();
         self.rejected.clear();
@@ -447,45 +447,49 @@ impl PartitionNavigation {
     }
 
     pub fn sync(&mut self, stream: &PartitionStream, budget: usize) -> NavigationChanges {
-        let asset_count = stream.assets().count();
-        let mut resident = HashSet::new();
-        if resident.try_reserve(asset_count).is_err() {
-            return NavigationChanges::default();
-        }
-        resident.extend(stream.assets().map(|(name, _)| name));
-        let Some(asset_capacity) =
-            asset_count.checked_add(self.active.len()).and_then(|n| n.checked_add(self.links.len()))
-        else {
+        let asset_count = stream.resident_asset_count();
+        let residency_revision = stream.residency_revision();
+        let residency_changed =
+            self.stream_id != Some(stream.id()) || self.residency_revision != Some(residency_revision);
+        let link_asset_count = if residency_changed {
+            stream.assets().filter(|(_, bytes)| bytes.starts_with(LINK_MAGIC)).count()
+        } else {
+            0
+        };
+        let tile_capacity = budget.min(asset_count);
+        let Some(change_capacity) = link_asset_count.checked_add(tile_capacity) else {
             return NavigationChanges::default();
         };
-        let Some(release_capacity) =
-            self.active.len().checked_add(self.links.len()).and_then(|n| n.checked_add(asset_capacity))
-        else {
+        let Some(release_capacity) = self.active.len().checked_add(self.links.len()) else {
             return NavigationChanges::default();
         };
         let mut changes = NavigationChanges::default();
-        if changes.activated.try_reserve_exact(asset_capacity).is_err()
-            || changes.rejected.try_reserve_exact(asset_capacity).is_err()
+        if changes.activated.try_reserve_exact(change_capacity).is_err()
+            || changes.rejected.try_reserve_exact(change_capacity).is_err()
             || changes.released.try_reserve_exact(release_capacity).is_err()
+            || self.active.try_reserve(tile_capacity).is_err()
+            || self.rejected.try_reserve(change_capacity).is_err()
         {
             return changes;
         }
         let Some(bound) = self.bind_stream(stream.id()) else { return changes };
         changes.released.extend(bound.released);
-        self.rejected.retain(|name| resident.contains(name.as_str()));
-        let links = self.sync_links(stream, &resident);
-        changes.activated.extend(links.activated);
-        changes.released.extend(links.released);
-        changes.rejected.extend(links.rejected);
-        self.active.retain(|name, _| {
-            if resident.contains(name.as_str()) {
-                true
-            } else {
-                changes.released.push(name.clone());
-                false
-            }
-        });
-        self.rejected.retain(|name| resident.contains(name.as_str()));
+        if residency_changed {
+            self.rejected.retain(|name| stream.asset(name).is_some());
+            let Some(links) = self.sync_links(stream, link_asset_count) else { return changes };
+            changes.activated.extend(links.activated);
+            changes.released.extend(links.released);
+            changes.rejected.extend(links.rejected);
+            self.active.retain(|name, _| {
+                if stream.asset(name).is_some() {
+                    true
+                } else {
+                    changes.released.push(name.clone());
+                    false
+                }
+            });
+            self.residency_revision = Some(residency_revision);
+        }
         let mut attempts = 0;
         for (name, bytes) in stream.assets() {
             if attempts >= budget {

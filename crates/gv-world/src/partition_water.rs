@@ -109,6 +109,8 @@ pub enum WaterSyncError<E> {
 /// simulation changes unless the caller saves an encoded snapshot first.
 #[derive(Default)]
 pub struct PartitionWater {
+    stream_id: Option<u64>,
+    residency_revision: Option<u64>,
     active: BTreeMap<String, WaterTile>,
     rejected: HashSet<String>,
     pending_meshes: BTreeMap<String, u128>,
@@ -172,7 +174,8 @@ impl PartitionWater {
         budget: usize,
         store: &mut S,
     ) -> Result<WaterChanges, WaterSyncError<S::Error>> {
-        let resident: HashSet<_> = stream.assets().map(|(name, _)| name).collect();
+        let residency_changed =
+            self.stream_id != Some(stream.id()) || self.residency_revision != Some(stream.residency_revision());
         let mut restored = BTreeMap::new();
         for (name, bytes) in stream
             .assets()
@@ -195,10 +198,12 @@ impl PartitionWater {
             }
         }
         let mut snapshot = Vec::new();
-        for (name, tile) in &self.active {
-            if !resident.contains(name.as_str()) {
-                encode_into(tile, &mut snapshot).ok_or_else(|| WaterSyncError::InvalidSnapshot(name.clone()))?;
-                store.save(name, &snapshot).map_err(WaterSyncError::Store)?;
+        if residency_changed {
+            for (name, tile) in &self.active {
+                if stream.asset(name).is_none() {
+                    encode_into(tile, &mut snapshot).ok_or_else(|| WaterSyncError::InvalidSnapshot(name.clone()))?;
+                    store.save(name, &snapshot).map_err(WaterSyncError::Store)?;
+                }
             }
         }
         let changes = self.sync(stream, budget);
@@ -220,20 +225,20 @@ impl PartitionWater {
 
     /// Release nonresident tiles immediately and decode at most `budget` assets.
     pub fn sync(&mut self, stream: &PartitionStream, budget: usize) -> WaterChanges {
-        let asset_count = stream.assets().count();
-        let mut resident = HashSet::new();
-        if resident.try_reserve(asset_count).is_err() {
-            return WaterChanges::default();
-        }
-        resident.extend(stream.assets().map(|(name, _)| name));
+        let asset_count = stream.resident_asset_count();
+        let residency_revision = stream.residency_revision();
+        let residency_changed =
+            self.stream_id != Some(stream.id()) || self.residency_revision != Some(residency_revision);
         let mut changes = WaterChanges::default();
         let mut removed = Vec::new();
-        if removed.try_reserve_exact(self.active.len()).is_err() {
+        if residency_changed && removed.try_reserve_exact(self.active.len()).is_err() {
             return changes;
         }
-        for name in self.active.keys().filter(|name| !resident.contains(name.as_str())) {
-            let Some(copy) = try_clone_asset_name(name) else { return changes };
-            removed.push(copy);
+        if residency_changed {
+            for name in self.active.keys().filter(|name| stream.asset(name.as_str()).is_none()) {
+                let Some(copy) = try_clone_asset_name(name) else { return changes };
+                removed.push(copy);
+            }
         }
         let candidate_capacity = budget.min(asset_count);
         let mut staged = Vec::new();
@@ -271,7 +276,11 @@ impl PartitionWater {
                 changes.rejected.push(report_name);
             }
         }
-        self.rejected.retain(|name| resident.contains(name.as_str()));
+        if residency_changed {
+            self.rejected.retain(|name| stream.asset(name).is_some());
+            self.stream_id = Some(stream.id());
+            self.residency_revision = Some(residency_revision);
+        }
         for name in &changes.released {
             self.pending_meshes.remove(name);
         }

@@ -481,6 +481,20 @@ impl BoundsTree {
     }
 
     /// Fill a visibility flag per original bound. The tree is immutable during queries.
+    /// Returns false and leaves the output empty if storage cannot be reserved.
+    pub fn try_visibility_into(&self, frustum: &Frustum, output: &mut Vec<bool>) -> bool {
+        output.clear();
+        if output.try_reserve(self.bounds.len()).is_err() {
+            return false;
+        }
+        output.resize(self.bounds.len(), false);
+        if !self.nodes.is_empty() {
+            self.visit(0, 0x3f, frustum, output);
+        }
+        true
+    }
+
+    /// Fill a visibility flag per original bound. The tree is immutable during queries.
     pub fn visibility_into(&self, frustum: &Frustum, output: &mut Vec<bool>) {
         output.clear();
         output.resize(self.bounds.len(), false);
