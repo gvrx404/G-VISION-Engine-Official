@@ -2,6 +2,12 @@
 use crate::{ray_direction, Bounds, Ray};
 use glam::Vec3;
 
+/// Upper bound for one static collision mesh. Large worlds should be split
+/// into streamed collision chunks so mesh cooking has a predictable footprint.
+pub const MAX_TRIANGLE_MESH_VERTICES: usize = 2_000_000;
+/// Maximum index payload accepted for one static collision mesh.
+pub const MAX_TRIANGLE_MESH_INDICES: usize = 6_000_000;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MeshHit {
     pub triangle: usize,
@@ -215,8 +221,22 @@ impl TriangleMesh {
     /// Builds a static collision mesh directly from a position iterator to
     /// avoid a temporary position vector at asset integration boundaries.
     pub fn from_iter(vertices: impl IntoIterator<Item = Vec3>, indices: &[u32]) -> Result<Self, &'static str> {
-        let vertices: Vec<_> = vertices.into_iter().collect();
-        if vertices.iter().any(|v| !v.is_finite()) || indices.is_empty() || !indices.len().is_multiple_of(3) {
+        if indices.is_empty() || !indices.len().is_multiple_of(3) || indices.len() > MAX_TRIANGLE_MESH_INDICES {
+            return Err("invalid triangle mesh");
+        }
+        let input = vertices.into_iter();
+        let (lower, _) = input.size_hint();
+        if lower > MAX_TRIANGLE_MESH_VERTICES {
+            return Err("triangle mesh exceeds geometry limits");
+        }
+        let mut vertices = Vec::with_capacity(lower.min(MAX_TRIANGLE_MESH_VERTICES));
+        for vertex in input {
+            if vertices.len() == MAX_TRIANGLE_MESH_VERTICES {
+                return Err("triangle mesh exceeds geometry limits");
+            }
+            vertices.push(vertex);
+        }
+        if vertices.is_empty() || vertices.iter().any(|v| !v.is_finite()) {
             return Err("invalid triangle mesh");
         }
         if indices.iter().any(|&i| i as usize >= vertices.len()) {

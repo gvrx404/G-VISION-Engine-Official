@@ -22,7 +22,10 @@ bounding volume hierarchy from indexed triangles and supports double-sided
 nearest-hit ray queries. Inputs are validated. Mesh geometry and returned
 normals are in the mesh coordinate space. Transform rays into that space
 before querying and convert hit positions back to world space when instances
-are scaled.
+are scaled. One collision mesh is limited to 2,000,000 vertices and 6,000,000
+indices; large worlds should use streamed collision chunks.
+Studio retains lazily cooked collision BVHs under a 256 MiB cache budget.
+Oversized BVHs remain queryable but are rebuilt for later queries.
 
 Studio Play uses the first-party translational box world by default. It supports gravity, a floor, sweep-and-prune candidate selection and iterative AABB contact resolution. The solver supports shared Coulomb friction and restitution with a low-speed bounce threshold. Rotated primitives use world-space bounding boxes. Swept AABB collision handles moving and static boxes, including dynamic pairs. The solver advances to the earliest impact and recomputes sweeps after each impulse. A bounded impact budget rejects the step if exhausted. Mesh dynamics and angular motion remain pending. Studio uses the shared fixed clock with bounded catch-up. The optional native build retains Jolt.
 

@@ -13,8 +13,11 @@ Clips retain their source indices. Animations targeting other objects are
 skipped. Unsupported animation channels return an error. The importer supports
 up to four joint influences per vertex and up to 128 clips per skin.
 
-The current file and embedded resource limit is 32 MiB. Morph animation and
-animated non-joint ancestors remain unsupported.
+The source file and combined embedded-resource limit is 32 MiB. Static imports
+accept up to 2,000,000 vertices, 6,000,000 indices and 16,384 material sections
+per mesh. Material images are limited to 4096 pixels per dimension and 128 MiB
+of decoded RGBA data per import. Morph animation and animated non-joint
+ancestors remain unsupported.
 
 Static materials using glTF `OPAQUE`, `MASK` and `BLEND` alpha modes are
 supported. Blend sections render before fog in back-to-front order using each

@@ -9,6 +9,8 @@ use gv_render_wgpu::MeshVertex;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+const DEFAULT_COLLISION_CACHE_BUDGET_BYTES: usize = 256 * 1024 * 1024;
+
 pub fn valid_mesh_name(name: &str) -> bool {
     let Some((stem, extension)) = name.rsplit_once('.') else { return false };
     matches!(extension, "obj" | "glb" | "gltf" | "gvc")
@@ -44,6 +46,9 @@ fn decode_mesh(name: &str, bytes: &[u8]) -> Result<Mesh, String> {
 fn validate_mesh(mesh: &Mesh) -> Result<(), String> {
     if mesh.vertices.is_empty() || mesh.indices.is_empty() || !mesh.indices.len().is_multiple_of(3) {
         return Err("Mesh must contain vertices and complete triangles".into());
+    }
+    if mesh.sections.len() > gv_assets::mesh::MAX_MESH_SECTIONS {
+        return Err("Mesh exceeds the material section limit".into());
     }
     if mesh.indices.iter().any(|&index| index as usize >= mesh.vertices.len()) {
         return Err("Mesh index is outside the vertex array".into());
@@ -113,6 +118,23 @@ fn trim_scene_scratch<T>(values: &mut Vec<T>, retained_floor: usize) {
     if values.capacity() > target.saturating_mul(2) {
         values.shrink_to(target);
     }
+}
+
+fn valid_mesh_transform(transform: Transform) -> bool {
+    transform.position.is_finite()
+        && transform.position.abs().max_element() <= 1_000_000.
+        && transform.scale.is_finite()
+        && transform.scale.min_element() >= 0.000001
+        && transform.scale.max_element() <= 1_000_000.
+        && transform.rotation.is_finite()
+        && (transform.rotation.length_squared() - 1.).abs() <= 0.001
+}
+
+fn valid_mesh_material(object: &Object) -> bool {
+    object.material.iter().all(|value| value.is_finite())
+        && object
+            .pbr_override
+            .is_none_or(|factors| factors.iter().all(|value| value.is_finite() && (0. ..=1.).contains(value)))
 }
 
 #[cfg(feature = "native")]
@@ -245,6 +267,11 @@ impl MeshLibrary {
         self.collision_cache_bytes
     }
 
+    /// Retained BVH memory limit. The default is 256 MiB.
+    pub fn collision_cache_budget_bytes(&self) -> usize {
+        DEFAULT_COLLISION_CACHE_BUDGET_BYTES
+    }
+
     /// Retained scene-assembly storage, including cloned object strings but
     /// excluding decoded mesh payloads, collision structures, allocator
     /// bookkeeping and GPU allocations.
@@ -303,9 +330,9 @@ impl MeshLibrary {
         self.cache.get(name)
     }
     pub fn refresh(&mut self) {
-        self.cache.clear();
-        self.collision.clear();
-        self.pending_reload.clear();
+        self.cache = HashMap::new();
+        self.collision = HashMap::new();
+        self.pending_reload = std::collections::HashSet::new();
         self.refresh_memory_stats();
         self.dirty = true;
     }
@@ -322,13 +349,20 @@ impl MeshLibrary {
     fn reload_mesh_from(&mut self, name: &str, path: &std::path::Path) -> Result<(), String> {
         let mesh = read_asset_source(path).and_then(|bytes| decode_mesh(name, &bytes))?;
         self.cache.insert(name.to_owned(), mesh);
-        self.collision.remove(name);
+        if let Some(collision) = self.collision.remove(name) {
+            self.collision_cache_bytes = self.collision_cache_bytes.saturating_sub(collision.memory_bytes());
+        }
         Ok(())
     }
 
     /// Query the same geometry used by the viewport. Distances are in world units.
     pub fn raycast_object(&mut self, object: &Object, transform: Transform, ray: gv_physics::Ray) -> Option<f32> {
-        if !transform.scale.is_finite() || transform.scale.min_element() <= 0. {
+        if !valid_mesh_transform(transform)
+            || !ray.origin.is_finite()
+            || !ray.direction.is_finite()
+            || !ray.max_distance.is_finite()
+            || ray.max_distance < 0.
+        {
             return None;
         }
         let inverse = transform.rotation.inverse();
@@ -343,17 +377,29 @@ impl MeshLibrary {
         let local_max = (f64::from(ray.max_distance) * ratio) as f32;
         let local = gv_physics::Ray { origin, direction, max_distance: local_max };
         let distance = if let Some(name) = &object.mesh {
-            if !self.collision.contains_key(name) {
+            if let Some(collision) = self.collision.get(name) {
+                collision.raycast(local)?.distance
+            } else {
                 let mesh = self.cache.get(name)?;
                 let collision = gv_physics::triangle_mesh::TriangleMesh::from_iter(
                     mesh.vertices.iter().map(|vertex| vertex.position),
                     &mesh.indices,
                 )
                 .ok()?;
-                self.collision_cache_bytes = self.collision_cache_bytes.saturating_add(collision.memory_bytes());
-                self.collision.insert(name.clone(), collision);
+                let bytes = collision.memory_bytes();
+                let budget = self.collision_cache_budget_bytes();
+                if bytes <= budget {
+                    if self.collision_cache_bytes.checked_add(bytes).is_none_or(|total| total > budget) {
+                        self.collision = HashMap::new();
+                        self.collision_cache_bytes = 0;
+                    }
+                    self.collision_cache_bytes = self.collision_cache_bytes.saturating_add(bytes);
+                    self.collision.insert(name.clone(), collision);
+                    self.collision.get(name)?.raycast(local)?.distance
+                } else {
+                    collision.raycast(local)?.distance
+                }
             }
-            self.collision.get(name)?.raycast(local)?.distance
         } else {
             gv_physics::Bounds { center: Vec3::ZERO, half: Vec3::splat(0.5) }.hit(local)?
         };
@@ -373,9 +419,14 @@ impl MeshLibrary {
         self.dirty = false;
         self.scene.clear();
         self.scene_transforms.clear();
+        self.error = None;
         for (object, transform) in objects.iter().zip(transforms).filter(|(object, _)| object.mesh.is_some()) {
             self.scene.push(object.clone());
             self.scene_transforms.push(*transform);
+            if !valid_mesh_transform(*transform) || !valid_mesh_material(object) {
+                self.error = Some(format!("{}: invalid mesh transform or material values", object.name));
+                continue;
+            }
         }
         let active_meshes: std::collections::HashSet<_> =
             objects.iter().filter_map(|object| object.mesh.as_deref()).collect();
@@ -385,7 +436,6 @@ impl MeshLibrary {
         self.vertices.clear();
         self.indices.clear();
         self.sections.clear();
-        self.error = None;
         self.revision += 1;
         if objects.len() != transforms.len() {
             self.trim_scene_scratch();
@@ -396,6 +446,9 @@ impl MeshLibrary {
         }
         for (object, transform) in objects.iter().zip(transforms) {
             let Some(name) = &object.mesh else { continue };
+            if !valid_mesh_transform(*transform) || !valid_mesh_material(object) {
+                continue;
+            }
             if !valid_mesh_name(name) {
                 continue;
             }
@@ -419,10 +472,23 @@ impl MeshLibrary {
                 }
             }
             let mesh = &self.cache[name];
+            let new_sections = if mesh.sections.is_empty() {
+                usize::from(!self.sections.last().is_some_and(|section| {
+                    section.alpha_mode == AlphaMode::Opaque
+                        && section.base_color.is_none()
+                        && section.metallic_roughness.is_none()
+                        && section.emissive.is_none()
+                        && section.normal_map.is_none()
+                        && section.ambient_occlusion.is_none()
+                }))
+            } else {
+                mesh.sections.len()
+            };
             if self.vertices.len() + mesh.vertices.len() > 2_000_000
                 || self.indices.len() + mesh.indices.len() > 6_000_000
+                || self.sections.len().saturating_add(new_sections) > gv_assets::mesh::MAX_MESH_SECTIONS
             {
-                self.error = Some("Scene mesh batch exceeds GPU limits".into());
+                self.error = Some("Scene mesh batch exceeds GPU geometry or draw limits".into());
                 continue;
             }
             let offset = self.vertices.len() as u32;
@@ -453,7 +519,8 @@ impl MeshLibrary {
             if mesh.sections.is_empty() {
                 let end = self.indices.len() as u32;
                 if let Some(last) = self.sections.last_mut().filter(|section| {
-                    section.base_color.is_none()
+                    section.alpha_mode == AlphaMode::Opaque
+                        && section.base_color.is_none()
                         && section.metallic_roughness.is_none()
                         && section.emissive.is_none()
                         && section.normal_map.is_none()
@@ -850,7 +917,7 @@ impl AssetIndex {
         if mesh_dir.is_dir() {
             for entry in std::fs::read_dir(mesh_dir).into_iter().flatten().filter_map(Result::ok) {
                 let path = entry.path();
-                if !path.is_file() {
+                if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
                     continue;
                 }
                 let Some(name) = path.file_name().and_then(|n| n.to_str()).map(String::from) else {
@@ -874,7 +941,7 @@ impl AssetIndex {
         if scene_dir.is_dir() {
             for entry in std::fs::read_dir(scene_dir).into_iter().flatten().filter_map(Result::ok) {
                 let path = entry.path();
-                if !path.is_file() {
+                if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
                     continue;
                 }
                 if path.extension().is_none() || path.extension().unwrap() != "gvscene" {

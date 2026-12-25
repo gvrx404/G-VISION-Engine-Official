@@ -2,6 +2,9 @@
 use glam::{Vec2, Vec3};
 use std::{ops::Range, sync::Arc};
 
+/// Maximum material sections accepted in one imported or rendered mesh batch.
+pub const MAX_MESH_SECTIONS: usize = 16_384;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Vertex {
     pub position: Vec3,

@@ -18,6 +18,14 @@ mod studio_project;
 mod studio_terrain;
 use studio_mesh::valid_mesh_name;
 
+fn read_editor_preference(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    const MAX_BYTES: u64 = 64;
+    let mut value = String::new();
+    std::fs::File::open(path).ok()?.take(MAX_BYTES + 1).read_to_string(&mut value).ok()?;
+    (value.len() as u64 <= MAX_BYTES).then_some(value)
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Tool {
     Select,
@@ -154,7 +162,7 @@ impl RenderResolution {
 
     fn load() -> Self {
         let width = Self::preferences_path()
-            .and_then(|path| std::fs::read_to_string(path).ok())
+            .and_then(|path| read_editor_preference(&path))
             .and_then(|value| value.trim().parse::<u32>().ok());
         Self::ALL.into_iter().find(|preset| Some(preset.size()[0]) == width).unwrap_or(Self::FullHd)
     }
@@ -189,7 +197,7 @@ impl StudioQuality {
     }
 
     fn load() -> Self {
-        let label = Self::path().and_then(|path| std::fs::read_to_string(path).ok());
+        let label = Self::path().and_then(|path| read_editor_preference(&path));
         Self::ALL
             .into_iter()
             .find(|quality| label.as_deref().is_some_and(|s| s.trim() == quality.label()))

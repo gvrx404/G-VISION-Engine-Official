@@ -1,5 +1,5 @@
 //! Static geometry from GLB and glTF with embedded buffers.
-use crate::mesh::{AlphaMode, MaterialTexture, Mesh, MeshSection, Vertex, Wrap};
+use crate::mesh::{AlphaMode, MaterialTexture, Mesh, MeshSection, Vertex, Wrap, MAX_MESH_SECTIONS};
 use base64::Engine;
 use glam::{Mat3, Mat4, Vec2, Vec3};
 use gltf::mesh::Mode;
@@ -277,6 +277,9 @@ fn append_material_primitive(
     }) {
         last.indices.end = end;
     } else {
+        if mesh.sections.len() >= MAX_MESH_SECTIONS {
+            return Err("glTF mesh exceeds the material section limit".into());
+        }
         mesh.sections.push(MeshSection {
             indices: first..end,
             alpha_mode,

@@ -1920,8 +1920,9 @@ impl ForwardRenderer {
     }
 
     /// Upload at most budget pending tiles with registered GPU destinations.
-    /// Failed or unregistered tiles remain pending. Keep the cursor between
-    /// calls to ensure a failing tile does not starve later tiles.
+    /// Candidate storage is bounded by the batch budget. Failed or unregistered
+    /// tiles remain pending. Keep the cursor between calls to ensure a failing
+    /// tile does not starve later tiles.
     #[cfg(feature = "world-partition")]
     pub fn update_pending_partition_water(
         &mut self,
@@ -1933,21 +1934,36 @@ impl ForwardRenderer {
         if budget == 0 {
             return PartitionWaterUploads::default();
         }
-        let mut candidates: Vec<_> = water
-            .pending_mesh_updates()
-            .filter_map(|name| targets.get(name).map(|target| (name.to_owned(), *target)))
-            .collect();
-        let split = cursor.as_ref().map_or(0, |last| candidates.partition_point(|(name, _)| name <= last));
-        candidates.rotate_left(split);
+        let mut candidates = Vec::with_capacity(budget.min(64));
+        if let Some(last) = cursor.as_deref() {
+            candidates.extend(
+                water
+                    .pending_mesh_updates()
+                    .filter(|name| *name > last)
+                    .filter_map(|name| targets.get(name).map(|target| (name.to_owned(), *target)))
+                    .take(budget),
+            );
+        }
+        let remaining = budget.saturating_sub(candidates.len());
+        if remaining > 0 {
+            candidates.extend(
+                water
+                    .pending_mesh_updates()
+                    .filter(|name| cursor.as_deref().is_none_or(|last| *name <= last))
+                    .filter_map(|name| targets.get(name).map(|target| (name.to_owned(), *target)))
+                    .take(remaining),
+            );
+        }
         let mut report = PartitionWaterUploads::default();
-        for (name, target) in candidates.into_iter().take(budget) {
+        for (name, target) in candidates {
             *cursor = Some(name.clone());
             match self.update_partition_water_with_stats(water, &name, target.surface, target.origin, target.min_depth)
             {
                 Ok(stats) => {
-                    report.vertex_bytes += stats.vertex_bytes;
-                    report.index_bytes += stats.index_bytes;
-                    report.buffer_recreations += usize::from(stats.index_buffer_recreated);
+                    report.vertex_bytes = report.vertex_bytes.saturating_add(stats.vertex_bytes);
+                    report.index_bytes = report.index_bytes.saturating_add(stats.index_bytes);
+                    report.buffer_recreations =
+                        report.buffer_recreations.saturating_add(usize::from(stats.index_buffer_recreated));
                     report.updated.push(name);
                 }
                 Err(error) => report.failed.push((name, error)),
@@ -3455,6 +3471,7 @@ impl ForwardRenderer {
         {
             return Err(GpuError::Frame("invalid mesh batch"));
         }
+        self.validate_mesh_buffer_sizes(vertices.len(), indices.len())?;
         let count = indices.len() as u32;
         if draws.is_empty() {
             draws.push(MeshDraw {
@@ -3466,6 +3483,9 @@ impl ForwardRenderer {
                 normal_map: None,
                 ambient_occlusion: None,
             });
+        }
+        if draws.len() > gv_assets::mesh::MAX_MESH_SECTIONS {
+            return Err(GpuError::Frame("mesh batch exceeds material section limit"));
         }
         let mut cursor = 0;
         for draw in &draws {
@@ -3687,6 +3707,33 @@ impl ForwardRenderer {
         self.spot_shadow.dirty = true;
         self.point_shadows.dirty = true;
         Ok(vertex_bytes + previous_bytes + index_bytes)
+    }
+
+    pub(crate) fn validate_mesh_buffer_sizes(&self, vertex_count: usize, index_count: usize) -> Result<(), GpuError> {
+        let vertex_bytes = vertex_count
+            .checked_mul(std::mem::size_of::<MeshVertex>())
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or(GpuError::Frame("mesh vertex buffer size overflow"))?;
+        let previous_position_bytes = vertex_count
+            .checked_mul(std::mem::size_of::<[f32; 3]>())
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or(GpuError::Frame("mesh previous-position buffer size overflow"))?;
+        let index_bytes = index_count
+            .checked_mul(std::mem::size_of::<u32>())
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or(GpuError::Frame("mesh index buffer size overflow"))?;
+        let limits = self.gpu.device.limits();
+        let max_buffer_size = limits.max_buffer_size;
+        let max_storage_binding_size = u64::from(limits.max_storage_buffer_binding_size);
+        if vertex_bytes > max_buffer_size
+            || previous_position_bytes > max_buffer_size
+            || index_bytes > max_buffer_size
+            || vertex_bytes > max_storage_binding_size
+            || previous_position_bytes > max_storage_binding_size
+        {
+            return Err(GpuError::Frame("mesh batch exceeds GPU buffer limits"));
+        }
+        Ok(())
     }
 
     /// Supply world-space positions from the previous rendered frame for a deforming mesh.

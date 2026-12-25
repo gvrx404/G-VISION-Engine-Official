@@ -1,9 +1,15 @@
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const DESCRIPTOR: &str = "gvision.gvproject";
 const VERSION: &str = "GVPJ1\n";
+const MAX_DESCRIPTOR_BYTES: u64 = 64;
+const MAX_SCENE_BYTES: usize = 1_000_000;
 
 pub fn create(path: &Path, scene: &str) -> Result<PathBuf, String> {
+    if scene.len() > MAX_SCENE_BYTES {
+        return Err("Scene exceeds the 1 MB project scene limit".into());
+    }
     let root = absolute_path(path)?;
     if root.exists() {
         return Err("Choose a new, empty project folder".into());
@@ -29,7 +35,15 @@ pub fn create(path: &Path, scene: &str) -> Result<PathBuf, String> {
 
 pub fn open(path: &Path) -> Result<PathBuf, String> {
     let root = absolute_path(path)?;
-    let descriptor = std::fs::read_to_string(root.join(DESCRIPTOR)).map_err(|error| error.to_string())?;
+    let descriptor_path = root.join(DESCRIPTOR);
+    let mut bytes = Vec::new();
+    std::fs::File::open(descriptor_path)
+        .and_then(|file| file.take(MAX_DESCRIPTOR_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_DESCRIPTOR_BYTES {
+        return Err("Project descriptor exceeds size limit".into());
+    }
+    let descriptor = String::from_utf8(bytes).map_err(|error| error.to_string())?;
     if descriptor != VERSION && descriptor != "GVPJ1\r\n" {
         return Err("Unsupported G-VISION project descriptor".into());
     }

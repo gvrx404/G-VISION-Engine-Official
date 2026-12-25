@@ -134,6 +134,12 @@ struct GeometrySpan {
     index_fingerprint: u64,
 }
 
+fn geometry_span_bytes(spans: &[GeometrySpan], capacity: usize) -> Option<usize> {
+    spans.iter().try_fold(capacity.checked_mul(std::mem::size_of::<GeometrySpan>())?, |bytes, span| {
+        bytes.checked_add(span.ranges.capacity().checked_mul(std::mem::size_of::<std::ops::Range<u32>>())?)
+    })
+}
+
 fn changed_ranges(current: &[MeshVertex], previous: &[MeshVertex]) -> Option<Vec<std::ops::Range<usize>>> {
     if current.len() != previous.len() {
         return None;
@@ -707,13 +713,18 @@ impl PartitionScene {
         let mut victims: Vec<_> = self.cache.iter().map(|(name, mesh)| (mesh.last_used, name.clone())).collect();
         victims
             .sort_unstable_by(|(a_used, a_name), (b_used, b_name)| a_used.cmp(b_used).then_with(|| a_name.cmp(b_name)));
+        let mut evicted = false;
         for (_, name) in victims {
             if self.mesh_cache_cpu_bytes <= target {
                 break;
             }
             if self.remove_cached_mesh(&name) {
+                evicted = true;
                 self.mesh_cache_evictions = self.mesh_cache_evictions.saturating_add(1);
             }
+        }
+        if evicted {
+            self.cache.shrink_to_fit();
         }
     }
 
@@ -722,8 +733,8 @@ impl PartitionScene {
     /// Calling this again replaces the decoder and requests cooperative
     /// cancellation. Individual bounded glTF decode steps may finish first.
     pub fn enable_background_mesh_decoding(&mut self, workers: usize, queued_jobs: usize) {
-        self.decode_tasks.clear();
-        self.decoded_meshes.clear();
+        self.decode_tasks = HashMap::new();
+        self.decoded_meshes = HashMap::new();
         let workers = workers.max(1);
         let queued_jobs = queued_jobs.max(1);
         self.decode_task_limit = workers.saturating_add(queued_jobs);
@@ -773,8 +784,8 @@ impl PartitionScene {
 
     /// Disable background decoding and return to synchronous mesh loading.
     pub fn disable_background_mesh_decoding(&mut self) {
-        self.decode_tasks.clear();
-        self.decoded_meshes.clear();
+        self.decode_tasks = HashMap::new();
+        self.decoded_meshes = HashMap::new();
         self.decode_pool = None;
         self.decode_task_limit = 0;
         self.decode_upload_budget = 0;
@@ -804,7 +815,7 @@ impl PartitionScene {
         }
         self.terrain_frustum = planes;
         if planes.is_none() {
-            self.terrain_bounds.clear();
+            self.terrain_bounds = HashMap::new();
         }
         Ok(())
     }
@@ -1308,18 +1319,24 @@ impl PartitionScene {
             return;
         }
         self.stream_id = Some(id);
-        self.asset_names.clear();
-        self.cache.clear();
+        self.asset_names = HashMap::new();
+        self.cache = HashMap::new();
         self.mesh_cache_cpu_bytes = 0;
         self.mesh_cache_clock = 0;
-        self.decode_tasks.clear();
-        self.decoded_meshes.clear();
-        self.rejected.clear();
-        self.instance_vertices.clear();
+        self.decode_tasks = HashMap::new();
+        self.decoded_meshes = HashMap::new();
+        self.rejected = HashSet::new();
+        self.instance_vertices = HashMap::new();
         self.instance_bytes = 0;
+        self.terrain_strides = HashMap::new();
+        self.terrain_meshes = HashMap::new();
+        self.terrain_bounds = HashMap::new();
+        self.terrain_bytes = 0;
+        self.terrain_key = None;
+        self.geometry_key = None;
         self.invalidate_previous();
         self.batch_snapshot = None;
-        self.geometry_spans.clear();
+        self.geometry_spans = Vec::new();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1680,9 +1697,10 @@ impl PartitionScene {
                 .ok_or(GpuError::Frame("streamed mesh batch exceeds renderer limits"))?;
             draw_capacity = draw_capacity
                 .checked_add(cached.mesh.sections.len().max(1))
-                .filter(|&count| count <= 2_000_000)
+                .filter(|&count| count <= gv_assets::mesh::MAX_MESH_SECTIONS)
                 .ok_or(GpuError::Frame("streamed mesh draw batch exceeds renderer limits"))?;
         }
+        renderer.validate_mesh_buffer_sizes(vertex_capacity, index_capacity)?;
         let mut vertices = Vec::with_capacity(vertex_capacity);
         let mut indices = Vec::with_capacity(index_capacity);
         let mut draws: Vec<MeshDraw> = Vec::with_capacity(draw_capacity);
@@ -1746,7 +1764,7 @@ impl PartitionScene {
                 }
                 vertices.extend_from_slice(&transformed);
                 self.remove_instance(*entity);
-                let bytes = std::mem::size_of_val(transformed.as_slice());
+                let bytes = transformed.capacity().saturating_mul(std::mem::size_of::<MeshVertex>());
                 let budget = self.instance_budget.unwrap_or(64 * 1024 * 1024);
                 if budget > 0 && bytes <= budget {
                     self.trim_instances(budget - bytes);
@@ -1826,7 +1844,10 @@ impl PartitionScene {
                 } else {
                     let (vertices, indices) = build_partition_terrain_mesh(region, origin, stride, skirt)?;
                     self.remove_terrain_mesh(region.id);
-                    let bytes = std::mem::size_of_val(vertices.as_slice()) + std::mem::size_of_val(indices.as_slice());
+                    let bytes = vertices
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<MeshVertex>())
+                        .saturating_add(indices.capacity().saturating_mul(std::mem::size_of::<u32>()));
                     let budget = self.terrain_budget.unwrap_or(128 * 1024 * 1024);
                     let entry = CachedTerrainMesh { key, vertices, indices, last_used: self.terrain_clock };
                     if budget > 0 && bytes <= budget {
@@ -1844,8 +1865,9 @@ impl PartitionScene {
                 }
                 if vertices.len() + cached.vertices.len() > 2_000_000
                     || indices.len() + cached.indices.len() > 6_000_000
+                    || draws.len() >= gv_assets::mesh::MAX_MESH_SECTIONS
                 {
-                    return Err(GpuError::Frame("streamed terrain exceeds renderer limits"));
+                    return Err(GpuError::Frame("streamed terrain exceeds renderer geometry or draw limits"));
                 }
                 let offset = vertices.len() as u32;
                 let first = indices.len() as u32;
@@ -1866,6 +1888,7 @@ impl PartitionScene {
         for voxels in voxels.into_iter().flatten() {
             if vertices.len().checked_add(voxels.vertices.len()).is_none_or(|n| n > 2_000_000)
                 || indices.len().checked_add(voxels.indices.len()).is_none_or(|n| n > 6_000_000)
+                || draws.len().checked_add(voxels.ranges.len()).is_none_or(|n| n > gv_assets::mesh::MAX_MESH_SECTIONS)
                 || voxels.indices.iter().any(|&i| i as usize >= voxels.vertices.len())
             {
                 return Err(GpuError::Frame("invalid scene geometry batch"));
@@ -1912,7 +1935,9 @@ impl PartitionScene {
         let budget = self.snapshot_budget.unwrap_or(128 * 1024 * 1024);
         let track_batch = !indices.is_empty()
             && budget > 0
-            && snapshot_bytes(vertices.capacity(), indices.capacity(), draws.len()).is_some_and(|n| n <= budget);
+            && snapshot_bytes(vertices.capacity(), indices.capacity(), draws.len())
+                .and_then(|bytes| bytes.checked_add(geometry_span_bytes(&geometry_spans, geometry_spans.capacity())?))
+                .is_some_and(|bytes| bytes <= budget);
         let same_bindings = self.previous.as_ref().is_some_and(|previous| {
             previous.len() == instances.len()
                 && previous.iter().zip(&instances).all(|((a, _, name_a, resident_a), (b, _, name_b, resident_b))| {
@@ -1942,11 +1967,6 @@ impl PartitionScene {
             let snapshot = self.batch_snapshot.as_mut().unwrap();
             snapshot.vertices = vertices;
             snapshot.indices = indices;
-            if snapshot_bytes(snapshot.vertices.capacity(), snapshot.indices.capacity(), snapshot.draws.capacity())
-                .is_none_or(|bytes| bytes > budget)
-            {
-                self.batch_snapshot = None;
-            }
         } else {
             let draw_ranges = if track_batch { draws.iter().map(|d| d.indices.clone()).collect() } else { Vec::new() };
             let prefix = self.batch_snapshot.as_ref().map_or(0, |old| {
@@ -1958,9 +1978,6 @@ impl PartitionScene {
             });
             full_upload_bytes = renderer.upload_mesh_draws_with_prefix(&vertices, &indices, draws, prefix)?;
             self.batch_snapshot = track_batch.then_some(SceneBatchSnapshot { vertices, indices, draws: draw_ranges });
-            if self.scene_snapshot_bytes() > budget {
-                self.batch_snapshot = None;
-            }
         }
         let count = instances.len();
         if let Some(previous) = self.previous.replace(instances) {
@@ -1977,6 +1994,10 @@ impl PartitionScene {
         self.terrain_key = terrain_key;
         self.geometry_key = geometry_key;
         self.geometry_spans = if self.batch_snapshot.is_some() { geometry_spans } else { Vec::new() };
+        if self.scene_snapshot_bytes() > budget {
+            self.batch_snapshot = None;
+            self.geometry_spans = Vec::new();
+        }
         self.terrain_strides = strides;
         if let Some(budget) = self.mesh_cache_budget {
             self.trim_mesh_cache(budget);
@@ -2006,15 +2027,18 @@ impl PartitionScene {
         self.snapshot_budget = Some(bytes);
         if self.scene_snapshot_bytes() > bytes || bytes == 0 {
             self.batch_snapshot = None;
+            self.geometry_spans = Vec::new();
         }
     }
 
-    /// Retained vertex, index and draw-range allocation capacity in bytes.
+    /// Retained vertex, index, draw-range and geometry-span capacity in bytes.
     pub fn scene_snapshot_bytes(&self) -> usize {
-        self.batch_snapshot
-            .as_ref()
-            .and_then(|s| snapshot_bytes(s.vertices.capacity(), s.indices.capacity(), s.draws.capacity()))
-            .unwrap_or(0)
+        let Some(snapshot) = self.batch_snapshot.as_ref() else { return 0 };
+        snapshot_bytes(snapshot.vertices.capacity(), snapshot.indices.capacity(), snapshot.draws.capacity())
+            .and_then(|bytes| {
+                bytes.checked_add(geometry_span_bytes(&self.geometry_spans, self.geometry_spans.capacity())?)
+            })
+            .unwrap_or(usize::MAX)
     }
 
     /// Retained CPU payload capacity for cached mesh vertices, indices, section
@@ -2086,6 +2110,10 @@ impl PartitionScene {
     pub fn set_mesh_cache_budget(&mut self, bytes: usize) {
         self.mesh_cache_budget = Some(bytes);
         self.trim_mesh_cache(bytes);
+        if bytes == 0 {
+            self.cache = HashMap::new();
+            self.mesh_cache_cpu_bytes = 0;
+        }
     }
 
     /// Remove the CPU cache limit. Existing evicted meshes are not reloaded
@@ -2096,8 +2124,11 @@ impl PartitionScene {
 
     fn remove_terrain_mesh(&mut self, id: gv_terrain::RegionId) -> bool {
         if let Some(entry) = self.terrain_meshes.remove(&id) {
-            self.terrain_bytes -=
-                std::mem::size_of_val(entry.vertices.as_slice()) + std::mem::size_of_val(entry.indices.as_slice());
+            self.terrain_bytes -= entry
+                .vertices
+                .capacity()
+                .saturating_mul(std::mem::size_of::<MeshVertex>())
+                .saturating_add(entry.indices.capacity().saturating_mul(std::mem::size_of::<u32>()));
             true
         } else {
             false
@@ -2111,13 +2142,18 @@ impl PartitionScene {
         let mut victims: Vec<_> =
             self.terrain_meshes.iter().map(|(&id, entry)| (entry.last_used, id.0.x, id.0.y, id)).collect();
         victims.sort_unstable_by_key(|&(last_used, x, y, _)| (last_used, x, y));
+        let mut evicted = false;
         for (_, _, _, id) in victims {
             if self.terrain_bytes <= target {
                 break;
             }
             if self.remove_terrain_mesh(id) {
+                evicted = true;
                 self.terrain_evictions = self.terrain_evictions.saturating_add(1);
             }
+        }
+        if evicted {
+            self.terrain_meshes.shrink_to_fit();
         }
     }
 
@@ -2134,18 +2170,19 @@ impl PartitionScene {
         self.terrain_budget = Some(bytes);
         self.trim_terrain_meshes(bytes);
         if bytes == 0 {
-            self.terrain_meshes.clear();
+            self.terrain_meshes = HashMap::new();
+            self.terrain_bytes = 0;
         }
     }
 
-    /// Cached terrain vertex and index payload bytes.
+    /// Retained terrain vertex and index allocation capacity in bytes.
     pub fn terrain_cache_bytes(&self) -> usize {
         self.terrain_bytes
     }
 
     fn remove_instance(&mut self, entity: Entity) -> bool {
         if let Some(entry) = self.instance_vertices.remove(&entity) {
-            self.instance_bytes -= std::mem::size_of_val(entry.vertices.as_slice());
+            self.instance_bytes -= entry.vertices.capacity().saturating_mul(std::mem::size_of::<MeshVertex>());
             true
         } else {
             false
@@ -2159,13 +2196,18 @@ impl PartitionScene {
         let mut victims: Vec<_> =
             self.instance_vertices.iter().map(|(&entity, entry)| (entry.last_used, entity.0, entity)).collect();
         victims.sort_unstable_by_key(|&(last_used, id, _)| (last_used, id));
+        let mut evicted = false;
         for (_, _, entity) in victims {
             if self.instance_bytes <= target {
                 break;
             }
             if self.remove_instance(entity) {
+                evicted = true;
                 self.instance_evictions = self.instance_evictions.saturating_add(1);
             }
+        }
+        if evicted {
+            self.instance_vertices.shrink_to_fit();
         }
     }
 
@@ -2174,11 +2216,12 @@ impl PartitionScene {
         self.instance_budget = Some(bytes);
         self.trim_instances(bytes);
         if bytes == 0 {
-            self.instance_vertices.clear();
+            self.instance_vertices = HashMap::new();
+            self.instance_bytes = 0;
         }
     }
 
-    /// Bytes of transformed vertex payload currently cached.
+    /// Retained transformed vertex allocation capacity in bytes.
     pub fn instance_cache_bytes(&self) -> usize {
         self.instance_bytes
     }
