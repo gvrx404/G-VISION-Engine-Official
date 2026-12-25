@@ -2355,6 +2355,11 @@
   },
   "commits": [
     {
+      "hash": "768c0c5",
+      "subject": "Harden terrain and renderer memory paths",
+      "date": "2026-12-25T21:16:31+05:30"
+    },
+    {
       "hash": "a2be269",
       "subject": "Harden asset, render, and world streaming paths",
       "date": "2026-12-25T20:15:58+05:30"
@@ -2388,11 +2393,6 @@
       "hash": "c2c4dfe",
       "subject": "Bound mesh import and editor cache memory",
       "date": "2026-12-25T08:34:23+05:30"
-    },
-    {
-      "hash": "a258c02",
-      "subject": "Track editor memory and reclaim streamed payloads",
-      "date": "2026-12-25T07:33:03+05:30"
     }
   ],
   "groups": [
@@ -7637,5 +7637,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "a2be269"
+  "head": "768c0c5"
 }
