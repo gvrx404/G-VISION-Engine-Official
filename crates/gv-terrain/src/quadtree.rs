@@ -1,6 +1,6 @@
 //! Screen-space terrain LOD selection with balanced neighboring leaves.
 use glam::DVec3;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Tile {
@@ -218,18 +218,33 @@ pub struct TileMesh {
 }
 
 /// Bits 0..3 identify west, east, north and south edges next to a coarser tile.
-pub fn coarse_edges(tiles: &[Tile], max_level: u8) -> Option<std::collections::HashMap<Tile, u8>> {
+pub fn coarse_edges(tiles: &[Tile], max_level: u8) -> Option<HashMap<Tile, u8>> {
+    let mut index = HashSet::new();
+    let mut masks = HashMap::new();
+    coarse_edges_into(tiles, max_level, &mut index, &mut masks)?;
+    Some(masks)
+}
+
+/// Fill caller-owned scratch with the selected set and coarse-neighbor masks.
+/// Existing contents are cleared first. Invalid or unallocatable input returns
+/// None and leaves the mask output empty.
+pub fn coarse_edges_into(
+    tiles: &[Tile],
+    max_level: u8,
+    index: &mut HashSet<Tile>,
+    masks: &mut HashMap<Tile, u8>,
+) -> Option<()> {
+    index.clear();
+    masks.clear();
     if max_level > 12 {
         return None;
     }
-    let mut index = HashSet::new();
     index.try_reserve(tiles.len()).ok()?;
     index.extend(tiles.iter().copied());
     if index.len() != tiles.len() {
         return None;
     }
     let limit = 1i32 << max_level;
-    let mut masks = std::collections::HashMap::new();
     masks.try_reserve(tiles.len()).ok()?;
     for &tile in tiles {
         if tile.level > max_level || tile.x >= 1u32 << tile.level || tile.z >= 1u32 << tile.level {
@@ -252,6 +267,7 @@ pub fn coarse_edges(tiles: &[Tile], max_level: u8) -> Option<std::collections::H
                 let neighbor = Tile { level, x: (nx as u32) >> shift, z: (nz as u32) >> shift };
                 if index.contains(&neighbor) {
                     if tile.level > level + 1 {
+                        masks.clear();
                         return None;
                     }
                     if tile.level == level + 1 {
@@ -263,7 +279,7 @@ pub fn coarse_edges(tiles: &[Tile], max_level: u8) -> Option<std::collections::H
         }
         masks.insert(tile, mask);
     }
-    Some(masks)
+    Some(())
 }
 
 /// Constrain fine edge samples to the neighbor's linear coarse segments.
@@ -297,16 +313,17 @@ pub fn tile_mesh_stitched(
             mesh.positions[edge_index(edge, i)][1] = (a + b) * 0.5;
         }
     }
-    // The skirt vertex order follows the perimeter in tile_mesh.
-    let edges: Vec<Vec<usize>> = vec![
-        (0..n).collect(),
-        (0..n).map(|z| z * n + n - 1).collect(),
-        (0..n).rev().map(|x| (n - 1) * n + x).collect(),
-        (0..n).rev().map(|z| z * n).collect(),
-    ];
+    // Walk the skirt perimeter in the order emitted by tile_mesh without
+    // allocating temporary edge-index vectors for every tile.
     let mut skirt = n * n;
-    for edge in edges {
-        for index in edge {
+    for edge in 0..4 {
+        for i in 0..n {
+            let index = match edge {
+                0 => i,
+                1 => i * n + n - 1,
+                2 => (n - 1) * n + n - 1 - i,
+                _ => (n - 1 - i) * n,
+            };
             mesh.positions[skirt][1] = mesh.positions[index][1] - skirt_depth as f32;
             skirt += 1;
         }
@@ -461,6 +478,17 @@ mod tests {
         let coarse = Tile { level: 1, x: 0, z: 0 };
         let fine = Tile { level: 2, x: 2, z: 0 };
         let masks = coarse_edges(&[coarse, fine], 2).unwrap();
+        let mut edge_index = HashSet::new();
+        let mut reusable_masks = HashMap::new();
+        coarse_edges_into(&[coarse, fine], 2, &mut edge_index, &mut reusable_masks).unwrap();
+        let index_capacity = edge_index.capacity();
+        let mask_capacity = reusable_masks.capacity();
+        coarse_edges_into(&[coarse, fine], 2, &mut edge_index, &mut reusable_masks).unwrap();
+        assert_eq!(edge_index.capacity(), index_capacity);
+        assert_eq!(reusable_masks.capacity(), mask_capacity);
+        assert_eq!(reusable_masks, masks);
+        assert!(coarse_edges_into(&[coarse, coarse], 2, &mut edge_index, &mut reusable_masks).is_none());
+        assert!(reusable_masks.is_empty());
         assert_eq!(masks[&fine] & 1, 1);
         let c = LodConfig { size: 64., max_level: 2, ..config() };
         let height = |_: f64, z: f64| z * z * 0.01;

@@ -94,8 +94,13 @@ impl WaterUploadStats {
     }
 }
 
-fn changed_vertex_ranges(old: &[Vertex], positions: &[[f32; 3]], normals: &[[f32; 3]]) -> Vec<std::ops::Range<usize>> {
-    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+fn changed_vertex_ranges_into(
+    old: &[Vertex],
+    positions: &[[f32; 3]],
+    normals: &[[f32; 3]],
+    ranges: &mut Vec<std::ops::Range<usize>>,
+) {
+    ranges.clear();
     for (i, (&position, &normal)) in positions.iter().zip(normals).enumerate() {
         if old.get(i) == Some(&Vertex { position, normal }) {
             continue;
@@ -105,11 +110,12 @@ fn changed_vertex_ranges(old: &[Vertex], positions: &[[f32; 3]], normals: &[[f32
         } else {
             ranges.push(i..i + 1);
             if ranges.len() > 32 {
-                return std::iter::once(0..positions.len()).collect();
+                ranges.clear();
+                ranges.push(0..positions.len());
+                return;
             }
         }
     }
-    ranges
 }
 
 /// Update changed runs while bounding the number of GPU writes.
@@ -152,8 +158,8 @@ fn upload_water_opacity(queue: &Queue, buffer: &Buffer, values: &[[f32; 2]], ran
 }
 
 /// Group changed index runs, limiting the number of GPU writes.
-fn changed_index_ranges(old: &[u32], new: &[u32]) -> Vec<std::ops::Range<usize>> {
-    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+fn changed_index_ranges_into(old: &[u32], new: &[u32], ranges: &mut Vec<std::ops::Range<usize>>) {
+    ranges.clear();
     for (i, &index) in new.iter().enumerate() {
         if old.get(i) == Some(&index) {
             continue;
@@ -163,11 +169,12 @@ fn changed_index_ranges(old: &[u32], new: &[u32]) -> Vec<std::ops::Range<usize>>
         } else {
             ranges.push(i..i + 1);
             if ranges.len() > 32 {
-                return std::iter::once(0..new.len()).collect();
+                ranges.clear();
+                ranges.push(0..new.len());
+                return;
             }
         }
     }
-    ranges
 }
 
 pub struct WaterRenderer {
@@ -193,12 +200,14 @@ pub struct WaterRenderer {
     pipeline: RenderPipeline,
     motion_pipeline: RenderPipeline,
     upload_vertices: std::sync::Mutex<Vec<Vertex>>,
+    upload_vertex_ranges: std::sync::Mutex<Vec<std::ops::Range<usize>>>,
     motion_dirty: std::sync::atomic::AtomicBool,
     upload_opacity: std::sync::Mutex<Vec<[f32; 2]>>,
     vertex_count: usize,
     index_count: u32,
     index_capacity: usize,
     index_shadow: Vec<u32>,
+    index_range_scratch: Vec<std::ops::Range<usize>>,
 }
 
 fn vertices(positions: &[[f32; 3]], normals: &[[f32; 3]]) -> Result<Vec<Vertex>, GpuError> {
@@ -260,6 +269,14 @@ impl WaterRenderer {
         if index_count % 3 != 0 || mesh.indices.iter().any(|&i| i as usize >= verts.len()) {
             return Err(GpuError::Frame("invalid water indices"));
         }
+        let mut upload_vertex_ranges = Vec::new();
+        upload_vertex_ranges
+            .try_reserve_exact(33)
+            .map_err(|_| GpuError::Frame("water update scratch allocation failed"))?;
+        let mut index_range_scratch = Vec::new();
+        index_range_scratch
+            .try_reserve_exact(33)
+            .map_err(|_| GpuError::Frame("water update scratch allocation failed"))?;
         let limits = gpu.device.limits();
         if std::mem::size_of_val(verts.as_slice()) as u64 > limits.max_buffer_size
             || std::mem::size_of_val(mesh.indices.as_slice()) as u64 > limits.max_buffer_size
@@ -546,12 +563,14 @@ impl WaterRenderer {
             pipeline,
             motion_pipeline,
             upload_vertices: std::sync::Mutex::new(verts),
+            upload_vertex_ranges: std::sync::Mutex::new(upload_vertex_ranges),
             motion_dirty: std::sync::atomic::AtomicBool::new(false),
             upload_opacity: std::sync::Mutex::new(vec![[1., 0.]; mesh.positions.len()]),
             vertex_count: mesh.positions.len(),
             index_count,
             index_capacity: initial_indices.len(),
             index_shadow: mesh.indices.clone(),
+            index_range_scratch,
         })
     }
 
@@ -690,11 +709,13 @@ impl WaterRenderer {
             return Err(GpuError::Frame("water topology changed"));
         }
         let mut verts = self.upload_vertices.lock().map_err(|_| GpuError::Frame("water upload buffer poisoned"))?;
-        let ranges = changed_vertex_ranges(&verts, positions, normals);
+        let mut ranges =
+            self.upload_vertex_ranges.lock().map_err(|_| GpuError::Frame("water range scratch poisoned"))?;
+        changed_vertex_ranges_into(&verts, positions, normals, &mut ranges);
         vertices_into(positions, normals, &mut verts)?;
         let mut bytes_written = 0;
         let mut writes = 0;
-        for range in ranges {
+        for range in ranges.iter() {
             let bytes = bytemuck::cast_slice(&verts[range.clone()]);
             queue.write_buffer(&self.vertices, (range.start * std::mem::size_of::<Vertex>()) as u64, bytes);
             bytes_written += bytes.len();
@@ -734,7 +755,8 @@ impl WaterRenderer {
             stats.index_buffer_recreated = true;
             stats.index_bytes = std::mem::size_of_val(mesh.indices.as_slice());
         } else {
-            for range in changed_index_ranges(&self.index_shadow, &mesh.indices) {
+            changed_index_ranges_into(&self.index_shadow, &mesh.indices, &mut self.index_range_scratch);
+            for range in &self.index_range_scratch {
                 let bytes = bytemuck::cast_slice(&mesh.indices[range.clone()]);
                 gpu.queue.write_buffer(&self.indices, (range.start * std::mem::size_of::<u32>()) as u64, bytes);
                 stats.index_bytes += bytes.len();
@@ -927,6 +949,28 @@ mod tests {
         assert!(vertices(&[[f32::NAN, 0., 0.]], &[[0., 1., 0.]]).is_err());
         assert!(vertices(&[[0., 0., 0.]], &[[0., 0., 0.]]).is_err());
     }
+
+    #[test]
+    fn changed_water_vertex_ranges_reuse_bounded_scratch() {
+        let old = vec![Vertex { position: [0.; 3], normal: [0., 1., 0.] }; 70];
+        let mut positions = vec![[0.; 3]; old.len()];
+        let normals = vec![[0., 1., 0.]; old.len()];
+        let mut ranges = Vec::with_capacity(33);
+        positions[1][0] = 1.;
+        positions[3][0] = 1.;
+        changed_vertex_ranges_into(&old, &positions, &normals, &mut ranges);
+        assert_eq!(ranges, [1..2, 3..4]);
+        let capacity = ranges.capacity();
+        for (index, position) in positions.iter_mut().enumerate() {
+            if index % 2 == 0 {
+                position[0] = 2.;
+            }
+        }
+        changed_vertex_ranges_into(&old, &positions, &normals, &mut ranges);
+        assert_eq!(ranges.len(), 1);
+        assert_eq!(ranges[0], 0..old.len());
+        assert_eq!(ranges.capacity(), capacity);
+    }
 }
 
 #[cfg(test)]
@@ -1046,13 +1090,15 @@ mod gpu_tests {
 
     #[test]
     fn index_changes_are_coalesced_and_shrinks_need_no_upload() {
-        let ranges = changed_index_ranges(&[0, 1, 2, 3], &[0, 4, 5, 3]);
+        let mut ranges = Vec::with_capacity(33);
+        changed_index_ranges_into(&[0, 1, 2, 3], &[0, 4, 5, 3], &mut ranges);
         assert_eq!(ranges.len(), 1);
         assert_eq!(ranges[0], 1..3);
-        assert!(changed_index_ranges(&[0, 1, 2], &[0, 1]).is_empty());
+        changed_index_ranges_into(&[0, 1, 2], &[0, 1], &mut ranges);
+        assert!(ranges.is_empty());
         let old = vec![0; 100];
         let new: Vec<_> = (0..100).map(|i| i % 2).collect();
-        let ranges = changed_index_ranges(&old, &new);
+        changed_index_ranges_into(&old, &new, &mut ranges);
         assert_eq!(ranges.len(), 1);
         assert_eq!(ranges[0], 0..100);
     }

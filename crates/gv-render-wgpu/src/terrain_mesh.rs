@@ -63,6 +63,11 @@ pub struct TerrainMeshCache {
     capacity: usize,
     frame: u64,
     tiles: HashMap<Tile, (TerrainBatch, u64, u8)>,
+    generated_scratch: HashMap<Tile, TerrainBatch>,
+    edge_index_scratch: HashSet<Tile>,
+    edge_masks_scratch: HashMap<Tile, u8>,
+    active_scratch: HashSet<Tile>,
+    eviction_scratch: Vec<(u64, Tile)>,
 }
 
 impl TerrainMeshCache {
@@ -77,7 +82,17 @@ impl TerrainMeshCache {
             && capacity <= options.config.max_leaves
             && (capacity as u64).checked_mul(vertices)? <= 2_000_000
             && (capacity as u64).checked_mul(indices)? <= 6_000_000)
-            .then_some(Self { options, capacity, frame: 0, tiles: HashMap::new() })
+            .then_some(Self {
+                options,
+                capacity,
+                frame: 0,
+                tiles: HashMap::new(),
+                generated_scratch: HashMap::new(),
+                edge_index_scratch: HashSet::new(),
+                edge_masks_scratch: HashMap::new(),
+                active_scratch: HashSet::new(),
+                eviction_scratch: Vec::new(),
+            })
     }
 
     /// Remove tiles whose height or normal samples may overlap an edit.
@@ -118,6 +133,18 @@ impl TerrainMeshCache {
         self.tiles.values().fold(0usize, |total, (batch, _, _)| total.saturating_add(Self::batch_bytes(batch)))
     }
 
+    /// Estimate retained capacity for generated-tile lookup and cache eviction
+    /// scratch. Hash-table control bytes and allocator overhead are excluded.
+    pub fn scratch_capacity_bytes(&self) -> usize {
+        self.generated_scratch
+            .capacity()
+            .saturating_mul(std::mem::size_of::<(Tile, TerrainBatch)>())
+            .saturating_add(self.edge_index_scratch.capacity().saturating_mul(std::mem::size_of::<Tile>()))
+            .saturating_add(self.edge_masks_scratch.capacity().saturating_mul(std::mem::size_of::<(Tile, u8)>()))
+            .saturating_add(self.active_scratch.capacity().saturating_mul(std::mem::size_of::<Tile>()))
+            .saturating_add(self.eviction_scratch.capacity().saturating_mul(std::mem::size_of::<(u64, Tile)>()))
+    }
+
     fn batch_bytes(batch: &TerrainBatch) -> usize {
         batch
             .vertices
@@ -134,16 +161,27 @@ impl TerrainMeshCache {
         if bytes <= budget {
             return 0;
         }
-        let active: HashSet<_> = active.iter().copied().collect();
-        let mut candidates: Vec<_> = self
-            .tiles
-            .iter()
-            .filter(|(tile, _)| !active.contains(tile))
-            .map(|(&tile, (_, frame, _))| (*frame, tile))
-            .collect();
+        self.active_scratch.clear();
+        if self.active_scratch.try_reserve(active.len()).is_err() {
+            return 0;
+        }
+        self.active_scratch.extend(active.iter().copied());
+        let inactive_count = self.tiles.keys().filter(|tile| !self.active_scratch.contains(tile)).count();
+        let mut candidates = std::mem::take(&mut self.eviction_scratch);
+        candidates.clear();
+        if candidates.try_reserve_exact(inactive_count).is_err() {
+            self.eviction_scratch = candidates;
+            return 0;
+        }
+        candidates.extend(
+            self.tiles
+                .iter()
+                .filter(|(tile, _)| !self.active_scratch.contains(tile))
+                .map(|(&tile, (_, frame, _))| (*frame, tile)),
+        );
         candidates.sort_unstable_by_key(|(frame, tile)| (*frame, tile.level, tile.z, tile.x));
         let mut evicted = 0;
-        for (_, tile) in candidates {
+        for &(_, tile) in &candidates {
             if bytes <= budget {
                 break;
             }
@@ -152,6 +190,7 @@ impl TerrainMeshCache {
                 evicted += 1;
             }
         }
+        self.eviction_scratch = candidates;
         evicted
     }
 
@@ -163,61 +202,98 @@ impl TerrainMeshCache {
         height: impl Fn(f64, f64) -> f64,
         material: impl Fn(DVec3, DVec3) -> TerrainMaterial,
     ) -> Option<(TerrainBatch, TerrainCacheStats)> {
-        let mut active = HashSet::new();
-        active.try_reserve(selected.len()).ok()?;
-        active.extend(selected.iter().copied());
-        if active.len() != selected.len() || active.len() > self.capacity {
+        self.generated_scratch.clear();
+        let result = self.update_inner(selected, height, material);
+        self.generated_scratch.clear();
+        result
+    }
+
+    fn update_inner(
+        &mut self,
+        selected: &[Tile],
+        height: impl Fn(f64, f64) -> f64,
+        material: impl Fn(DVec3, DVec3) -> TerrainMaterial,
+    ) -> Option<(TerrainBatch, TerrainCacheStats)> {
+        if selected.len() > self.capacity {
             return None;
         }
-        let masks = quadtree::coarse_edges(selected, self.options.config.max_level)?;
+        self.active_scratch.clear();
+        self.active_scratch.try_reserve(selected.len()).ok()?;
+        self.active_scratch.extend(selected.iter().copied());
+        if self.active_scratch.len() != selected.len() || self.active_scratch.len() > self.capacity {
+            return None;
+        }
+        quadtree::coarse_edges_into(
+            selected,
+            self.options.config.max_level,
+            &mut self.edge_index_scratch,
+            &mut self.edge_masks_scratch,
+        )?;
         let frame = self.frame.saturating_add(1);
         let mut stats = TerrainCacheStats::default();
-        let mut generated = HashMap::new();
         let mut result = TerrainBatch { vertices: Vec::new(), indices: Vec::new(), tiles: Vec::new() };
-        generated.try_reserve(selected.len()).ok()?;
+        self.generated_scratch.try_reserve(selected.len()).ok()?;
+        let samples = usize::try_from(self.options.resolution).ok()?;
+        let quads = samples.checked_sub(1)?;
+        let vertices_per_tile = samples.checked_mul(samples)?.checked_add(4usize.checked_mul(samples)?)?;
+        let indices_per_tile =
+            6usize.checked_mul(quads.checked_mul(quads)?)?.checked_add(24usize.checked_mul(quads)?)?;
+        let vertex_capacity = selected.len().checked_mul(vertices_per_tile)?;
+        let index_capacity = selected.len().checked_mul(indices_per_tile)?;
+        if vertex_capacity > 2_000_000 || index_capacity > 6_000_000 {
+            return None;
+        }
+        result.vertices.try_reserve_exact(vertex_capacity).ok()?;
+        result.indices.try_reserve_exact(index_capacity).ok()?;
         result.tiles.try_reserve_exact(selected.len()).ok()?;
         for &tile in selected {
-            let mask = *masks.get(&tile)?;
+            let mask = *self.edge_masks_scratch.get(&tile)?;
             let batch = if let Some((batch, _, _)) = self.tiles.get(&tile).filter(|(_, _, m)| *m == mask) {
                 stats.hits += 1;
                 batch
             } else {
                 let batch = TerrainBatch::build_masked(self.options, &[(tile, mask)], &height, &material)?;
-                generated.insert(tile, batch);
+                self.generated_scratch.insert(tile, batch);
                 stats.generated += 1;
-                generated.get(&tile)?
+                self.generated_scratch.get(&tile)?
             };
             if result.vertices.len().checked_add(batch.vertices.len())? > 2_000_000
                 || result.indices.len().checked_add(batch.indices.len())? > 6_000_000
             {
                 return None;
             }
-            result.vertices.try_reserve(batch.vertices.len()).ok()?;
-            result.indices.try_reserve(batch.indices.len()).ok()?;
             let base = result.vertices.len() as u32;
             let start = result.indices.len() as u32;
             result.vertices.extend_from_slice(&batch.vertices);
             result.indices.extend(batch.indices.iter().map(|i| i + base));
             result.tiles.push((tile, start..result.indices.len() as u32));
         }
-        let total =
-            self.tiles.len().checked_add(generated.keys().filter(|tile| !self.tiles.contains_key(tile)).count())?;
-        self.tiles.try_reserve(generated.len()).ok()?;
+        let total = self
+            .tiles
+            .len()
+            .checked_add(self.generated_scratch.keys().filter(|tile| !self.tiles.contains_key(tile)).count())?;
+        self.tiles.try_reserve(self.generated_scratch.len()).ok()?;
         if total > self.capacity {
-            let mut inactive = Vec::new();
-            let inactive_count = self.tiles.keys().filter(|tile| !active.contains(tile)).count();
-            inactive.try_reserve_exact(inactive_count).ok()?;
-            inactive.extend(
-                self.tiles.iter().filter(|(tile, _)| !active.contains(tile)).map(|(&tile, (_, last, _))| (*last, tile)),
+            self.eviction_scratch.clear();
+            let inactive_count = self.tiles.keys().filter(|tile| !self.active_scratch.contains(tile)).count();
+            self.eviction_scratch.try_reserve_exact(inactive_count).ok()?;
+            self.eviction_scratch.extend(
+                self.tiles
+                    .iter()
+                    .filter(|(tile, _)| !self.active_scratch.contains(tile))
+                    .map(|(&tile, (_, last, _))| (*last, tile)),
             );
-            inactive.sort_unstable_by_key(|(last, tile)| (*last, tile.level, tile.z, tile.x));
-            for (_, tile) in inactive.into_iter().take(total - self.capacity) {
+            self.eviction_scratch.sort_unstable_by_key(|(last, tile)| (*last, tile.level, tile.z, tile.x));
+            for &(_, tile) in self.eviction_scratch.iter().take(total - self.capacity) {
                 self.tiles.remove(&tile);
                 stats.evicted += 1;
             }
         }
         self.frame = frame;
-        self.tiles.extend(generated.into_iter().map(|(tile, batch)| (tile, (batch, frame, masks[&tile]))));
+        self.tiles.extend(self.generated_scratch.drain().map(|(tile, batch)| {
+            let mask = self.edge_masks_scratch[&tile];
+            (tile, (batch, frame, mask))
+        }));
         for tile in selected {
             if let Some((_, last, _)) = self.tiles.get_mut(tile) {
                 *last = frame;
@@ -241,20 +317,15 @@ impl TerrainBatch {
             return Err(GpuError::Frame("invalid virtual terrain bounds"));
         }
         let offset = glam::DVec2::new(origin.x, origin.z) - min;
-        let mut coordinates = Vec::new();
-        coordinates
-            .try_reserve_exact(self.vertices.len())
-            .map_err(|_| GpuError::Frame("virtual terrain coordinate allocation failed"))?;
         for vertex in &self.vertices {
             let uv = (offset + glam::DVec2::new(f64::from(vertex.position[0]), f64::from(vertex.position[2]))) / extent;
-            let uv = uv.as_vec2();
-            if !uv.is_finite() {
+            if !uv.is_finite() || !uv.as_vec2().is_finite() {
                 return Err(GpuError::Frame("invalid virtual terrain coordinates"));
             }
-            coordinates.push(uv.to_array());
         }
-        for (vertex, uv) in self.vertices.iter_mut().zip(coordinates) {
-            vertex.uv = uv;
+        for vertex in &mut self.vertices {
+            let uv = (offset + glam::DVec2::new(f64::from(vertex.position[0]), f64::from(vertex.position[2]))) / extent;
+            vertex.uv = uv.as_vec2().to_array();
         }
         Ok(())
     }
@@ -358,6 +429,9 @@ impl TerrainBatch {
             {
                 return None;
             }
+            batch.vertices.try_reserve_exact(mesh.positions.len()).ok()?;
+            batch.indices.try_reserve_exact(mesh.indices.len()).ok()?;
+            batch.tiles.try_reserve(1).ok()?;
             let base = batch.vertices.len() as u32;
             for position in mesh.positions {
                 let world = DVec3::from_array(position.map(f64::from)) + origin;
@@ -409,19 +483,19 @@ impl TerrainBatch {
         renderer: &mut ForwardRenderer,
         texture: Option<&MeshTexture>,
     ) -> Result<(), GpuError> {
-        let draws = self
-            .tiles
-            .iter()
-            .map(|(_, indices)| MeshDraw {
-                indices: indices.clone(),
-                alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
-                base_color: texture.cloned(),
-                metallic_roughness: None,
-                emissive: None,
-                normal_map: None,
-                ambient_occlusion: None,
-            })
-            .collect();
+        let mut draws = Vec::new();
+        draws
+            .try_reserve_exact(self.tiles.len())
+            .map_err(|_| GpuError::Frame("unable to allocate terrain draw list"))?;
+        draws.extend(self.tiles.iter().map(|(_, indices)| MeshDraw {
+            indices: indices.clone(),
+            alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
+            base_color: texture.cloned(),
+            metallic_roughness: None,
+            emissive: None,
+            normal_map: None,
+            ambient_occlusion: None,
+        }));
         renderer.upload_mesh_draws(&self.vertices, &self.indices, draws)
     }
 }
@@ -531,6 +605,14 @@ mod tests {
         assert_eq!(batch.vertices[0].uv, [0.25, 0.5]);
         assert!(batch.set_virtual_uv(origin, min, min).is_err());
         assert_eq!(batch.vertices[0].uv, [0.25, 0.5]);
+        batch.vertices.push(MeshVertex {
+            position: [f32::MAX, 0., 0.],
+            uv: [0.75, 0.25],
+            ..bytemuck::Zeroable::zeroed()
+        });
+        assert!(batch.set_virtual_uv(DVec3::ZERO, glam::DVec2::ZERO, glam::DVec2::splat(0.01)).is_err());
+        assert_eq!(batch.vertices[0].uv, [0.25, 0.5]);
+        assert_eq!(batch.vertices[1].uv, [0.75, 0.25]);
     }
 
     #[test]
@@ -730,18 +812,30 @@ mod tests {
         let material = |_, _| TerrainMaterial { color: [0.2, 0.3, 0.1], metallic: 0., roughness: 1. };
         assert_eq!(cache.array_capacity_bytes(), 0);
         assert_eq!(cache.update(&tiles, |_, _| 0., material).unwrap().1.generated, 2);
+        let generated_capacity = cache.generated_scratch.capacity();
+        assert!(cache.scratch_capacity_bytes() > 0);
         let bytes = cache.array_capacity_bytes();
         assert!(bytes > 0);
         assert_eq!(cache.update(&tiles, |_, _| panic!("unexpected sample"), material).unwrap().1.hits, 2);
+        assert_eq!(cache.generated_scratch.capacity(), generated_capacity);
+        assert!(cache.generated_scratch.is_empty());
         assert_eq!(cache.array_capacity_bytes(), bytes);
         assert!(cache.invalidate([32., 5.], [32., 6.]));
         assert_eq!(cache.array_capacity_bytes(), 0);
         assert_eq!(cache.update(&tiles, |_, _| 1., material).unwrap().1.generated, 2);
         assert!(cache.update(&[tiles[0], tiles[0]], |_, _| 0., material).is_none());
+        assert!(cache.generated_scratch.is_empty());
         assert!(!cache.invalidate([f64::NAN, 0.], [1., 1.]));
         let third = Tile { level: 1, x: 0, z: 1 };
         let (_, stats) = cache.update(&[tiles[1], third], |_, _| 1., material).unwrap();
         assert_eq!((stats.hits, stats.generated, stats.evicted), (1, 1, 1));
+        let active_capacity = cache.active_scratch.capacity();
+        let eviction_capacity = cache.eviction_scratch.capacity();
+        assert_eq!(cache.update(&[tiles[1], third], |_, _| panic!("unexpected sample"), material).unwrap().1.hits, 2);
+        assert_eq!(cache.active_scratch.capacity(), active_capacity);
+        assert_eq!(cache.eviction_scratch.capacity(), eviction_capacity);
+        assert!(cache.update(&[tiles[0], tiles[1], third], |_, _| 0., material).is_none());
+        assert_eq!(cache.active_scratch.capacity(), active_capacity);
     }
 
     #[test]
@@ -782,8 +876,10 @@ mod tests {
         let keep_bytes = TerrainMeshCache::batch_bytes(&cache.tiles[&tiles[1]].0)
             + TerrainMeshCache::batch_bytes(&cache.tiles[&tiles[2]].0);
         assert_eq!(cache.trim_inactive_to_bytes(&tiles[1..2], keep_bytes), 1);
+        let eviction_capacity = cache.eviction_scratch.capacity();
         assert!(!cache.tiles.contains_key(&tiles[0]));
         assert_eq!(cache.trim_inactive_to_bytes(&tiles[1..2], 0), 1);
+        assert_eq!(cache.eviction_scratch.capacity(), eviction_capacity);
         assert!(cache.tiles.contains_key(&tiles[1]));
         assert_eq!(cache.array_capacity_bytes(), TerrainMeshCache::batch_bytes(&cache.tiles[&tiles[1]].0));
         assert_eq!(cache.trim_inactive_to_bytes(&tiles[1..2], 0), 0);

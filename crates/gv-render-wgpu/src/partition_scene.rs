@@ -8,6 +8,7 @@ use gv_jobs::{
 };
 use gv_world::{partition_entities::MeshAsset, partition_stream::PartitionStream, partition_terrain::PartitionTerrain};
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     hash::{Hash, Hasher},
     sync::Arc,
@@ -16,6 +17,21 @@ use std::{
 type TerrainSource<'a> = (&'a PartitionTerrain, glam::DVec3, Option<(glam::DVec3, PartitionTerrainLod, f64)>);
 type SceneInstance = (Entity, Transform, Arc<str>, bool);
 const DEFAULT_INSTANCE_SCRATCH_BUDGET_BYTES: usize = 1024 * 1024;
+const MAX_CACHE_EVICTION_SCRATCH_BYTES: usize = 1024 * 1024;
+
+fn prepare_eviction_scratch<T>(scratch: &mut Vec<T>, required: usize) -> bool {
+    if scratch.capacity().saturating_mul(std::mem::size_of::<T>()) > MAX_CACHE_EVICTION_SCRATCH_BYTES {
+        *scratch = Vec::new();
+    }
+    scratch.clear();
+    scratch.try_reserve_exact(required).is_ok()
+}
+
+fn bound_eviction_scratch<T>(scratch: &mut Vec<T>) {
+    if scratch.capacity().saturating_mul(std::mem::size_of::<T>()) > MAX_CACHE_EVICTION_SCRATCH_BYTES {
+        *scratch = Vec::new();
+    }
+}
 
 fn try_copy_asset_name(name: &str) -> Result<String, GpuError> {
     let mut copy = String::new();
@@ -36,9 +52,59 @@ struct MeshRange {
 struct SceneGeometry<'a> {
     vertices: &'a [MeshVertex],
     indices: &'a [u32],
-    ranges: Vec<std::ops::Range<u32>>,
+    ranges: SceneRanges<'a>,
     cached_fingerprint: Option<u64>,
     cached_index_fingerprint: Option<u64>,
+}
+
+#[derive(Clone)]
+enum SceneRanges<'a> {
+    Contiguous(Cow<'a, [std::ops::Range<u32>]>),
+    #[cfg(feature = "voxel-surfaces")]
+    VoxelChunks(&'a [(gv_voxel::surface::LodChunk, std::ops::Range<u32>)]),
+}
+
+enum SceneRangeIter<'a> {
+    Contiguous(std::slice::Iter<'a, std::ops::Range<u32>>),
+    #[cfg(feature = "voxel-surfaces")]
+    VoxelChunks(std::slice::Iter<'a, (gv_voxel::surface::LodChunk, std::ops::Range<u32>)>),
+}
+
+impl<'a> Iterator for SceneRangeIter<'a> {
+    type Item = &'a std::ops::Range<u32>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Contiguous(ranges) => ranges.next(),
+            #[cfg(feature = "voxel-surfaces")]
+            Self::VoxelChunks(chunks) => chunks.next().map(|(_, range)| range),
+        }
+    }
+}
+
+impl SceneRanges<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Contiguous(ranges) => ranges.len(),
+            #[cfg(feature = "voxel-surfaces")]
+            Self::VoxelChunks(chunks) => chunks.len(),
+        }
+    }
+
+    fn iter(&self) -> SceneRangeIter<'_> {
+        match self {
+            Self::Contiguous(ranges) => SceneRangeIter::Contiguous(ranges.iter()),
+            #[cfg(feature = "voxel-surfaces")]
+            Self::VoxelChunks(chunks) => SceneRangeIter::VoxelChunks(chunks.iter()),
+        }
+    }
+
+    fn try_to_vec(&self) -> Result<Vec<std::ops::Range<u32>>, GpuError> {
+        let mut ranges = Vec::new();
+        ranges.try_reserve_exact(self.len()).map_err(|_| GpuError::Frame("unable to allocate scene draw ranges"))?;
+        ranges.extend(self.iter().cloned());
+        Ok(ranges)
+    }
 }
 
 impl SceneGeometry<'_> {
@@ -58,7 +124,10 @@ impl SceneGeometry<'_> {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         bytemuck::cast_slice::<_, u8>(self.vertices).hash(&mut hash);
         self.indices.hash(&mut hash);
-        self.ranges.hash(&mut hash);
+        self.ranges.len().hash(&mut hash);
+        for range in self.ranges.iter() {
+            range.hash(&mut hash);
+        }
         hash.finish()
     }
 }
@@ -73,6 +142,21 @@ impl<'a> PreparedSceneGeometry<'a> {
     /// Return the cached content fingerprint without scanning the geometry.
     pub fn fingerprint(&self) -> u64 {
         self.0.fingerprint()
+    }
+
+    fn borrowed_view(&self) -> SceneGeometry<'_> {
+        let ranges = match &self.0.ranges {
+            SceneRanges::Contiguous(ranges) => SceneRanges::Contiguous(Cow::Borrowed(ranges.as_ref())),
+            #[cfg(feature = "voxel-surfaces")]
+            SceneRanges::VoxelChunks(chunks) => SceneRanges::VoxelChunks(chunks),
+        };
+        SceneGeometry {
+            vertices: self.0.vertices,
+            indices: self.0.indices,
+            ranges,
+            cached_fingerprint: self.0.cached_fingerprint,
+            cached_index_fingerprint: self.0.cached_index_fingerprint,
+        }
     }
 
     pub fn new(vertices: &'a [MeshVertex], indices: &'a [u32], ranges: Vec<std::ops::Range<u32>>) -> Option<Self> {
@@ -97,8 +181,13 @@ impl<'a> PreparedSceneGeometry<'a> {
         if cursor as usize != indices.len() {
             return None;
         }
-        let mut geometry =
-            SceneGeometry { vertices, indices, ranges, cached_fingerprint: None, cached_index_fingerprint: None };
+        let mut geometry = SceneGeometry {
+            vertices,
+            indices,
+            ranges: SceneRanges::Contiguous(Cow::Owned(ranges)),
+            cached_fingerprint: None,
+            cached_index_fingerprint: None,
+        };
         geometry.cached_fingerprint = Some(geometry.fingerprint());
         geometry.cached_index_fingerprint = Some(geometry.index_fingerprint());
         Some(Self(geometry))
@@ -418,6 +507,10 @@ pub struct PartitionSceneMemory {
     pub active_asset_scratch: usize,
     /// Capacity of reusable mesh-name lists for stale, decoding and ready assets.
     pub mesh_name_scratch: usize,
+    /// Retained capacity for CPU-cache LRU victim scratch records.
+    pub cache_eviction_scratch: usize,
+    /// Estimated retained capacity for reusable streamed-terrain LOD strides.
+    pub terrain_lod_scratch: usize,
     /// Maximum capacity retained by the reusable scene instance scratch list.
     pub scene_instance_scratch_budget_bytes: usize,
     /// Saturating sum of the tracked CPU payload categories above.
@@ -436,6 +529,7 @@ pub struct PartitionScene {
     mesh_cache_budget: Option<usize>,
     mesh_cache_evictions: u64,
     mesh_cache_clock: u64,
+    mesh_eviction_scratch: Vec<(u64, String)>,
     decode_pool: Option<JobPool>,
     decode_tasks: HashMap<String, Task<Result<Mesh, &'static str>>>,
     decoded_meshes: HashMap<String, Mesh>,
@@ -458,11 +552,13 @@ pub struct PartitionScene {
     instance_budget: Option<usize>,
     instance_evictions: u64,
     instance_clock: u64,
+    instance_eviction_scratch: Vec<(u64, u64, Entity)>,
     rejected: HashSet<String>,
     previous: Option<Vec<SceneInstance>>,
     terrain_key: Option<u64>,
     geometry_key: Option<u64>,
     terrain_strides: HashMap<gv_terrain::RegionId, u32>,
+    terrain_strides_scratch: HashMap<gv_terrain::RegionId, u32>,
     terrain_meshes: HashMap<gv_terrain::RegionId, CachedTerrainMesh>,
     terrain_bounds: HashMap<gv_terrain::RegionId, (u64, Option<gv_terrain::TerrainBounds>)>,
     terrain_frustum: Option<[glam::DVec4; 6]>,
@@ -470,6 +566,7 @@ pub struct PartitionScene {
     terrain_budget: Option<usize>,
     terrain_evictions: u64,
     terrain_clock: u64,
+    terrain_eviction_scratch: Vec<(u64, i32, i32, gv_terrain::RegionId)>,
     lod_update_interval: Option<u32>,
     lod_tick: u64,
     last_lod_camera: Option<glam::DVec3>,
@@ -761,15 +858,28 @@ impl PartitionScene {
         if self.mesh_cache_cpu_bytes <= target {
             return;
         }
-        let mut victims: Vec<_> = self.cache.iter().map(|(name, mesh)| (mesh.last_used, name.clone())).collect();
+        let mut victims = std::mem::take(&mut self.mesh_eviction_scratch);
+        if !prepare_eviction_scratch(&mut victims, self.cache.len()) {
+            self.mesh_eviction_scratch = victims;
+            return;
+        }
+        for (name, mesh) in &self.cache {
+            let Ok(name) = try_copy_asset_name(name) else {
+                victims.clear();
+                bound_eviction_scratch(&mut victims);
+                self.mesh_eviction_scratch = victims;
+                return;
+            };
+            victims.push((mesh.last_used, name));
+        }
         victims
             .sort_unstable_by(|(a_used, a_name), (b_used, b_name)| a_used.cmp(b_used).then_with(|| a_name.cmp(b_name)));
         let mut evicted = false;
-        for (_, name) in victims {
+        for (_, name) in &victims {
             if self.mesh_cache_cpu_bytes <= target {
                 break;
             }
-            if self.remove_cached_mesh(&name) {
+            if self.remove_cached_mesh(name) {
                 evicted = true;
                 self.mesh_cache_evictions = self.mesh_cache_evictions.saturating_add(1);
             }
@@ -777,6 +887,9 @@ impl PartitionScene {
         if evicted {
             trim_sparse_map(&mut self.cache);
         }
+        victims.clear();
+        bound_eviction_scratch(&mut victims);
+        self.mesh_eviction_scratch = victims;
     }
 
     /// Enable bounded background CPU decoding for streamed OBJ and glTF meshes.
@@ -1122,7 +1235,11 @@ impl PartitionScene {
         {
             return Err(GpuError::Frame("invalid terrain detail settings"));
         }
-        let geometry: Vec<_> = batches.iter().map(|batch| batch.0.clone()).collect();
+        let mut geometry = Vec::new();
+        geometry
+            .try_reserve_exact(batches.len())
+            .map_err(|_| GpuError::Frame("unable to allocate prepared geometry views"))?;
+        geometry.extend(batches.iter().map(PreparedSceneGeometry::borrowed_view));
         self.sync_internal(
             renderer,
             stream,
@@ -1151,7 +1268,7 @@ impl PartitionScene {
         let geometry = SceneGeometry {
             vertices: &paths.vertices,
             indices: &paths.indices,
-            ranges: paths.paths.clone(),
+            ranges: SceneRanges::Contiguous(Cow::Borrowed(&paths.paths)),
             cached_fingerprint: None,
             cached_index_fingerprint: None,
         };
@@ -1185,7 +1302,7 @@ impl PartitionScene {
         let voxels = SceneGeometry {
             vertices: &voxels.vertices,
             indices: &voxels.indices,
-            ranges: voxels.chunks.iter().map(|(_, range)| range.clone()).collect(),
+            ranges: SceneRanges::VoxelChunks(&voxels.chunks),
             cached_fingerprint: None,
             cached_index_fingerprint: None,
         };
@@ -1218,7 +1335,7 @@ impl PartitionScene {
         let voxels = SceneGeometry {
             vertices: &voxels.vertices,
             indices: &voxels.indices,
-            ranges: voxels.chunks.iter().map(|(_, range)| range.clone()).collect(),
+            ranges: SceneRanges::VoxelChunks(&voxels.chunks),
             cached_fingerprint: None,
             cached_index_fingerprint: None,
         };
@@ -1262,14 +1379,14 @@ impl PartitionScene {
             SceneGeometry {
                 vertices: &paths.vertices,
                 indices: &paths.indices,
-                ranges: paths.paths.clone(),
+                ranges: SceneRanges::Contiguous(Cow::Borrowed(&paths.paths)),
                 cached_fingerprint: None,
                 cached_index_fingerprint: None,
             },
             SceneGeometry {
                 vertices: &voxels.vertices,
                 indices: &voxels.indices,
-                ranges: voxels.chunks.iter().map(|(_, range)| range.clone()).collect(),
+                ranges: SceneRanges::VoxelChunks(&voxels.chunks),
                 cached_fingerprint: None,
                 cached_index_fingerprint: None,
             },
@@ -1300,7 +1417,7 @@ impl PartitionScene {
         for (span, batch) in self.geometry_spans.iter().zip(geometry) {
             if span.vertices.len() != batch.vertices.len()
                 || span.indices.len() != batch.indices.len()
-                || span.ranges != batch.ranges
+                || !span.ranges.iter().eq(batch.ranges.iter())
             {
                 return Ok(None);
             }
@@ -1417,6 +1534,7 @@ impl PartitionScene {
         self.instance_vertices = HashMap::new();
         self.instance_bytes = 0;
         self.terrain_strides = HashMap::new();
+        self.terrain_strides_scratch.clear();
         self.terrain_meshes = HashMap::new();
         self.terrain_bounds = HashMap::new();
         self.terrain_bytes = 0;
@@ -1498,48 +1616,50 @@ impl PartitionScene {
         let bounds = &self.terrain_bounds;
         let frustum = self.terrain_frustum;
         let previous_strides = &self.terrain_strides;
-        let strides: HashMap<_, _> = terrain
-            .into_iter()
-            .flat_map(|(terrain, _, lod)| {
-                terrain
-                    .regions()
-                    .filter(move |region| {
-                        if let Some(planes) = frustum {
-                            if let Some((_, surface)) = bounds.get(&region.id) {
-                                let skirt = lod.map_or(0., |(_, settings, _)| f64::from(settings.skirt_depth));
-                                if !terrain_in_frustum_validated(*surface, &planes, skirt) {
-                                    return false;
-                                }
-                            }
+        let mut strides = std::mem::take(&mut self.terrain_strides_scratch);
+        strides.clear();
+        if let Some((terrain_source, _, lod)) = terrain {
+            let (lower, upper) = terrain_source.regions().size_hint();
+            if strides.try_reserve(upper.unwrap_or(lower)).is_err() {
+                self.terrain_strides_scratch = strides;
+                return Err(GpuError::Frame("unable to allocate terrain LOD strides"));
+            }
+            for region in terrain_source.regions() {
+                if let Some(planes) = frustum {
+                    if let Some((_, surface)) = bounds.get(&region.id) {
+                        let skirt = lod.map_or(0., |(_, settings, _)| f64::from(settings.skirt_depth));
+                        if !terrain_in_frustum_validated(*surface, &planes, skirt) {
+                            continue;
                         }
-                        radius.is_none_or(|radius| {
-                            lod.is_some_and(|(camera, _, margin)| {
-                                region_in_range_with_hysteresis(
-                                    region,
-                                    camera,
-                                    radius,
-                                    margin,
-                                    previous_strides.contains_key(&region.id),
-                                )
-                            })
-                        })
+                    }
+                }
+                if radius.is_some_and(|radius| {
+                    !lod.is_some_and(|(camera, _, margin)| {
+                        region_in_range_with_hysteresis(
+                            region,
+                            camera,
+                            radius,
+                            margin,
+                            previous_strides.contains_key(&region.id),
+                        )
                     })
-                    .map(move |region| {
-                        let stride = lod.map_or(1, |(camera, settings, margin)| {
-                            let previous = previous_strides.get(&region.id).copied();
-                            if !update_lod {
-                                if let Some(stride) = previous.filter(|&s| {
-                                    s <= settings.max_stride && (region.resolution.x - 1).is_multiple_of(s)
-                                }) {
-                                    return stride;
-                                }
-                            }
-                            settings.stride(region, camera, previous, margin)
-                        });
-                        (region.id, stride)
-                    })
-            })
-            .collect();
+                }) {
+                    continue;
+                }
+                let stride = lod.map_or(1, |(camera, settings, margin)| {
+                    let previous = previous_strides.get(&region.id).copied();
+                    if !update_lod {
+                        if let Some(stride) = previous
+                            .filter(|&s| s <= settings.max_stride && (region.resolution.x - 1).is_multiple_of(s))
+                        {
+                            return stride;
+                        }
+                    }
+                    settings.stride(region, camera, previous, margin)
+                });
+                strides.insert(region.id, stride);
+            }
+        }
         let terrain_key = terrain.map(|(terrain, origin, lod)| {
             let mut hash = std::collections::hash_map::DefaultHasher::new();
             for v in origin.to_array() {
@@ -1735,6 +1855,8 @@ impl PartitionScene {
             let count = instances.len();
             self.prune_asset_names();
             self.retain_instance_scratch(instances);
+            strides.clear();
+            self.terrain_strides_scratch = strides;
             return Ok(SceneUpdate {
                 instances: count,
                 culled_instances,
@@ -1753,6 +1875,8 @@ impl PartitionScene {
                 if let Some(update) = self.update_geometry_only(renderer, geometry, geometry_key, instances.len())? {
                     self.prune_asset_names();
                     self.retain_instance_scratch(instances);
+                    strides.clear();
+                    self.terrain_strides_scratch = strides;
                     return Ok(SceneUpdate {
                         culled_instances,
                         pending_mesh_decodes,
@@ -2074,7 +2198,7 @@ impl PartitionScene {
                 return Err(GpuError::Frame("invalid scene geometry batch"));
             }
             let mut cursor = 0;
-            for range in &voxels.ranges {
+            for range in voxels.ranges.iter() {
                 if range.start != cursor
                     || range.end <= cursor
                     || range.end as usize > voxels.indices.len()
@@ -2091,7 +2215,7 @@ impl PartitionScene {
             let first = indices.len() as u32;
             vertices.extend_from_slice(voxels.vertices);
             indices.extend(voxels.indices.iter().map(|i| i + base));
-            for range in &voxels.ranges {
+            for range in voxels.ranges.iter() {
                 draws.push(MeshDraw {
                     indices: first + range.start..first + range.end,
                     alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
@@ -2105,7 +2229,7 @@ impl PartitionScene {
             geometry_spans.push(GeometrySpan {
                 vertices: base as usize..vertices.len(),
                 indices: first as usize..indices.len(),
-                ranges: voxels.ranges.clone(),
+                ranges: voxels.ranges.try_to_vec()?,
                 fingerprint: voxels.fingerprint(),
                 index_fingerprint: voxels.index_fingerprint(),
             });
@@ -2192,7 +2316,9 @@ impl PartitionScene {
             self.batch_snapshot = None;
             self.geometry_spans = Vec::new();
         }
-        self.terrain_strides = strides;
+        std::mem::swap(&mut self.terrain_strides, &mut strides);
+        strides.clear();
+        self.terrain_strides_scratch = strides;
         if let Some(budget) = self.mesh_cache_budget {
             self.trim_mesh_cache(budget);
         }
@@ -2274,6 +2400,23 @@ impl PartitionScene {
             .saturating_add(self.task_names_scratch.capacity())
             .saturating_add(self.ready_names_scratch.capacity())
             .saturating_mul(std::mem::size_of::<String>());
+        let cache_eviction_scratch = self
+            .mesh_eviction_scratch
+            .capacity()
+            .saturating_mul(std::mem::size_of::<(u64, String)>())
+            .saturating_add(self.instance_eviction_scratch.capacity().saturating_mul(std::mem::size_of::<(
+                u64,
+                u64,
+                Entity,
+            )>()))
+            .saturating_add(self.terrain_eviction_scratch.capacity().saturating_mul(std::mem::size_of::<(
+                u64,
+                i32,
+                i32,
+                gv_terrain::RegionId,
+            )>()));
+        let terrain_lod_scratch =
+            self.terrain_strides_scratch.capacity().saturating_mul(std::mem::size_of::<(gv_terrain::RegionId, u32)>());
         let total_tracked_cpu_payload = decoded_mesh_assets
             .saturating_add(decoded_meshes_waiting_upload)
             .saturating_add(transformed_instances)
@@ -2282,7 +2425,9 @@ impl PartitionScene {
             .saturating_add(previous_scene_instances)
             .saturating_add(scene_instance_scratch)
             .saturating_add(active_asset_scratch)
-            .saturating_add(mesh_name_scratch);
+            .saturating_add(mesh_name_scratch)
+            .saturating_add(cache_eviction_scratch)
+            .saturating_add(terrain_lod_scratch);
         PartitionSceneMemory {
             mesh_cache_budget_bytes: self.mesh_cache_budget,
             decoded_mesh_staging_budget_bytes: self.decoded_mesh_staging_budget,
@@ -2302,6 +2447,8 @@ impl PartitionScene {
             scene_instance_scratch,
             active_asset_scratch,
             mesh_name_scratch,
+            cache_eviction_scratch,
+            terrain_lod_scratch,
             scene_instance_scratch_budget_bytes: self
                 .instance_scratch_budget
                 .unwrap_or(DEFAULT_INSTANCE_SCRATCH_BUDGET_BYTES),
@@ -2344,11 +2491,15 @@ impl PartitionScene {
         if self.terrain_bytes <= target {
             return;
         }
-        let mut victims: Vec<_> =
-            self.terrain_meshes.iter().map(|(&id, entry)| (entry.last_used, id.0.x, id.0.y, id)).collect();
+        let mut victims = std::mem::take(&mut self.terrain_eviction_scratch);
+        if !prepare_eviction_scratch(&mut victims, self.terrain_meshes.len()) {
+            self.terrain_eviction_scratch = victims;
+            return;
+        }
+        victims.extend(self.terrain_meshes.iter().map(|(&id, entry)| (entry.last_used, id.0.x, id.0.y, id)));
         victims.sort_unstable_by_key(|&(last_used, x, y, _)| (last_used, x, y));
         let mut evicted = false;
-        for (_, _, _, id) in victims {
+        for &(_, _, _, id) in &victims {
             if self.terrain_bytes <= target {
                 break;
             }
@@ -2360,6 +2511,9 @@ impl PartitionScene {
         if evicted {
             trim_sparse_map(&mut self.terrain_meshes);
         }
+        victims.clear();
+        bound_eviction_scratch(&mut victims);
+        self.terrain_eviction_scratch = victims;
     }
 
     /// Reevaluate existing terrain LODs every `frames` sync calls. New regions
@@ -2398,11 +2552,15 @@ impl PartitionScene {
         if self.instance_bytes <= target {
             return;
         }
-        let mut victims: Vec<_> =
-            self.instance_vertices.iter().map(|(&entity, entry)| (entry.last_used, entity.0, entity)).collect();
+        let mut victims = std::mem::take(&mut self.instance_eviction_scratch);
+        if !prepare_eviction_scratch(&mut victims, self.instance_vertices.len()) {
+            self.instance_eviction_scratch = victims;
+            return;
+        }
+        victims.extend(self.instance_vertices.iter().map(|(&entity, entry)| (entry.last_used, entity.0, entity)));
         victims.sort_unstable_by_key(|&(last_used, id, _)| (last_used, id));
         let mut evicted = false;
-        for (_, _, entity) in victims {
+        for &(_, _, entity) in &victims {
             if self.instance_bytes <= target {
                 break;
             }
@@ -2414,6 +2572,9 @@ impl PartitionScene {
         if evicted {
             trim_sparse_map(&mut self.instance_vertices);
         }
+        victims.clear();
+        bound_eviction_scratch(&mut victims);
+        self.instance_eviction_scratch = victims;
     }
 
     /// Set the CPU transformed-vertex cache budget. Zero disables caching.
@@ -2497,9 +2658,44 @@ mod tests {
         let a = make(&vertices, &indices);
         let b = make(&moved, &indices);
         let c = make(&vertices, &reversed);
+        let borrowed = a.borrowed_view();
+        let (SceneRanges::Contiguous(Cow::Borrowed(borrowed_ranges)), SceneRanges::Contiguous(original_ranges)) =
+            (&borrowed.ranges, &a.0.ranges)
+        else {
+            panic!("prepared draw ranges should be borrowed")
+        };
+        assert_eq!(borrowed_ranges.as_ptr(), original_ranges.as_ptr());
         assert_ne!(a.fingerprint(), b.fingerprint());
         assert_eq!(a.0.index_fingerprint(), b.0.index_fingerprint());
         assert_ne!(a.0.index_fingerprint(), c.0.index_fingerprint());
+    }
+
+    #[cfg(feature = "voxel-surfaces")]
+    #[test]
+    fn voxel_draw_ranges_iterate_without_a_contiguous_copy() {
+        let chunk = gv_voxel::surface::LodChunk { origin: glam::I64Vec3::ZERO, level: 0 };
+        let chunks = [(chunk, 0..3), (chunk, 3..9)];
+        let ranges = SceneRanges::VoxelChunks(&chunks);
+        let contiguous_ranges = [0..3, 3..9];
+        let vertices = [<MeshVertex as bytemuck::Zeroable>::zeroed(); 9];
+        let indices = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+        let voxel_geometry = SceneGeometry {
+            vertices: &vertices,
+            indices: &indices,
+            ranges: ranges.clone(),
+            cached_fingerprint: None,
+            cached_index_fingerprint: None,
+        };
+        let contiguous_geometry = SceneGeometry {
+            vertices: &vertices,
+            indices: &indices,
+            ranges: SceneRanges::Contiguous(Cow::Borrowed(&contiguous_ranges)),
+            cached_fingerprint: None,
+            cached_index_fingerprint: None,
+        };
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(ranges.iter().cloned().collect::<Vec<_>>(), [0..3, 3..9]);
+        assert_eq!(voxel_geometry.fingerprint(), contiguous_geometry.fingerprint());
     }
 
     #[test]
@@ -2545,7 +2741,14 @@ mod tests {
         assert!(!scene.terrain_meshes.contains_key(&a));
         assert!(scene.terrain_meshes.contains_key(&b));
         assert_eq!(scene.terrain_cache_bytes(), size);
+        scene.terrain_strides_scratch.try_reserve(2).unwrap();
+        let scratch_capacity = scene.terrain_eviction_scratch.capacity();
+        let memory = scene.memory_usage();
+        assert!(memory.cache_eviction_scratch > 0);
+        assert!(memory.terrain_lod_scratch > 0);
+        assert!(memory.total_tracked_cpu_payload >= memory.cache_eviction_scratch + memory.terrain_lod_scratch);
         scene.set_terrain_cache_budget(0);
+        assert_eq!(scene.terrain_eviction_scratch.capacity(), scratch_capacity);
         assert!(scene.terrain_meshes.is_empty());
         assert_eq!(scene.terrain_cache_bytes(), 0);
     }
@@ -2577,7 +2780,9 @@ mod tests {
         assert!(scene.instance_vertices.contains_key(&b));
         assert!(!scene.instance_vertices.contains_key(&a));
         assert_eq!(scene.instance_cache_bytes(), size);
+        let scratch_capacity = scene.instance_eviction_scratch.capacity();
         scene.set_instance_cache_budget(0);
+        assert_eq!(scene.instance_eviction_scratch.capacity(), scratch_capacity);
         assert!(scene.instance_vertices.is_empty());
         assert_eq!(scene.instance_cache_bytes(), 0);
     }

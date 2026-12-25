@@ -35,6 +35,7 @@ impl VoxelBatch {
         let mut index = 0;
         let mut normals = std::collections::HashMap::<[u64; 3], Option<DVec3>>::new();
         for (chunk, mesh) in meshes.iter().filter(|(_, mesh)| !mesh.indices.is_empty()) {
+            normals.try_reserve(mesh.positions.len()).ok()?;
             let origin = chunk.origin.as_dvec3();
             for &position in &mesh.positions {
                 let world = origin + DVec3::from_array(position.map(f64::from));
@@ -77,6 +78,7 @@ impl VoxelBatch {
         };
         let mut sums = std::collections::HashMap::<[u64; 3], Vec3>::new();
         for (chunk, mesh) in meshes.iter().filter(|(_, mesh)| !mesh.indices.is_empty()) {
+            sums.try_reserve(mesh.positions.len()).ok()?;
             let origin = chunk.origin.as_dvec3();
             for tri in mesh.indices.as_chunks::<3>().0 {
                 let points = tri.map(|i| Vec3::from_array(mesh.positions[i as usize]));
@@ -127,7 +129,12 @@ impl VoxelBatch {
             if mesh.indices.is_empty() {
                 continue;
             }
-            let mut normals = vec![Vec3::ZERO; mesh.positions.len()];
+            batch.vertices.try_reserve_exact(mesh.positions.len()).ok()?;
+            batch.indices.try_reserve_exact(mesh.indices.len()).ok()?;
+            batch.chunks.try_reserve(1).ok()?;
+            let mut normals = Vec::new();
+            normals.try_reserve_exact(mesh.positions.len()).ok()?;
+            normals.resize(mesh.positions.len(), Vec3::ZERO);
             for tri in mesh.indices.as_chunks::<3>().0 {
                 let a = Vec3::from_array(mesh.positions[tri[0] as usize]);
                 let b = Vec3::from_array(mesh.positions[tri[1] as usize]);
@@ -172,19 +179,19 @@ impl VoxelBatch {
 
     /// Replace the forward renderer's current mesh batch.
     pub fn upload(&self, renderer: &mut ForwardRenderer) -> Result<(), GpuError> {
-        let draws = self
-            .chunks
-            .iter()
-            .map(|(_, indices)| MeshDraw {
-                indices: indices.clone(),
-                alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
-                base_color: None,
-                metallic_roughness: None,
-                emissive: None,
-                normal_map: None,
-                ambient_occlusion: None,
-            })
-            .collect();
+        let mut draws = Vec::new();
+        draws
+            .try_reserve_exact(self.chunks.len())
+            .map_err(|_| GpuError::Frame("unable to allocate voxel draw list"))?;
+        draws.extend(self.chunks.iter().map(|(_, indices)| MeshDraw {
+            indices: indices.clone(),
+            alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
+            base_color: None,
+            metallic_roughness: None,
+            emissive: None,
+            normal_map: None,
+            ambient_occlusion: None,
+        }));
         renderer.upload_mesh_draws(&self.vertices, &self.indices, draws)
     }
 }

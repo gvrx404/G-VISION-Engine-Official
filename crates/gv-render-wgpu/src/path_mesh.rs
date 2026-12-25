@@ -37,7 +37,12 @@ impl PathBatch {
             if path.indices.is_empty() {
                 continue;
             }
-            let mut normals = vec![Vec3::ZERO; path.positions.len()];
+            batch.vertices.try_reserve_exact(path.positions.len()).ok()?;
+            batch.indices.try_reserve_exact(path.indices.len()).ok()?;
+            batch.paths.try_reserve(1).ok()?;
+            let mut normals = Vec::new();
+            normals.try_reserve_exact(path.positions.len()).ok()?;
+            normals.resize(path.positions.len(), Vec3::ZERO);
             for tri in path.indices.as_chunks::<3>().0 {
                 let [a, b, c] = tri.map(|i| Vec3::from_array(path.positions[i as usize]));
                 let n = (b - a).cross(c - a);
@@ -70,19 +75,17 @@ impl PathBatch {
 
     /// Replace the current forward mesh batch with the path draws.
     pub fn upload(&self, renderer: &mut ForwardRenderer) -> Result<(), GpuError> {
-        let draws = self
-            .paths
-            .iter()
-            .map(|indices| MeshDraw {
-                indices: indices.clone(),
-                alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
-                base_color: None,
-                metallic_roughness: None,
-                emissive: None,
-                normal_map: None,
-                ambient_occlusion: None,
-            })
-            .collect();
+        let mut draws = Vec::new();
+        draws.try_reserve_exact(self.paths.len()).map_err(|_| GpuError::Frame("unable to allocate path draw list"))?;
+        draws.extend(self.paths.iter().map(|indices| MeshDraw {
+            indices: indices.clone(),
+            alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
+            base_color: None,
+            metallic_roughness: None,
+            emissive: None,
+            normal_map: None,
+            ambient_occlusion: None,
+        }));
         renderer.upload_mesh_draws(&self.vertices, &self.indices, draws)
     }
 }
