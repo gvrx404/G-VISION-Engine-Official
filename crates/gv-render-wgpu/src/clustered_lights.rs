@@ -167,6 +167,25 @@ impl ClusteredLights {
         &self.lights
     }
 
+    pub(crate) fn memory_usage_bytes(&self) -> (u64, u64) {
+        let gpu = self
+            .params
+            .size()
+            .saturating_add(self.light_buffer.size())
+            .saturating_add(self.offsets.size())
+            .saturating_add(self.indices.size());
+        let cpu = (self.lights.capacity() as u64)
+            .saturating_mul(std::mem::size_of::<PointLight>() as u64)
+            .saturating_add((self.records.capacity() as u64).saturating_mul(std::mem::size_of::<[f32; 8]>() as u64))
+            .saturating_add(
+                (self.record_scratch.capacity() as u64).saturating_mul(std::mem::size_of::<[f32; 8]>() as u64),
+            )
+            .saturating_add((self.bounds.capacity() as u64).saturating_mul(std::mem::size_of::<ClusterLight>() as u64))
+            .saturating_add(self.grid.capacity_bytes())
+            .saturating_add(self.workspace.capacity_bytes());
+        (gpu, cpu)
+    }
+
     pub(crate) fn update_lights(
         &mut self,
         gpu: &GpuContext,

@@ -2152,6 +2152,12 @@ impl ForwardRenderer {
         })
     }
 
+    /// Allocated GPU buffers and retained CPU arrays for clustered point lighting.
+    /// Driver overhead and allocator metadata are excluded.
+    pub fn clustered_light_memory_bytes(&self) -> (u64, u64) {
+        self.clustered_lights.memory_usage_bytes()
+    }
+
     /// Logical Depth32Float bytes across directional, spot, and point shadow textures.
     pub fn shadow_texture_bytes(&self) -> u64 {
         self.cascades

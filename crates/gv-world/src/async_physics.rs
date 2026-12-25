@@ -76,13 +76,17 @@ impl AsyncWorldPhysics {
         let colliders = TerrainColliders::new(origin)?;
         let jobs = gv_jobs::group::JobGroup::with_pending_limit(pool, capacity)?;
         let (done, completions) = mpsc::channel();
+        let mut ready = VecDeque::new();
+        ready.try_reserve_exact(capacity).ok()?;
+        let mut deferred = VecDeque::new();
+        deferred.try_reserve_exact(capacity).ok()?;
         Some(Self {
             colliders,
             jobs,
             done,
             completions,
-            ready: VecDeque::new(),
-            deferred: VecDeque::new(),
+            ready,
+            deferred,
             queued: BTreeMap::new(),
             latest: HashMap::new(),
             installed_current: HashSet::new(),
@@ -274,10 +278,17 @@ impl AsyncWorldPhysics {
         camera_region: Option<RegionId>,
         completion_time: Option<Duration>,
     ) -> AsyncPhysicsUpdates {
-        let current: HashMap<Key, u64> =
-            terrain.regions_with_fingerprints().map(|(region, hash)| ((region.id.0.x, region.id.0.y), hash)).collect();
-        let (loaded, unloaded) =
-            crate::partition_terrain::snapshot_changes(&current, self.partition_snapshot.as_ref(), &self.known_regions);
+        let mut current = HashMap::new();
+        if current.try_reserve(terrain.regions_with_fingerprints().count()).is_err() {
+            return AsyncPhysicsUpdates::default();
+        }
+        current
+            .extend(terrain.regions_with_fingerprints().map(|(region, hash)| ((region.id.0.x, region.id.0.y), hash)));
+        let Some((loaded, unloaded)) =
+            crate::partition_terrain::snapshot_changes(&current, self.partition_snapshot.as_ref(), &self.known_regions)
+        else {
+            return AsyncPhysicsUpdates::default();
+        };
         let stats = self.update_source(
             physics,
             &loaded,
@@ -355,6 +366,26 @@ impl AsyncWorldPhysics {
         completion_time: Option<Duration>,
         region_at: impl Fn(RegionId) -> Option<&'a TerrainRegion>,
     ) -> AsyncPhysicsUpdates {
+        let Some(input_count) = loaded.len().checked_add(edited.len()) else {
+            return AsyncPhysicsUpdates::default();
+        };
+        let mut changed = Vec::new();
+        if changed.try_reserve_exact(input_count).is_err() {
+            return AsyncPhysicsUpdates::default();
+        }
+        let mut seen = HashSet::new();
+        if seen.try_reserve(input_count).is_err() {
+            return AsyncPhysicsUpdates::default();
+        }
+        for id in loaded.iter().chain(edited) {
+            let key = (id.0.x, id.0.y);
+            if seen.insert(key) {
+                changed.push(key);
+            }
+        }
+        if self.known_regions.try_reserve(changed.len()).is_err() || self.latest.try_reserve(changed.len()).is_err() {
+            return AsyncPhysicsUpdates::default();
+        }
         self.partition_snapshot = None;
         for &id in unloaded {
             let key = (id.0.x, id.0.y);
@@ -367,8 +398,7 @@ impl AsyncWorldPhysics {
             }
             self.colliders.unload(physics, id);
         }
-        for &id in loaded.iter().chain(edited) {
-            let key = (id.0.x, id.0.y);
+        for key in changed {
             self.known_regions.insert(key);
             self.queue_revision(key);
         }
@@ -522,13 +552,13 @@ mod tests {
         let previous = HashMap::from([((0, 0), 10), ((1, 0), 20)]);
         let current = HashMap::from([((0, 0), 11), ((2, 0), 30)]);
         let known = HashSet::from([(0, 0), (1, 0)]);
-        let (loaded, unloaded) = crate::partition_terrain::snapshot_changes(&current, Some(&previous), &known);
+        let (loaded, unloaded) = crate::partition_terrain::snapshot_changes(&current, Some(&previous), &known).unwrap();
         assert_eq!(loaded, vec![region_id((0, 0)), region_id((2, 0))]);
         assert_eq!(unloaded, vec![region_id((1, 0))]);
-        let (loaded, unloaded) = crate::partition_terrain::snapshot_changes(&current, None, &known);
+        let (loaded, unloaded) = crate::partition_terrain::snapshot_changes(&current, None, &known).unwrap();
         assert_eq!(loaded.len(), 2);
         assert_eq!(unloaded, vec![region_id((0, 0)), region_id((1, 0))]);
-        assert!(crate::partition_terrain::snapshot_changes(&current, Some(&current), &known).0.is_empty());
+        assert!(crate::partition_terrain::snapshot_changes(&current, Some(&current), &known).unwrap().0.is_empty());
     }
 
     #[test]

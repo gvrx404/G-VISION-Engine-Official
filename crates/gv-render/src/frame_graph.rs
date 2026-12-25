@@ -1,5 +1,8 @@
 //! Single-assignment frame graph compilation and transient lifetime planning.
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    cmp::Reverse,
+    collections::{BinaryHeap, HashMap},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ResourceId(pub usize);
@@ -23,6 +26,16 @@ struct Pass {
     writes: Vec<ResourceId>,
 }
 
+fn try_clone_pass(pass: &Pass) -> Result<Pass, GraphError> {
+    let mut reads = Vec::new();
+    reads.try_reserve_exact(pass.reads.len()).map_err(|_| GraphError::AllocationFailed)?;
+    reads.extend_from_slice(&pass.reads);
+    let mut writes = Vec::new();
+    writes.try_reserve_exact(pass.writes.len()).map_err(|_| GraphError::AllocationFailed)?;
+    writes.extend_from_slice(&pass.writes);
+    Ok(Pass { reads, writes })
+}
+
 #[derive(Debug, Default)]
 pub struct FrameGraph {
     resources: Vec<Resource>,
@@ -39,6 +52,7 @@ pub enum GraphError {
     Cycle,
     TransientSizeOverflow,
     InvalidLifetime,
+    AllocationFailed,
     TransientBudgetExceeded { required: u64, budget: u64 },
 }
 
@@ -94,27 +108,31 @@ impl CompiledGraph {
     /// Return slot ownership changes in execution order for backend diagnostics.
     /// Reject overlapping or malformed transient lifetimes.
     pub fn alias_handoffs(&self) -> Result<Vec<AliasHandoff>, GraphError> {
-        let mut occupants = vec![Vec::new(); self.slots.len()];
+        let mut occupants = Vec::new();
+        occupants.try_reserve_exact(self.lifetimes.len()).map_err(|_| GraphError::AllocationFailed)?;
         for (id, life) in self.lifetimes.iter().enumerate() {
             let Some(life) = life else { continue };
             if life.first > life.last || life.last >= self.order.len() {
                 return Err(GraphError::InvalidLifetime);
             }
             if let Some(slot) = life.slot {
-                let entries = occupants.get_mut(slot).ok_or(GraphError::InvalidLifetime)?;
-                entries.push((life.first, life.last, ResourceId(id)));
+                if slot >= self.slots.len() {
+                    return Err(GraphError::InvalidLifetime);
+                }
+                occupants.push((slot, life.first, life.last, ResourceId(id)));
             }
         }
         let mut handoffs = Vec::new();
-        for (slot, entries) in occupants.iter_mut().enumerate() {
-            entries.sort_unstable_by_key(|&(first, _, id)| (first, id.0));
-            for pair in entries.windows(2) {
-                let (_, last, previous) = pair[0];
-                let (first, _, next) = pair[1];
-                if last >= first {
+        handoffs.try_reserve_exact(self.lifetimes.len()).map_err(|_| GraphError::AllocationFailed)?;
+        occupants.sort_unstable_by_key(|&(slot, first, _, id)| (slot, first, id.0));
+        for pair in occupants.windows(2) {
+            let (previous_slot, _, previous_last, previous) = pair[0];
+            let (next_slot, next_first, _, next) = pair[1];
+            if previous_slot == next_slot {
+                if previous_last >= next_first {
                     return Err(GraphError::InvalidLifetime);
                 }
-                handoffs.push(AliasHandoff { slot, previous, next, position: first });
+                handoffs.push(AliasHandoff { slot: next_slot, previous, next, position: next_first });
             }
         }
         handoffs.sort_unstable_by_key(|h| (h.position, h.slot));
@@ -124,8 +142,12 @@ impl CompiledGraph {
     /// Peak live transient bytes in execution order. Imported resources and
     /// unused resources are excluded. Slot allocation size can exceed the peak.
     pub fn transient_peak(&self) -> Result<TransientPeak, GraphError> {
-        let mut starts = vec![0_u64; self.order.len()];
-        let mut ends = vec![0_u64; self.order.len()];
+        let mut starts = Vec::new();
+        starts.try_reserve_exact(self.order.len()).map_err(|_| GraphError::AllocationFailed)?;
+        starts.resize(self.order.len(), 0_u64);
+        let mut ends = Vec::new();
+        ends.try_reserve_exact(self.order.len()).map_err(|_| GraphError::AllocationFailed)?;
+        ends.resize(self.order.len(), 0_u64);
         for life in self.lifetimes.iter().flatten() {
             let Some(slot) = life.slot else { continue };
             let desc = self.slots.get(slot).ok_or(GraphError::InvalidLifetime)?;
@@ -172,9 +194,19 @@ impl FrameGraph {
     /// Plan logical resource access changes for a compiled execution order.
     /// The initial state is unknown for both imported and transient resources.
     pub fn access_transitions(&self, compiled: &CompiledGraph) -> Result<Vec<ResourceTransition>, GraphError> {
-        let mut states = vec![None; self.resources.len()];
-        let mut visited = vec![false; self.passes.len()];
+        let mut states = Vec::new();
+        states.try_reserve_exact(self.resources.len()).map_err(|_| GraphError::AllocationFailed)?;
+        states.resize(self.resources.len(), None);
+        let mut visited = Vec::new();
+        visited.try_reserve_exact(self.passes.len()).map_err(|_| GraphError::AllocationFailed)?;
+        visited.resize(self.passes.len(), false);
+        let access_count = self
+            .passes
+            .iter()
+            .try_fold(0usize, |count, pass| count.checked_add(pass.reads.len())?.checked_add(pass.writes.len()))
+            .ok_or(GraphError::AllocationFailed)?;
         let mut transitions = Vec::new();
+        transitions.try_reserve_exact(access_count).map_err(|_| GraphError::AllocationFailed)?;
         for (position, &id) in compiled.order.iter().enumerate() {
             let pass = self.passes.get(id).ok_or(GraphError::UnknownPass(id))?;
             if std::mem::replace(&mut visited[id], true) {
@@ -215,11 +247,25 @@ impl FrameGraph {
         self.access_transitions(compiled)?;
         compiled.alias_handoffs()?;
         let mut batches = Vec::new();
+        batches.try_reserve_exact(compiled.order.len()).map_err(|_| GraphError::AllocationFailed)?;
         let mut batch = Vec::new();
+        batch.try_reserve_exact(compiled.order.len()).map_err(|_| GraphError::AllocationFailed)?;
         let mut accesses = HashMap::<(bool, usize), ResourceAccess>::new();
+        let max_pass_accesses = self
+            .passes
+            .iter()
+            .try_fold(0usize, |maximum, pass| {
+                pass.reads.len().checked_add(pass.writes.len()).map(|count| maximum.max(count))
+            })
+            .ok_or(GraphError::AllocationFailed)?;
+        let access_capacity =
+            compiled.slots.len().checked_add(self.resources.len()).ok_or(GraphError::AllocationFailed)?;
+        accesses.try_reserve(access_capacity).map_err(|_| GraphError::AllocationFailed)?;
+        let mut current = Vec::new();
+        current.try_reserve_exact(max_pass_accesses).map_err(|_| GraphError::AllocationFailed)?;
         for (position, &pass_id) in compiled.order.iter().enumerate() {
             let pass = self.passes.get(pass_id).ok_or(GraphError::UnknownPass(pass_id))?;
-            let mut current = Vec::new();
+            current.clear();
             for (resources, access) in [(&pass.reads, ResourceAccess::Read), (&pass.writes, ResourceAccess::Write)] {
                 for &resource in resources {
                     let life = compiled
@@ -247,7 +293,8 @@ impl FrameGraph {
                 batches.push(std::mem::take(&mut batch));
                 accesses.clear();
             }
-            accesses.extend(current);
+            accesses.extend(current.iter().copied());
+            batch.try_reserve(1).map_err(|_| GraphError::AllocationFailed)?;
             batch.push(pass_id);
         }
         if !batch.is_empty() {
@@ -297,14 +344,28 @@ impl FrameGraph {
         required_passes: &[usize],
     ) -> Result<CompiledGraph, GraphError> {
         self.compile()?;
-        let mut writers = vec![None; self.resources.len()];
+        let mut writers = Vec::new();
+        writers.try_reserve_exact(self.resources.len()).map_err(|_| GraphError::AllocationFailed)?;
+        writers.resize(self.resources.len(), None);
         for (index, pass) in self.passes.iter().enumerate() {
             for resource in &pass.writes {
                 writers[resource.0] = Some(index);
             }
         }
-        let mut needed = vec![false; self.passes.len()];
-        let mut stack = outputs.to_vec();
+        let mut needed = Vec::new();
+        needed.try_reserve_exact(self.passes.len()).map_err(|_| GraphError::AllocationFailed)?;
+        needed.resize(self.passes.len(), false);
+        let stack_capacity = self
+            .passes
+            .iter()
+            .try_fold(
+                outputs.len().checked_add(required_passes.len()).ok_or(GraphError::AllocationFailed)?,
+                |count, pass| count.checked_add(pass.reads.len()),
+            )
+            .ok_or(GraphError::AllocationFailed)?;
+        let mut stack = Vec::new();
+        stack.try_reserve_exact(stack_capacity).map_err(|_| GraphError::AllocationFailed)?;
+        stack.extend_from_slice(outputs);
         for &id in required_passes {
             let pass = self.passes.get(id).ok_or(GraphError::UnknownPass(id))?;
             if !needed[id] {
@@ -325,11 +386,18 @@ impl FrameGraph {
                 _ => {}
             }
         }
-        let original: Vec<_> = needed.iter().enumerate().filter_map(|(id, &keep)| keep.then_some(id)).collect();
-        let filtered = Self {
-            resources: self.resources.clone(),
-            passes: original.iter().map(|&id| self.passes[id].clone()).collect(),
-        };
+        let mut original = Vec::new();
+        original.try_reserve_exact(self.passes.len()).map_err(|_| GraphError::AllocationFailed)?;
+        original.extend(needed.iter().enumerate().filter_map(|(id, &keep)| keep.then_some(id)));
+        let mut resources = Vec::new();
+        resources.try_reserve_exact(self.resources.len()).map_err(|_| GraphError::AllocationFailed)?;
+        resources.extend(self.resources.iter().cloned());
+        let mut passes = Vec::new();
+        passes.try_reserve_exact(original.len()).map_err(|_| GraphError::AllocationFailed)?;
+        for &id in &original {
+            passes.push(try_clone_pass(&self.passes[id])?);
+        }
+        let filtered = Self { resources, passes };
         let mut compiled = filtered.compile_with_exports(outputs)?;
         for id in &mut compiled.order {
             *id = original[*id];
@@ -342,7 +410,9 @@ impl FrameGraph {
     }
 
     fn compile_with_exports(&self, exports: &[ResourceId]) -> Result<CompiledGraph, GraphError> {
-        let mut writers = vec![None; self.resources.len()];
+        let mut writers = Vec::new();
+        writers.try_reserve_exact(self.resources.len()).map_err(|_| GraphError::AllocationFailed)?;
+        writers.resize(self.resources.len(), None);
         for (pass_id, pass) in self.passes.iter().enumerate() {
             for &resource in pass.reads.iter().chain(&pass.writes) {
                 if resource.0 >= self.resources.len() {
@@ -358,43 +428,72 @@ impl FrameGraph {
                 }
             }
         }
-        let mut dependencies = vec![BTreeSet::new(); self.passes.len()];
+        let mut dependencies = Vec::new();
+        dependencies.try_reserve_exact(self.passes.len()).map_err(|_| GraphError::AllocationFailed)?;
+        for pass in &self.passes {
+            let mut pass_dependencies = Vec::new();
+            pass_dependencies.try_reserve_exact(pass.reads.len()).map_err(|_| GraphError::AllocationFailed)?;
+            dependencies.push(pass_dependencies);
+        }
         for (pass_id, pass) in self.passes.iter().enumerate() {
             for &resource in &pass.reads {
                 match writers[resource.0] {
-                    Some(writer) => {
-                        dependencies[pass_id].insert(writer);
-                    }
+                    Some(writer) => dependencies[pass_id].push(writer),
                     None if !self.resources[resource.0].imported => return Err(GraphError::MissingWriter(resource)),
                     None => {}
                 }
             }
         }
-        let mut dependents = vec![Vec::new(); self.passes.len()];
-        let mut remaining: Vec<_> = dependencies.iter().map(BTreeSet::len).collect();
-        let mut ready = BTreeSet::new();
+        for deps in &mut dependencies {
+            deps.sort_unstable();
+            deps.dedup();
+        }
+        let mut dependent_counts = Vec::new();
+        dependent_counts.try_reserve_exact(self.passes.len()).map_err(|_| GraphError::AllocationFailed)?;
+        dependent_counts.resize(self.passes.len(), 0usize);
+        for deps in &dependencies {
+            for &dependency in deps {
+                dependent_counts[dependency] =
+                    dependent_counts[dependency].checked_add(1).ok_or(GraphError::AllocationFailed)?;
+            }
+        }
+        let mut dependents = Vec::new();
+        dependents.try_reserve_exact(self.passes.len()).map_err(|_| GraphError::AllocationFailed)?;
+        for count in dependent_counts {
+            let mut entries = Vec::new();
+            entries.try_reserve_exact(count).map_err(|_| GraphError::AllocationFailed)?;
+            dependents.push(entries);
+        }
+        let mut remaining = Vec::new();
+        remaining.try_reserve_exact(self.passes.len()).map_err(|_| GraphError::AllocationFailed)?;
+        remaining.extend(dependencies.iter().map(Vec::len));
+        let mut ready = BinaryHeap::new();
+        ready.try_reserve(self.passes.len()).map_err(|_| GraphError::AllocationFailed)?;
         for (pass, deps) in dependencies.iter().enumerate() {
             if deps.is_empty() {
-                ready.insert(pass);
+                ready.push(Reverse(pass));
             }
             for &dependency in deps {
                 dependents[dependency].push(pass);
             }
         }
-        let mut order = Vec::with_capacity(self.passes.len());
-        while let Some(next) = ready.pop_first() {
+        let mut order = Vec::new();
+        order.try_reserve_exact(self.passes.len()).map_err(|_| GraphError::AllocationFailed)?;
+        while let Some(Reverse(next)) = ready.pop() {
             order.push(next);
             for &dependent in &dependents[next] {
                 remaining[dependent] -= 1;
                 if remaining[dependent] == 0 {
-                    ready.insert(dependent);
+                    ready.push(Reverse(dependent));
                 }
             }
         }
         if order.len() != self.passes.len() {
             return Err(GraphError::Cycle);
         }
-        let mut lifetimes: Vec<Option<Lifetime>> = vec![None; self.resources.len()];
+        let mut lifetimes = Vec::new();
+        lifetimes.try_reserve_exact(self.resources.len()).map_err(|_| GraphError::AllocationFailed)?;
+        lifetimes.resize_with(self.resources.len(), || None);
         for (position, &pass_id) in order.iter().enumerate() {
             let pass = &self.passes[pass_id];
             for &resource in pass.reads.iter().chain(&pass.writes) {
@@ -410,21 +509,37 @@ impl FrameGraph {
             }
         }
         let mut slots = Vec::new();
-        let mut by_start: Vec<_> =
-            lifetimes.iter().enumerate().filter_map(|(i, l)| l.as_ref().map(|l| (l.first, i))).collect();
+        slots.try_reserve_exact(self.resources.len()).map_err(|_| GraphError::AllocationFailed)?;
+        let mut by_start = Vec::new();
+        by_start.try_reserve_exact(self.resources.len()).map_err(|_| GraphError::AllocationFailed)?;
+        by_start.extend(lifetimes.iter().enumerate().filter_map(|(i, l)| l.as_ref().map(|l| (l.first, i))));
         by_start.sort_unstable();
         // Track the earliest available slot per descriptor in logarithmic time.
-        let mut compatible: HashMap<ResourceDesc, BTreeSet<(usize, usize)>> = HashMap::new();
+        let mut candidate_counts = HashMap::<ResourceDesc, usize>::new();
+        candidate_counts.try_reserve(self.resources.len()).map_err(|_| GraphError::AllocationFailed)?;
+        for (resource, life) in lifetimes.iter().enumerate() {
+            if life.is_some() && !self.resources[resource].imported {
+                let count = candidate_counts.entry(self.resources[resource].desc).or_default();
+                *count = count.checked_add(1).ok_or(GraphError::AllocationFailed)?;
+            }
+        }
+        let mut compatible: HashMap<ResourceDesc, BinaryHeap<Reverse<(usize, usize)>>> = HashMap::new();
+        compatible.try_reserve(candidate_counts.len()).map_err(|_| GraphError::AllocationFailed)?;
+        for (desc, count) in candidate_counts {
+            let mut candidates = BinaryHeap::new();
+            candidates.try_reserve_exact(count).map_err(|_| GraphError::AllocationFailed)?;
+            compatible.insert(desc, candidates);
+        }
         for (_, resource) in by_start {
             if self.resources[resource].imported {
                 continue;
             }
             let life = lifetimes[resource].as_mut().unwrap();
             let desc = self.resources[resource].desc;
-            let candidates = compatible.entry(desc).or_default();
-            let slot = match candidates.first().copied() {
+            let candidates = compatible.get_mut(&desc).ok_or(GraphError::InvalidLifetime)?;
+            let slot = match candidates.peek().copied().map(|Reverse(candidate)| candidate) {
                 Some((last, slot)) if last < life.first => {
-                    candidates.remove(&(last, slot));
+                    candidates.pop();
                     slot
                 }
                 _ => {
@@ -433,7 +548,7 @@ impl FrameGraph {
                     slot
                 }
             };
-            candidates.insert((life.last, slot));
+            candidates.push(Reverse((life.last, slot)));
             life.slot = Some(slot);
         }
         Ok(CompiledGraph { order, lifetimes, slots })

@@ -12,6 +12,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn try_clone_asset_name(name: &str) -> Option<String> {
+    let mut copy = String::new();
+    copy.try_reserve_exact(name.len()).ok()?;
+    copy.push_str(name);
+    Some(copy)
+}
+
 /// Per-update limits for submitting and processing completed reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamWorkBudget {
@@ -410,17 +417,32 @@ impl PartitionStream {
         if max_bytes == self.max_bytes {
             return Some(changes);
         }
-        self.max_bytes = max_bytes;
-        self.blocked.clear();
+        let mut releases = Vec::new();
+        releases.try_reserve_exact(self.resident.len()).ok()?;
+        let mut remaining = self.resident_bytes;
         for index in (0..self.priority.len()).rev() {
-            if self.resident_bytes <= max_bytes {
+            if remaining <= max_bytes {
                 break;
             }
-            let name = self.priority[index].clone();
-            if self.release_resident(&name) {
-                self.blocked.insert(name.clone());
-                changes.budget_blocked.push(name.clone());
-                changes.released.push(name);
+            let name = &self.priority[index];
+            let Some(payload) = self.resident.get(name) else { continue };
+            remaining = remaining.saturating_sub(payload.len());
+            releases.push((try_clone_asset_name(name)?, try_clone_asset_name(name)?, try_clone_asset_name(name)?));
+        }
+        if remaining > max_bytes
+            || changes.released.try_reserve_exact(releases.len()).is_err()
+            || changes.budget_blocked.try_reserve_exact(releases.len()).is_err()
+            || self.retired.try_reserve(releases.len()).is_err()
+        {
+            return None;
+        }
+        self.max_bytes = max_bytes;
+        self.blocked.clear();
+        for (asset_name, blocked_name, report_name) in releases {
+            if self.release_resident(&asset_name) {
+                self.blocked.insert(blocked_name);
+                changes.budget_blocked.push(report_name);
+                changes.released.push(asset_name);
             }
         }
         Some(changes)
@@ -488,9 +510,16 @@ impl PartitionStream {
         if limit == 0 {
             return;
         }
+        let capacity = limit.min(self.pending.len());
+        if output.try_reserve(capacity).is_err() {
+            return;
+        }
         let now = Instant::now();
         // Keep the oldest requested entries without cloning every pending name.
         let mut oldest = BinaryHeap::new();
+        if oldest.try_reserve(capacity).is_err() {
+            return;
+        }
         for read in self.pending.values() {
             let candidate = (read.submitted, read.name.as_str(), read.cancelled);
             if oldest.len() < limit {
@@ -500,17 +529,25 @@ impl PartitionStream {
                 oldest.push(candidate);
             }
         }
-        output.extend(oldest.into_sorted_vec().into_iter().map(|(submitted, name, cancelled)| PendingReadAge {
-            asset: name.to_owned(),
-            age: now.saturating_duration_since(submitted),
-            wanted: self.wanted.contains(name),
-            cancelled,
-        }));
+        for (submitted, name, cancelled) in oldest.into_sorted_vec() {
+            let Some(asset) = try_clone_asset_name(name) else {
+                output.clear();
+                return;
+            };
+            output.push(PendingReadAge {
+                asset,
+                age: now.saturating_duration_since(submitted),
+                wanted: self.wanted.contains(name),
+                cancelled,
+            });
+        }
     }
 
     /// Percentiles over the latest 256 admitted reads. Includes queue and polling delay.
     pub fn latency(&self) -> Option<StreamLatency> {
-        self.latency_with_scratch(&mut Vec::new())
+        let mut samples = Vec::new();
+        samples.try_reserve_exact(LATENCY_WINDOW).ok()?;
+        self.latency_with_scratch(&mut samples)
     }
 
     /// Calculate percentiles using caller-owned storage to avoid repeated allocations.
@@ -519,6 +556,7 @@ impl PartitionStream {
         if self.latencies.is_empty() {
             return None;
         }
+        samples.try_reserve(self.latencies.len()).ok()?;
         samples.extend(self.latencies.iter().copied());
         samples.sort_unstable();
         let rank = |percent: usize| samples[(samples.len() * percent).div_ceil(100) - 1];
@@ -648,13 +686,16 @@ impl PartitionStream {
         let rank = self.priority.iter().position(|name| name == incoming)?;
         let mut free = self.max_bytes - self.resident_bytes;
         let mut evict = Vec::new();
+        let eviction_capacity =
+            self.priority[rank + 1..].iter().filter(|name| self.resident.contains_key(*name)).count();
+        evict.try_reserve_exact(eviction_capacity).ok()?;
         for name in self.priority[rank + 1..].iter().rev() {
             if free >= bytes {
                 break;
             }
             if let Some(data) = self.resident.get(name) {
-                free += data.len();
-                evict.push(name.clone());
+                free = free.saturating_add(data.len());
+                evict.push(try_clone_asset_name(name)?);
             }
         }
         (free >= bytes).then_some(evict)

@@ -2,7 +2,7 @@
 use crate::{ForwardRenderer, GpuError, UnderwaterConfig};
 use glam::DVec3;
 use gv_terrain::water_scene::{MeshDetail, WaterCamera, WaterScene};
-use std::collections::BTreeMap;
+use std::{cmp::Reverse, collections::BTreeMap};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WaterAppearance {
@@ -109,14 +109,32 @@ impl AuthoredWaterView {
         seconds: f64,
         budget: usize,
     ) -> WaterSyncReport {
-        let unique: BTreeMap<_, _> = requests.iter().map(|r| (r.id, *r)).collect();
-        let mut ordered: Vec<_> = unique.values().copied().collect();
+        let mut ordered = Vec::new();
+        if ordered.try_reserve_exact(requests.len()).is_err() {
+            return WaterSyncReport { deferred: requests.len(), ..Default::default() };
+        }
+        ordered.extend(requests.iter().copied().enumerate());
+        ordered.sort_unstable_by_key(|(index, request)| (request.id, Reverse(*index)));
+        let mut previous = None;
+        ordered.retain(|(_, request)| {
+            if previous == Some(request.id) {
+                false
+            } else {
+                previous = Some(request.id);
+                true
+            }
+        });
         if let Some(cursor) = self.cursor {
-            let split = ordered.partition_point(|request| request.id <= cursor);
+            let split = ordered.partition_point(|(_, request)| request.id <= cursor);
             ordered.rotate_left(split);
         }
-        let mut report = WaterSyncReport { deferred: ordered.len().saturating_sub(budget), ..Default::default() };
-        for request in ordered.into_iter().take(budget) {
+        let attempts = ordered.len().min(budget);
+        let mut report = WaterSyncReport { deferred: ordered.len().saturating_sub(attempts), ..Default::default() };
+        if report.updated.try_reserve_exact(attempts).is_err() || report.failed.try_reserve_exact(attempts).is_err() {
+            report.deferred = ordered.len();
+            return report;
+        }
+        for (_, request) in ordered.into_iter().take(attempts) {
             self.cursor = Some(request.id);
             match self.sync(renderer, scene, request.id, request.detail, seconds, request.appearance) {
                 Ok(_) => report.updated.push(request.id),

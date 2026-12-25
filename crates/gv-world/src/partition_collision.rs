@@ -337,6 +337,7 @@ impl PartitionCollision {
             return Ok(());
         }
         let mut upserts = Vec::new();
+        upserts.try_reserve_exact(self.installed.len()).map_err(|_| "collision rebase allocation failed")?;
         let mut meshes = BTreeSet::new();
         for &(x, z) in &self.installed {
             let region = terrain.region(RegionId(IVec2Compat { x, y: z })).ok_or("missing terrain region")?;
@@ -345,7 +346,10 @@ impl PartitionCollision {
                 upserts.push((mesh_id((x, z)), mesh));
             }
         }
-        let removals: Vec<_> = self.meshes.difference(&meshes).copied().map(mesh_id).collect();
+        let mut removals = Vec::new();
+        let removal_count = self.meshes.difference(&meshes).count();
+        removals.try_reserve_exact(removal_count).map_err(|_| "collision rebase allocation failed")?;
+        removals.extend(self.meshes.difference(&meshes).copied().map(mesh_id));
         self.scene.update(upserts, &removals)?;
         self.origin = origin;
         self.meshes = meshes;

@@ -9,6 +9,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+fn try_clone_name(name: &str) -> Option<String> {
+    let mut copy = String::new();
+    copy.try_reserve_exact(name.len()).ok()?;
+    copy.push_str(name);
+    Some(copy)
+}
+
 struct Completion {
     name: String,
     generation: u64,
@@ -297,12 +304,18 @@ impl AsyncNavigation {
         Some(count)
     }
 
-    fn bind_stream(&mut self, id: u64) -> Vec<String> {
+    fn bind_stream(&mut self, id: u64) -> Option<Vec<String>> {
         if self.stream_id == Some(id) {
-            return Vec::new();
+            return Some(Vec::new());
         }
+        let mut released = Vec::new();
+        released.try_reserve_exact(self.navigation.active.len().checked_add(self.navigation.links.len())?).ok()?;
+        for name in self.navigation.active.keys().chain(self.navigation.links.keys()) {
+            released.push(try_clone_name(name)?);
+        }
+        released.sort_unstable();
+        released.dedup();
         self.stream_id = Some(id);
-        let mut released: Vec<_> = self.navigation.active.keys().chain(self.navigation.links.keys()).cloned().collect();
         self.navigation.active.clear();
         self.navigation.links.clear();
         self.navigation.rejected.clear();
@@ -312,9 +325,7 @@ impl AsyncNavigation {
         }
         // Outstanding reservations remain until their completions are collected.
         self.submission_cursor = None;
-        released.sort_unstable();
-        released.dedup();
-        released
+        Some(released)
     }
 
     /// Release removed assets, collect completed bakes and submit bounded work.
@@ -361,7 +372,26 @@ impl AsyncNavigation {
         completion_time: Option<Duration>,
     ) -> NavigationBakeUpdates {
         let mut updates = NavigationBakeUpdates::default();
-        updates.released.extend(self.bind_stream(stream.id()));
+        let Some(release_capacity) = self
+            .navigation
+            .active
+            .len()
+            .checked_add(self.navigation.links.len())
+            .and_then(|count| count.checked_add(self.released_terrain.len()))
+        else {
+            return updates;
+        };
+        let Some(asset_capacity) = self.terrain_sources.len().checked_add(stream.assets().count()) else {
+            return updates;
+        };
+        if updates.released.try_reserve_exact(release_capacity).is_err()
+            || updates.activated.try_reserve(asset_capacity).is_err()
+            || updates.rejected.try_reserve(asset_capacity).is_err()
+        {
+            return updates;
+        }
+        let Some(released) = self.bind_stream(stream.id()) else { return updates };
+        updates.released.extend(released);
         updates.released.extend(std::mem::take(&mut self.released_terrain));
         self.navigation.active.retain(|name, _| {
             if self.terrain_sources.contains_key(name) || stream.asset(name).is_some() {
@@ -405,18 +435,25 @@ impl AsyncNavigation {
                 updates.rejected.push(done.name);
             }
         }
-        let mut candidates: Vec<_> = self
-            .terrain_sources
-            .iter()
-            .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
-            .chain(stream.assets().filter(|(name, _)| !self.terrain_sources.contains_key(*name)))
-            .filter(|(name, bytes)| {
-                bytes.starts_with(MAGIC)
-                    && !self.navigation.active.contains_key(*name)
-                    && !self.navigation.rejected.contains(*name)
-                    && !self.pending.contains_key(*name)
-            })
-            .collect();
+        let Some(candidate_capacity) = self.terrain_sources.len().checked_add(stream.assets().count()) else {
+            return updates;
+        };
+        let mut candidates = Vec::new();
+        if candidates.try_reserve_exact(candidate_capacity).is_err() {
+            return updates;
+        }
+        candidates.extend(
+            self.terrain_sources
+                .iter()
+                .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+                .chain(stream.assets().filter(|(name, _)| !self.terrain_sources.contains_key(*name)))
+                .filter(|(name, bytes)| {
+                    bytes.starts_with(MAGIC)
+                        && !self.navigation.active.contains_key(*name)
+                        && !self.navigation.rejected.contains(*name)
+                        && !self.pending.contains_key(*name)
+                }),
+        );
         candidates.sort_unstable_by_key(|(name, _)| *name);
         if let Some(cursor) = &self.submission_cursor {
             let start = candidates.partition_point(|(name, _)| *name <= cursor.as_str());
@@ -444,9 +481,9 @@ impl AsyncNavigation {
                 .or_else(|| stream.shared_asset(name))
                 .expect("candidate source remains resident during sync");
             let done = self.done.clone();
-            let job_name = name.to_owned();
-            let pending_name = name.to_owned();
-            let cursor_name = name.to_owned();
+            let Some(job_name) = try_clone_name(name) else { break };
+            let Some(pending_name) = try_clone_name(name) else { break };
+            let Some(cursor_name) = try_clone_name(name) else { break };
             let token = Arc::clone(&cancelled);
             if self
                 .jobs
@@ -515,15 +552,15 @@ mod tests {
     #[test]
     fn switching_streams_cancels_pending_without_releasing_reservations_early() {
         let mut navigation = AsyncNavigation::new(1, 2).unwrap();
-        navigation.bind_stream(1);
+        navigation.bind_stream(1).unwrap();
         let cancelled = Arc::new(AtomicBool::new(false));
         navigation.pending.insert("tile".into(), (1, Arc::clone(&cancelled)));
         navigation.navigation.rejected.insert("bad".into());
         navigation.outstanding = 1;
         navigation.outstanding_bytes = 32;
-        assert!(navigation.bind_stream(1).is_empty());
+        assert!(navigation.bind_stream(1).unwrap().is_empty());
         assert!(!cancelled.load(Ordering::Acquire));
-        navigation.bind_stream(2);
+        navigation.bind_stream(2).unwrap();
         assert!(cancelled.load(Ordering::Acquire));
         assert!(navigation.pending.is_empty());
         assert!(navigation.navigation.rejected.is_empty());

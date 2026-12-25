@@ -231,9 +231,12 @@ impl AsyncPartitionCollision {
             readiness_changed |= self.collision.installed.insert(done.key);
             report.installed += 1;
         }
-        let limit = submit_budget.min(self.capacity.saturating_sub(self.running.len()));
+        let mut limit = submit_budget.min(self.capacity.saturating_sub(self.running.len()));
         self.submit_order.clear();
         self.submit_heap.clear();
+        if self.submit_order.try_reserve(limit).is_err() || self.submit_heap.try_reserve(limit).is_err() {
+            limit = 0;
+        }
         if limit > 0 {
             if let Some(camera) = camera {
                 let (cx, cz) = key(camera);

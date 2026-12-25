@@ -7,6 +7,26 @@ use std::{
     hash::{Hash, Hasher},
 };
 
+fn try_clone_asset_name(name: &str) -> Option<String> {
+    let mut copy = String::new();
+    copy.try_reserve_exact(name.len()).ok()?;
+    copy.push_str(name);
+    Some(copy)
+}
+
+fn try_clone_region(region: &TerrainRegion) -> Result<TerrainRegion, &'static str> {
+    let mut heights = Vec::new();
+    heights.try_reserve_exact(region.heights.len()).map_err(|_| "terrain edit allocation failed")?;
+    heights.extend_from_slice(&region.heights);
+    let mut control = Vec::new();
+    control.try_reserve_exact(region.control.len()).map_err(|_| "terrain edit allocation failed")?;
+    control.extend_from_slice(&region.control);
+    let mut holes = Vec::new();
+    holes.try_reserve_exact(region.holes.len()).map_err(|_| "terrain edit allocation failed")?;
+    holes.extend_from_slice(&region.holes);
+    Ok(TerrainRegion { id: region.id, resolution: region.resolution, heights, control, holes })
+}
+
 fn terrain_fingerprint(region: &TerrainRegion) -> Option<u64> {
     let [width, height] = region.resolution.to_array();
     let count = usize::try_from(u64::from(width) * u64::from(height)).ok()?;
@@ -42,20 +62,29 @@ pub(crate) fn snapshot_changes(
     current: &HashMap<(i32, i32), u64>,
     previous: Option<&HashMap<(i32, i32), u64>>,
     known: &HashSet<(i32, i32)>,
-) -> (Vec<RegionId>, Vec<RegionId>) {
-    let mut loaded: Vec<_> = current
-        .iter()
-        .filter(|(key, hash)| previous.and_then(|p| p.get(key)) != Some(hash))
-        .map(|(&key, _)| key)
-        .collect();
-    let mut unloaded: Vec<_> = match previous {
-        Some(previous) => previous.keys().filter(|key| !current.contains_key(key)).copied().collect(),
-        None => known.iter().copied().collect(),
-    };
+) -> Option<(Vec<RegionId>, Vec<RegionId>)> {
+    let mut loaded = Vec::new();
+    loaded.try_reserve_exact(current.len()).ok()?;
+    for (&key, hash) in current {
+        if previous.and_then(|p| p.get(&key)) != Some(hash) {
+            loaded.push(RegionId(gv_terrain::IVec2Compat { x: key.0, y: key.1 }));
+        }
+    }
+    let unloaded_capacity = previous.map_or(known.len(), HashMap::len);
+    let mut unloaded = Vec::new();
+    unloaded.try_reserve_exact(unloaded_capacity).ok()?;
+    match previous {
+        Some(previous) => unloaded.extend(
+            previous
+                .keys()
+                .filter(|key| !current.contains_key(key))
+                .map(|&(x, y)| RegionId(gv_terrain::IVec2Compat { x, y })),
+        ),
+        None => unloaded.extend(known.iter().map(|&(x, y)| RegionId(gv_terrain::IVec2Compat { x, y }))),
+    }
     loaded.sort_unstable();
     unloaded.sort_unstable();
-    let region = |(x, y)| RegionId(gv_terrain::IVec2Compat { x, y });
-    (loaded.into_iter().map(region).collect(), unloaded.into_iter().map(region).collect())
+    Some((loaded, unloaded))
 }
 
 /// A world-space sample and its four material weights.
@@ -326,6 +355,7 @@ pub struct PartitionTerrain {
     ids: HashMap<RegionId, String>,
     fingerprints: BTreeMap<String, u64>,
     rejected: HashSet<String>,
+    resident_scratch: HashSet<String>,
 }
 
 impl PartitionTerrain {
@@ -341,6 +371,7 @@ impl PartitionTerrain {
             ids: HashMap::new(),
             fingerprints: BTreeMap::new(),
             rejected: HashSet::new(),
+            resident_scratch: HashSet::new(),
         })
     }
 
@@ -407,16 +438,19 @@ impl PartitionTerrain {
     /// identifiers or non-finite heights leave the original unchanged.
     /// Edits are resident-only and are lost when the asset is unloaded.
     pub fn edit_region(&mut self, id: RegionId, edit: impl FnOnce(&mut TerrainRegion)) -> Result<(), &'static str> {
-        let name = self.ids.get(&id).ok_or("terrain region is not resident")?.clone();
-        let mut region = self.active.get(&name).ok_or("terrain region is not resident")?.clone();
+        let source_name = self.ids.get(&id).ok_or("terrain region is not resident")?;
+        let source = self.active.get(source_name).ok_or("terrain region is not resident")?;
+        let active_name = try_clone_asset_name(source_name).ok_or("terrain edit allocation failed")?;
+        let fingerprint_name = try_clone_asset_name(source_name).ok_or("terrain edit allocation failed")?;
+        let mut region = try_clone_region(source)?;
         edit(&mut region);
         if region.id != id || region.resolution != UVec2::splat(self.side) {
             return Err("terrain region identity changed");
         }
         let fingerprint = terrain_fingerprint(&region).ok_or("invalid terrain region")?;
-        let changed = self.fingerprints.get(&name).copied() != Some(fingerprint);
-        self.fingerprints.insert(name.clone(), fingerprint);
-        self.active.insert(name, region);
+        let changed = self.fingerprints.get(source_name).copied() != Some(fingerprint);
+        self.fingerprints.insert(fingerprint_name, fingerprint);
+        self.active.insert(active_name, region);
         if changed {
             self.advance_content_revision();
         }
@@ -462,14 +496,13 @@ impl PartitionTerrain {
         let span = i64::from(self.side - 1);
         let x0 = i64::from(id.0.x) * span;
         let z0 = i64::from(id.0.y) * span;
-        Ok(field
-            .heights()
-            .iter()
-            .enumerate()
-            .map(|(index, &height)| {
-                (x0 + (index % self.side as usize) as i64, z0 + (index / self.side as usize) as i64, height)
-            })
-            .collect())
+        let heights = field.heights();
+        let mut samples = Vec::new();
+        samples.try_reserve_exact(heights.len()).map_err(|_| "terrain edit allocation failed")?;
+        for (index, &height) in heights.iter().enumerate() {
+            samples.push((x0 + (index % self.side as usize) as i64, z0 + (index / self.side as usize) as i64, height));
+        }
+        Ok(samples)
     }
 
     /// Import heights through the shared sample grid. Neighboring regions
@@ -610,17 +643,18 @@ impl PartitionTerrain {
         let heights = gv_terrain::erosion::thermal(region, config).ok_or("invalid erosion input")?;
         let span = i64::from(self.side - 1);
         let origin = (i64::from(id.0.x) * span, i64::from(id.0.y) * span);
-        Ok(heights
-            .into_iter()
-            .enumerate()
-            .filter_map(|(i, height)| {
-                (height != region.heights[i]).then_some((
-                    origin.0 + (i % self.side as usize) as i64,
-                    origin.1 + (i / self.side as usize) as i64,
+        let mut samples = Vec::new();
+        samples.try_reserve_exact(heights.len()).map_err(|_| "terrain edit allocation failed")?;
+        for (index, height) in heights.into_iter().enumerate() {
+            if height != region.heights[index] {
+                samples.push((
+                    origin.0 + (index % self.side as usize) as i64,
+                    origin.1 + (index / self.side as usize) as i64,
                     height,
-                ))
-            })
-            .collect())
+                ));
+            }
+        }
+        Ok(samples)
     }
 
     /// Apply samples and capture the previous heights for undo.
@@ -1300,22 +1334,44 @@ impl PartitionTerrain {
     }
 
     /// Decode at most `budget` new regions. Releases do not consume the budget.
-    fn bind_stream(&mut self, id: u64) -> TerrainChanges {
+    fn bind_stream(&mut self, id: u64) -> Option<TerrainChanges> {
         if self.stream_id == Some(id) {
-            return TerrainChanges::default();
+            return Some(TerrainChanges::default());
         }
-        let released = self.ids.keys().copied().collect();
+        let mut released = Vec::new();
+        released.try_reserve_exact(self.ids.len()).ok()?;
+        released.extend(self.ids.keys().copied());
         self.clear();
         self.stream_id = Some(id);
-        TerrainChanges { released, ..Default::default() }
+        Some(TerrainChanges { released, ..Default::default() })
     }
 
     /// Non-terrain assets are ignored. Invalid or conflicting payloads are
     /// suppressed until released or explicitly retried.
     pub fn sync(&mut self, stream: &PartitionStream, budget: usize) -> TerrainChanges {
-        let resident: HashSet<_> = stream.assets().map(|(name, _)| name).collect();
-        let mut changes = self.bind_stream(stream.id());
-        let removed: Vec<_> = self.active.keys().filter(|name| !resident.contains(name.as_str())).cloned().collect();
+        self.resident_scratch.clear();
+        if self.resident_scratch.try_reserve(stream.assets().count()).is_err() {
+            return TerrainChanges::default();
+        }
+        for (name, _) in stream.assets() {
+            let Some(copy) = try_clone_asset_name(name) else { return TerrainChanges::default() };
+            self.resident_scratch.insert(copy);
+        }
+        let switching_stream = self.stream_id.is_some_and(|id| id != stream.id());
+        let mut removed = Vec::new();
+        if removed.try_reserve_exact(self.active.len()).is_err() {
+            return TerrainChanges::default();
+        }
+        if !switching_stream {
+            for name in self.active.keys().filter(|name| !self.resident_scratch.contains(name.as_str())) {
+                let Some(copy) = try_clone_asset_name(name) else { return TerrainChanges::default() };
+                removed.push(copy);
+            }
+        }
+        let Some(mut changes) = self.bind_stream(stream.id()) else { return TerrainChanges::default() };
+        if changes.released.try_reserve(removed.len()).is_err() {
+            return changes;
+        }
         for name in removed {
             if let Some(region) = self.active.remove(&name) {
                 self.ids.remove(&region.id);
@@ -1324,7 +1380,15 @@ impl PartitionTerrain {
                 changes.released.push(region.id);
             }
         }
-        self.rejected.retain(|name| resident.contains(name.as_str()));
+        self.rejected.retain(|name| self.resident_scratch.contains(name.as_str()));
+        let processing_capacity = budget.min(self.resident_scratch.len());
+        if changes.activated.try_reserve(processing_capacity).is_err()
+            || changes.rejected.try_reserve(processing_capacity).is_err()
+            || self.rejected.try_reserve(processing_capacity).is_err()
+            || self.ids.try_reserve(processing_capacity).is_err()
+        {
+            return changes;
+        }
         let mut attempted = 0;
         for (name, bytes) in stream.assets() {
             if attempted >= budget {
@@ -1342,19 +1406,26 @@ impl PartitionTerrain {
                 .filter(|r| r.resolution == UVec2::splat(self.side) && !self.ids.contains_key(&r.id));
             if let Some(region) = region {
                 if let Some(fingerprint) = terrain_fingerprint(&region) {
-                    self.fingerprints.insert(name.to_owned(), fingerprint);
+                    let Some(fingerprint_name) = try_clone_asset_name(name) else { return changes };
+                    let Some(id_name) = try_clone_asset_name(name) else { return changes };
+                    let Some(active_name) = try_clone_asset_name(name) else { return changes };
+                    self.fingerprints.insert(fingerprint_name, fingerprint);
+                    changes.activated.push(region.id);
+                    self.ids.insert(region.id, id_name);
+                    self.active.insert(active_name, region);
+                    self.advance_content_revision();
                 } else {
-                    self.rejected.insert(name.to_owned());
-                    changes.rejected.push(name.to_owned());
+                    let Some(rejected_name) = try_clone_asset_name(name) else { return changes };
+                    let Some(change_name) = try_clone_asset_name(name) else { return changes };
+                    self.rejected.insert(rejected_name);
+                    changes.rejected.push(change_name);
                     continue;
                 }
-                changes.activated.push(region.id);
-                self.ids.insert(region.id, name.to_owned());
-                self.active.insert(name.to_owned(), region);
-                self.advance_content_revision();
             } else {
-                self.rejected.insert(name.to_owned());
-                changes.rejected.push(name.to_owned());
+                let Some(rejected_name) = try_clone_asset_name(name) else { return changes };
+                let Some(change_name) = try_clone_asset_name(name) else { return changes };
+                self.rejected.insert(rejected_name);
+                changes.rejected.push(change_name);
             }
         }
         changes
@@ -1402,13 +1473,13 @@ mod tests {
     fn switching_streams_releases_edited_terrain_and_fingerprints() {
         let id = RegionId(IVec2Compat { x: 1, y: 2 });
         let mut terrain = PartitionTerrain::new(5).unwrap();
-        terrain.bind_stream(1);
+        terrain.bind_stream(1).unwrap();
         terrain.ids.insert(id, "tile".into());
         terrain.active.insert("tile".into(), TerrainRegion::new(id, UVec2::splat(5)));
         terrain.fingerprints.insert("tile".into(), 42);
-        assert!(terrain.bind_stream(1).released.is_empty());
+        assert!(terrain.bind_stream(1).unwrap().released.is_empty());
         assert!(terrain.region(id).is_some());
-        assert_eq!(terrain.bind_stream(2).released, vec![id]);
+        assert_eq!(terrain.bind_stream(2).unwrap().released, vec![id]);
         assert!(terrain.region(id).is_none());
         assert!(terrain.fingerprints.is_empty());
     }

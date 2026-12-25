@@ -7,6 +7,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 const MAGIC: &[u8; 4] = b"GVE1";
 const MAX_RECORDS: usize = 4096;
 
+fn try_clone_name(name: &str) -> Option<String> {
+    let mut copy = String::new();
+    copy.try_reserve_exact(name.len()).ok()?;
+    copy.push_str(name);
+    Some(copy)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityRecord {
     /// Stable world identity, independent of the ECS entity handle.
@@ -159,6 +166,11 @@ struct ActiveBatch {
     records: Vec<EntityRecord>,
 }
 
+enum OverrideUpdate {
+    Set(u64, EntityOverride),
+    Remove(u64),
+}
+
 /// Owns entities created from resident GVE1 batches. Other payloads are ignored.
 #[derive(Default)]
 pub struct PartitionEntities {
@@ -166,6 +178,7 @@ pub struct PartitionEntities {
     stream_id: Option<u64>,
     active: BTreeMap<String, ActiveBatch>,
     ids: HashMap<u64, Entity>,
+    world_id_scratch: HashSet<u64>,
     overrides: BTreeMap<u64, EntityOverride>,
     rejected: HashSet<String>,
     origin: Option<DVec3>,
@@ -217,7 +230,9 @@ impl PartitionEntities {
         batch: &ActiveBatch,
         world: &World,
         origin: DVec3,
-    ) -> usize {
+    ) -> Option<usize> {
+        let mut updates = Vec::new();
+        updates.try_reserve_exact(batch.entities.len()).ok()?;
         let mut captured = 0;
         for (record, (id, entity)) in batch.records.iter().zip(&batch.entities) {
             let Some(transform) = world.get::<Transform>(*entity) else { continue };
@@ -226,19 +241,35 @@ impl PartitionEntities {
                 position: transform.translation.as_dvec3() + origin,
                 rotation: transform.rotation,
                 scale: transform.scale,
-                mesh: world.get::<MeshAsset>(*entity).map(|mesh| mesh.0.clone()),
+                mesh: match world.get::<MeshAsset>(*entity) {
+                    Some(mesh) => Some(try_clone_name(&mesh.0)?),
+                    None => None,
+                },
             };
             if current.valid() {
                 if current != *record {
-                    overrides.insert(*id, EntityOverride { asset: asset.to_owned(), record: current });
+                    updates.push(OverrideUpdate::Set(
+                        *id,
+                        EntityOverride { asset: try_clone_name(asset)?, record: current },
+                    ));
                     captured += 1;
                 } else if overrides.get(id).is_some_and(|edit| edit.asset == asset && edit.record != *record) {
-                    overrides.remove(id);
+                    updates.push(OverrideUpdate::Remove(*id));
                     captured += 1;
                 }
             }
         }
-        captured
+        for update in updates {
+            match update {
+                OverrideUpdate::Set(id, edit) => {
+                    overrides.insert(id, edit);
+                }
+                OverrideUpdate::Remove(id) => {
+                    overrides.remove(&id);
+                }
+            }
+        }
+        Some(captured)
     }
 
     /// Capture edits to resident records without unloading them.
@@ -248,12 +279,11 @@ impl PartitionEntities {
             return None;
         }
         let origin = self.origin?;
-        Some(
-            self.active
-                .iter()
-                .map(|(asset, batch)| Self::capture_batch(&mut self.overrides, asset, batch, world, origin))
-                .sum(),
-        )
+        let mut captured = 0usize;
+        for (asset, batch) in &self.active {
+            captured = captured.checked_add(Self::capture_batch(&mut self.overrides, asset, batch, world, origin)?)?;
+        }
+        Some(captured)
     }
 
     /// Despawn owned entities in their original world and detach this streamer.
@@ -280,8 +310,11 @@ impl PartitionEntities {
         }
         let mut removed = 0;
         for batch in self.active.values_mut() {
+            let mut records = Vec::new();
+            if records.try_reserve_exact(batch.entities.len()).is_err() {
+                continue;
+            }
             let mut previous_records = batch.records.drain(..);
-            let mut records = Vec::with_capacity(batch.entities.len());
             batch.entities.retain(|(id, entity)| {
                 let record = previous_records.next();
                 if world.is_alive(*entity) {
@@ -316,11 +349,26 @@ impl PartitionEntities {
         if self.world_id.is_some_and(|id| id != world.id()) {
             return None;
         }
+        let mut resident = HashSet::new();
+        resident.try_reserve(stream.assets().count()).ok()?;
+        for (name, _) in stream.assets() {
+            resident.insert(try_clone_name(name)?);
+        }
+        let mut removed = Vec::new();
+        removed.try_reserve_exact(self.active.len()).ok()?;
+        if !self.stream_id.is_some_and(|id| id != stream.id()) {
+            for name in self.active.keys().filter(|name| !resident.contains(*name)) {
+                removed.push(try_clone_name(name)?);
+            }
+        }
         let mut changes = EntityChanges::default();
+        let rejection_capacity = batch_budget.min(resident.len());
+        changes.rejected.try_reserve(rejection_capacity).ok()?;
+        self.rejected.try_reserve(rejection_capacity).ok()?;
         if self.stream_id.is_some_and(|id| id != stream.id()) {
             let origin = self.origin.unwrap_or(origin);
             for (asset, batch) in &self.active {
-                Self::capture_batch(&mut self.overrides, asset, batch, world, origin);
+                Self::capture_batch(&mut self.overrides, asset, batch, world, origin)?;
             }
             let overrides = std::mem::take(&mut self.overrides);
             changes.despawned = self.release(world)?;
@@ -328,7 +376,6 @@ impl PartitionEntities {
         }
         self.world_id = Some(world.id());
         self.stream_id = Some(stream.id());
-        let resident: HashSet<_> = stream.assets().map(|(name, _)| name.to_owned()).collect();
         let rebasing = self.origin != Some(origin);
         let shift = self.origin.map(|old| old - origin).unwrap_or(DVec3::ZERO);
         let shifted = |translation: Vec3| (translation.as_dvec3() + shift).as_vec3();
@@ -347,10 +394,11 @@ impl PartitionEntities {
         {
             return None;
         }
-        let removed: Vec<_> = self.active.keys().filter(|name| !resident.contains(*name)).cloned().collect();
         for name in removed {
+            if let Some(batch) = self.active.get(&name) {
+                Self::capture_batch(&mut self.overrides, &name, batch, world, self.origin.unwrap_or(origin))?;
+            }
             if let Some(batch) = self.active.remove(&name) {
-                Self::capture_batch(&mut self.overrides, &name, &batch, world, self.origin.unwrap_or(origin));
                 for (id, entity) in batch.entities {
                     self.ids.remove(&id);
                     changes.despawned += usize::from(world.despawn(entity));
@@ -368,7 +416,8 @@ impl PartitionEntities {
             }
             self.origin = Some(origin);
         }
-        let mut world_ids: Option<HashSet<u64>> = None;
+        self.world_id_scratch.clear();
+        let mut world_ids_ready = false;
         let mut attempted = 0;
         for (name, bytes) in stream.assets() {
             if attempted >= batch_budget {
@@ -378,43 +427,80 @@ impl PartitionEntities {
                 continue;
             }
             attempted += 1;
-            let world_ids =
-                world_ids.get_or_insert_with(|| world.components::<WorldEntityId>().map(|(_, id)| id.0).collect());
-            let records = decode(bytes).map(|records| {
-                records
-                    .into_iter()
-                    .map(|record| {
-                        if let Some(override_record) = self.overrides.get(&record.id) {
-                            override_record.record.clone()
-                        } else {
-                            record
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            });
-            let valid = records.as_ref().is_some_and(|records| {
-                records.iter().all(|r| !world_ids.contains(&r.id) && r.transform(origin).is_some())
-            });
-            if !valid {
-                self.rejected.insert(name.to_owned());
-                changes.rejected.push(name.to_owned());
+            if !world_ids_ready {
+                let count = world.components::<WorldEntityId>().count();
+                if self.world_id_scratch.try_reserve(count).is_err() {
+                    return Some(changes);
+                }
+                self.world_id_scratch.extend(world.components::<WorldEntityId>().map(|(_, id)| id.0));
+                world_ids_ready = true;
+            }
+            let Some(decoded) = decode(bytes) else {
+                let Some(rejected_name) = try_clone_name(name) else { return Some(changes) };
+                let Some(change_name) = try_clone_name(name) else { return Some(changes) };
+                self.rejected.insert(rejected_name);
+                changes.rejected.push(change_name);
+                continue;
+            };
+            let mut records = Vec::new();
+            if records.try_reserve_exact(decoded.len()).is_err() {
+                return Some(changes);
+            }
+            for record in decoded {
+                let record = if let Some(override_record) = self.overrides.get(&record.id) {
+                    let Some(copy) = override_record.record.try_clone_record() else { return Some(changes) };
+                    copy
+                } else {
+                    record
+                };
+                records.push(record);
+            }
+            if !records
+                .iter()
+                .all(|record| !self.world_id_scratch.contains(&record.id) && record.transform(origin).is_some())
+            {
+                let Some(rejected_name) = try_clone_name(name) else { return Some(changes) };
+                let Some(change_name) = try_clone_name(name) else { return Some(changes) };
+                self.rejected.insert(rejected_name);
+                changes.rejected.push(change_name);
                 continue;
             }
-            let records = records?;
+            if self.ids.try_reserve(records.len()).is_err() || self.world_id_scratch.try_reserve(records.len()).is_err()
+            {
+                return Some(changes);
+            }
             let mut entities = Vec::new();
+            if entities.try_reserve_exact(records.len()).is_err() {
+                return Some(changes);
+            }
+            let Some(batch_name) = try_clone_name(name) else { return Some(changes) };
+            let mut mesh_assets = Vec::new();
+            if mesh_assets.try_reserve_exact(records.len()).is_err() {
+                return Some(changes);
+            }
             for record in &records {
+                let mesh = match &record.mesh {
+                    Some(name) => {
+                        let Some(copy) = try_clone_name(name) else { return Some(changes) };
+                        Some(copy)
+                    }
+                    None => None,
+                };
+                mesh_assets.push(mesh);
+            }
+            for (record, mesh) in records.iter().zip(mesh_assets) {
                 let entity = world.spawn();
                 world.insert(entity, WorldEntityId(record.id));
                 world.insert(entity, record.transform(origin)?);
-                if let Some(mesh) = &record.mesh {
-                    world.insert(entity, MeshAsset(mesh.clone()));
+                if let Some(mesh) = mesh {
+                    world.insert(entity, MeshAsset(mesh));
                 }
                 self.ids.insert(record.id, entity);
-                world_ids.insert(record.id);
+                self.world_id_scratch.insert(record.id);
                 entities.push((record.id, entity));
                 changes.spawned += 1;
             }
-            self.active.insert(name.to_owned(), ActiveBatch { entities, records });
+            self.active.insert(batch_name, ActiveBatch { entities, records });
         }
         Some(changes)
     }

@@ -15,6 +15,7 @@ pub struct WorldPhysics {
     colliders: TerrainColliders,
     pending: BTreeSet<(i32, i32)>,
     last_attempt: Option<(i32, i32)>,
+    attempt_scratch: Vec<(i32, i32)>,
     known_regions: HashSet<(i32, i32)>,
     partition_snapshot: Option<HashMap<(i32, i32), u64>>,
 }
@@ -32,6 +33,7 @@ impl WorldPhysics {
             colliders: TerrainColliders::new(origin)?,
             pending: BTreeSet::new(),
             last_attempt: None,
+            attempt_scratch: Vec::new(),
             known_regions: HashSet::new(),
             partition_snapshot: None,
         })
@@ -104,10 +106,17 @@ impl WorldPhysics {
         physics: &mut Physics,
         budget: usize,
     ) -> PhysicsUpdates {
-        let current: HashMap<_, _> =
-            terrain.regions_with_fingerprints().map(|(region, hash)| ((region.id.0.x, region.id.0.y), hash)).collect();
-        let (activated, released) =
-            crate::partition_terrain::snapshot_changes(&current, self.partition_snapshot.as_ref(), &self.known_regions);
+        let mut current = HashMap::new();
+        if current.try_reserve(terrain.regions_with_fingerprints().count()).is_err() {
+            return PhysicsUpdates::default();
+        }
+        current
+            .extend(terrain.regions_with_fingerprints().map(|(region, hash)| ((region.id.0.x, region.id.0.y), hash)));
+        let Some((activated, released)) =
+            crate::partition_terrain::snapshot_changes(&current, self.partition_snapshot.as_ref(), &self.known_regions)
+        else {
+            return PhysicsUpdates::default();
+        };
         self.queue_partition(physics, &TerrainChanges { activated, released, ..Default::default() });
         self.partition_snapshot = Some(current);
         self.process(physics, budget, None, |id| terrain.region(id))
@@ -144,10 +153,26 @@ impl WorldPhysics {
         time_budget: Option<Duration>,
         region_at: impl Fn(RegionId) -> Option<&'a TerrainRegion>,
     ) -> PhysicsUpdates {
-        let queue = self.next_attempts(budget);
+        let mut queue = std::mem::take(&mut self.attempt_scratch);
+        queue.clear();
+        if queue.try_reserve_exact(budget.min(self.pending.len())).is_err() {
+            self.attempt_scratch = queue;
+            return PhysicsUpdates { pending: self.pending.len(), ..Default::default() };
+        }
+        if let Some(last) = self.last_attempt {
+            queue.extend(
+                self.pending
+                    .range((Excluded(last), Unbounded))
+                    .chain(self.pending.range(..=last))
+                    .take(budget)
+                    .copied(),
+            );
+        } else {
+            queue.extend(self.pending.iter().take(budget).copied());
+        }
         let mut stats = PhysicsUpdates::default();
         let start = Instant::now();
-        for key @ (x, y) in queue {
+        for key @ (x, y) in queue.drain(..) {
             if time_budget.is_some_and(|limit| start.elapsed() >= limit) {
                 break;
             }
@@ -165,17 +190,8 @@ impl WorldPhysics {
             }
         }
         stats.pending = self.pending.len();
+        self.attempt_scratch = queue;
         stats
-    }
-
-    fn next_attempts(&self, budget: usize) -> Vec<(i32, i32)> {
-        let Some(last) = self.last_attempt else { return self.pending.iter().take(budget).copied().collect() };
-        self.pending
-            .range((Excluded(last), Unbounded))
-            .chain(self.pending.range(..=last))
-            .take(budget)
-            .copied()
-            .collect()
     }
 
     pub fn clear(mut self, physics: &mut Physics) {

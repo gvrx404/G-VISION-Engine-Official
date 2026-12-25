@@ -11,6 +11,30 @@ const MAGIC: &[u8; 4] = b"GVN1";
 const LINK_MAGIC: &[u8; 4] = b"GVL1";
 const MAX_ROUTE_LINKS: usize = 4096;
 
+fn try_clone_name(name: &str) -> Option<String> {
+    let mut copy = String::new();
+    copy.try_reserve_exact(name.len()).ok()?;
+    copy.push_str(name);
+    Some(copy)
+}
+
+fn route_endpoint_index(
+    endpoints: &mut HashMap<(String, [u64; 3]), usize>,
+    nodes: &mut Vec<(String, DVec3)>,
+    tile: &str,
+    point: DVec3,
+) -> Option<usize> {
+    let key = (try_clone_name(tile)?, point.to_array().map(f64::to_bits));
+    if let Some(&index) = endpoints.get(&key) {
+        return Some(index);
+    }
+    let node = (try_clone_name(tile)?, point);
+    let index = nodes.len();
+    nodes.push(node);
+    endpoints.insert(key, index);
+    Some(index)
+}
+
 #[derive(Clone, Copy)]
 struct RouteEntry {
     cost: f64,
@@ -64,8 +88,11 @@ impl NavigationTile {
         }
         let origin =
             DVec3::new(f64::from(region.id.0.x) * f64::from(w - 1), 0., f64::from(region.id.0.y) * f64::from(h - 1));
-        let mut vertices = Vec::with_capacity(count);
+        let mut vertices = Vec::new();
+        vertices.try_reserve_exact(count).ok()?;
         let mut triangles = Vec::new();
+        let triangle_capacity = (w as usize - 1).checked_mul(h as usize - 1)?.checked_mul(2)?;
+        triangles.try_reserve_exact(triangle_capacity).ok()?;
         for z in 0..h {
             for x in 0..w {
                 let i = (z * w + x) as usize;
@@ -102,7 +129,8 @@ impl NavigationTile {
     ) -> Option<Self> {
         let mut tile = Self::from_terrain(region, radius)?;
         let w = region.resolution.x as usize;
-        let mut keep = Vec::with_capacity(tile.triangles.len());
+        let mut keep = Vec::new();
+        keep.try_reserve_exact(tile.triangles.len()).ok()?;
         for triangle in tile.triangles.as_chunks::<2>().0 {
             let first = triangle[0][0] as usize;
             let center =
@@ -128,7 +156,10 @@ impl NavigationTile {
         if !self.valid() {
             return None;
         }
-        let mut out = MAGIC.to_vec();
+        let size = self.vertices.len().checked_add(self.triangles.len())?.checked_mul(12)?.checked_add(40)?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(size).ok()?;
+        out.extend_from_slice(MAGIC);
         for v in self.origin.to_array() {
             out.extend(v.to_le_bytes());
         }
@@ -161,8 +192,12 @@ impl NavigationTile {
         if !(3..=65535).contains(&nv) || !(1..=131072).contains(&nt) || bytes.len() != (nv + nt) * 12 {
             return None;
         }
-        let mut vertices = vec![[0.; 3]; nv];
-        let mut triangles = vec![[0; 3]; nt];
+        let mut vertices = Vec::new();
+        let mut triangles = Vec::new();
+        vertices.try_reserve_exact(nv).ok()?;
+        triangles.try_reserve_exact(nt).ok()?;
+        vertices.resize(nv, [0.; 3]);
+        triangles.resize(nt, [0; 3]);
         for v in vertices.iter_mut().flatten() {
             *v = f32::from_le_bytes(take(&mut bytes)?);
         }
@@ -241,7 +276,12 @@ impl NavigationLinks {
         if links.len() > 64 {
             return None;
         }
-        let mut bytes = LINK_MAGIC.to_vec();
+        let size = links.iter().try_fold(5usize, |size, link| {
+            size.checked_add(50)?.checked_add(link.a.len())?.checked_add(link.b.len())
+        })?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(size).ok()?;
+        bytes.extend_from_slice(LINK_MAGIC);
         bytes.push(links.len() as u8);
         for link in links {
             if !valid_name(&link.a)
@@ -290,7 +330,8 @@ impl NavigationLinks {
         if count > 64 {
             return None;
         }
-        let mut links = Vec::with_capacity(count as usize);
+        let mut links = Vec::new();
+        links.try_reserve_exact(count as usize).ok()?;
         for _ in 0..count {
             let (a, a_point) = endpoint(&mut bytes)?;
             let (b, b_point) = endpoint(&mut bytes)?;
@@ -344,24 +385,41 @@ impl PartitionNavigation {
 
     fn sync_links(&mut self, stream: &PartitionStream) -> NavigationChanges {
         let mut changes = NavigationChanges::default();
-        self.links.retain(|name, _| {
-            if stream.asset(name).is_some() {
-                true
-            } else {
-                changes.released.push(name.clone());
-                false
-            }
-        });
+        let Some(candidate_capacity) = stream.assets().count().checked_add(self.links.len()) else { return changes };
+        let mut removals = Vec::new();
+        let mut additions = Vec::new();
+        if removals.try_reserve_exact(self.links.len()).is_err()
+            || additions.try_reserve_exact(candidate_capacity).is_err()
+            || changes.released.try_reserve_exact(self.links.len()).is_err()
+            || changes.activated.try_reserve(candidate_capacity).is_err()
+            || changes.rejected.try_reserve(candidate_capacity).is_err()
+            || self.rejected.try_reserve(candidate_capacity).is_err()
+        {
+            return changes;
+        }
+        for name in self.links.keys().filter(|name| stream.asset(name).is_none()) {
+            let Some(copy) = try_clone_name(name) else { return NavigationChanges::default() };
+            removals.push(copy);
+        }
         for (name, bytes) in stream.assets() {
             if !bytes.starts_with(LINK_MAGIC) || self.links.contains_key(name) || self.rejected.contains(name) {
                 continue;
             }
-            if let Some(links) = NavigationLinks::decode(bytes) {
-                self.links.insert(name.into(), links);
-                changes.activated.push(name.into());
+            let Some(key) = try_clone_name(name) else { return NavigationChanges::default() };
+            let Some(report_name) = try_clone_name(name) else { return NavigationChanges::default() };
+            additions.push((key, report_name, NavigationLinks::decode(bytes)));
+        }
+        for name in removals {
+            self.links.remove(&name);
+            changes.released.push(name);
+        }
+        for (key, report_name, decoded) in additions {
+            if let Some(links) = decoded {
+                self.links.insert(key, links);
+                changes.activated.push(report_name);
             } else {
-                self.rejected.insert(name.into());
-                changes.rejected.push(name.into());
+                self.rejected.insert(key);
+                changes.rejected.push(report_name);
             }
         }
         if !changes.activated.is_empty() || !changes.released.is_empty() {
@@ -370,21 +428,44 @@ impl PartitionNavigation {
         changes
     }
 
-    fn bind_stream(&mut self, id: u64) -> NavigationChanges {
+    fn bind_stream(&mut self, id: u64) -> Option<NavigationChanges> {
         if self.stream_id == Some(id) {
-            return NavigationChanges::default();
+            return Some(NavigationChanges::default());
+        }
+        let release_count = self.active.len().checked_add(self.links.len())?;
+        let mut released = Vec::new();
+        released.try_reserve_exact(release_count).ok()?;
+        for name in self.active.keys().chain(self.links.keys()) {
+            released.push(try_clone_name(name)?);
         }
         self.stream_id = Some(id);
-        let released = self.active.keys().chain(self.links.keys()).cloned().collect();
         self.active.clear();
         self.links.clear();
         self.rejected.clear();
         self.invalidate_topology();
-        NavigationChanges { released, ..Default::default() }
+        Some(NavigationChanges { released, ..Default::default() })
     }
 
     pub fn sync(&mut self, stream: &PartitionStream, budget: usize) -> NavigationChanges {
-        let mut changes = self.bind_stream(stream.id());
+        let Some(asset_capacity) =
+            stream.assets().count().checked_add(self.active.len()).and_then(|n| n.checked_add(self.links.len()))
+        else {
+            return NavigationChanges::default();
+        };
+        let Some(release_capacity) =
+            self.active.len().checked_add(self.links.len()).and_then(|n| n.checked_add(asset_capacity))
+        else {
+            return NavigationChanges::default();
+        };
+        let mut changes = NavigationChanges::default();
+        if changes.activated.try_reserve_exact(asset_capacity).is_err()
+            || changes.rejected.try_reserve_exact(asset_capacity).is_err()
+            || changes.released.try_reserve_exact(release_capacity).is_err()
+        {
+            return changes;
+        }
+        let Some(bound) = self.bind_stream(stream.id()) else { return changes };
+        changes.released.extend(bound.released);
         self.rejected.retain(|name| stream.asset(name).is_some());
         let links = self.sync_links(stream);
         changes.activated.extend(links.activated);
@@ -502,28 +583,42 @@ impl PartitionNavigation {
                 && entry.start == start_bits
                 && entry.end == end_bits
         }) {
+            let entry = &self.route_cache[index];
+            let mut points = Vec::new();
+            points.try_reserve_exact(entry.points.len()).ok()?;
+            points.extend_from_slice(&entry.points);
             let entry = self.route_cache.remove(index)?;
-            let points = entry.points.clone();
             self.route_cache.push_front(entry);
             stats.cache_hit = true;
             return Some(points);
         }
-        let adjacency = self.link_adjacency.get_or_insert_with(|| {
+        if self.link_adjacency.is_none() {
             let mut adjacency: HashMap<String, Vec<String>> = HashMap::new();
+            adjacency.try_reserve(self.active.len()).ok()?;
             for link in self.links.values().flatten() {
                 if self.active.contains_key(&link.a) && self.active.contains_key(&link.b) {
-                    adjacency.entry(link.a.clone()).or_default().push(link.b.clone());
-                    adjacency.entry(link.b.clone()).or_default().push(link.a.clone());
+                    for (tile, neighbor) in [(&link.a, &link.b), (&link.b, &link.a)] {
+                        let Some(tile_name) = try_clone_name(tile) else { return None };
+                        let Some(neighbor_name) = try_clone_name(neighbor) else { return None };
+                        let neighbors = adjacency.entry(tile_name).or_default();
+                        neighbors.try_reserve(1).ok()?;
+                        neighbors.push(neighbor_name);
+                    }
                 }
             }
             for neighbors in adjacency.values_mut() {
                 neighbors.sort_unstable();
                 neighbors.dedup();
             }
-            adjacency
-        });
-        let mut component = HashSet::from([start_tile]);
-        let mut queue = VecDeque::from([start_tile]);
+            self.link_adjacency = Some(adjacency);
+        }
+        let adjacency = self.link_adjacency.as_ref()?;
+        let mut component = HashSet::new();
+        component.try_reserve(self.active.len().checked_add(1)?).ok()?;
+        component.insert(start_tile);
+        let mut queue = VecDeque::new();
+        queue.try_reserve(self.active.len().checked_add(1)?).ok()?;
+        queue.push_back(start_tile);
         while let Some(tile) = queue.pop_front() {
             for neighbor in adjacency.get(tile).into_iter().flatten().map(String::as_str) {
                 if component.insert(neighbor) {
@@ -534,30 +629,53 @@ impl PartitionNavigation {
         if !component.contains(end_tile) {
             return None;
         }
-        let links: Vec<_> = self
-            .links
-            .values()
-            .flatten()
-            .filter(|link| {
-                component.contains(link.a.as_str())
-                    && component.contains(link.b.as_str())
-                    && self.active.contains_key(&link.a)
-                    && self.active.contains_key(&link.b)
-            })
-            .take(MAX_ROUTE_LINKS + 1)
-            .cloned()
-            .collect();
+        let usable = |link: &&NavigationLink| {
+            component.contains(link.a.as_str())
+                && component.contains(link.b.as_str())
+                && self.active.contains_key(&link.a)
+                && self.active.contains_key(&link.b)
+        };
+        let link_count = self.links.values().flatten().filter(usable).count();
+        if link_count > MAX_ROUTE_LINKS {
+            return None;
+        }
+        let mut links = Vec::new();
+        links.try_reserve_exact(link_count).ok()?;
+        for link in self.links.values().flatten().filter(usable) {
+            links.push(NavigationLink {
+                a: try_clone_name(&link.a)?,
+                a_point: link.a_point,
+                b: try_clone_name(&link.b)?,
+                b_point: link.b_point,
+            });
+        }
         let points = self.route_search(start_tile, start, end_tile, end, &links, max_native_queries, stats)?;
         let capacity = self.route_cache_capacity.unwrap_or(16);
         if capacity > 0 && points.len() <= 4096 {
-            self.route_cache.push_front(RouteCacheEntry {
-                start_tile: start_tile.into(),
-                end_tile: end_tile.into(),
-                start: start_bits,
-                end: end_bits,
-                points: points.clone(),
-            });
-            self.route_cache.truncate(capacity);
+            if self.route_cache.try_reserve(1).is_ok() {
+                let copy_string = |value: &str| {
+                    let mut copy = String::new();
+                    copy.try_reserve_exact(value.len()).ok()?;
+                    copy.push_str(value);
+                    Some(copy)
+                };
+                let cache_entry = (|| {
+                    let mut cached_points = Vec::new();
+                    cached_points.try_reserve_exact(points.len()).ok()?;
+                    cached_points.extend_from_slice(&points);
+                    Some(RouteCacheEntry {
+                        start_tile: copy_string(start_tile)?,
+                        end_tile: copy_string(end_tile)?,
+                        start: start_bits,
+                        end: end_bits,
+                        points: cached_points,
+                    })
+                })();
+                if let Some(entry) = cache_entry {
+                    self.route_cache.push_front(entry);
+                    self.route_cache.truncate(capacity);
+                }
+            }
         }
         Some(points)
     }
@@ -647,9 +765,15 @@ impl PartitionNavigation {
         {
             return None;
         }
-        let mut nodes = vec![(start_tile.to_owned(), start), (end_tile.to_owned(), end)];
+        let node_capacity = links.len().checked_mul(2)?.checked_add(2)?;
+        let mut nodes = Vec::new();
+        nodes.try_reserve_exact(node_capacity).ok()?;
+        nodes.push((try_clone_name(start_tile)?, start));
+        nodes.push((try_clone_name(end_tile)?, end));
         let mut endpoints = HashMap::new();
+        endpoints.try_reserve(node_capacity).ok()?;
         let mut pairs = HashSet::new();
+        pairs.try_reserve(links.len()).ok()?;
         for link in links {
             if link.a == link.b
                 || !link.a_point.is_finite()
@@ -659,39 +783,48 @@ impl PartitionNavigation {
             {
                 continue;
             }
-            let mut endpoint = |tile: &str, point: DVec3| {
-                let key = (tile.to_owned(), point.to_array().map(f64::to_bits));
-                *endpoints.entry(key).or_insert_with(|| {
-                    let index = nodes.len();
-                    nodes.push((tile.to_owned(), point));
-                    index
-                })
-            };
-            let a = endpoint(&link.a, link.a_point);
-            let b = endpoint(&link.b, link.b_point);
+            let a = route_endpoint_index(&mut endpoints, &mut nodes, &link.a, link.a_point)?;
+            let b = route_endpoint_index(&mut endpoints, &mut nodes, &link.b, link.b_point)?;
             pairs.insert((a.min(b), a.max(b)));
         }
         let n = nodes.len();
         let mut by_tile: HashMap<&str, Vec<usize>> = HashMap::new();
+        by_tile.try_reserve(n).ok()?;
         for (i, (tile, _)) in nodes.iter().enumerate() {
-            by_tile.entry(tile).or_default().push(i);
+            let indices = by_tile.entry(tile).or_default();
+            indices.try_reserve(1).ok()?;
+            indices.push(i);
         }
-        let mut partner = vec![Vec::new(); n];
-        let mut endpoint_valid = vec![None; n];
+        let mut partner = Vec::new();
+        partner.try_reserve_exact(n).ok()?;
+        partner.resize_with(n, Vec::new);
+        let mut endpoint_valid = Vec::new();
+        endpoint_valid.try_reserve_exact(n).ok()?;
+        endpoint_valid.resize(n, None);
         for (a, b) in pairs {
+            partner[a].try_reserve(1).ok()?;
+            partner[b].try_reserve(1).ok()?;
             partner[a].push(b);
             partner[b].push(a);
         }
         for neighbors in &mut partner {
             neighbors.sort_unstable();
         }
-        let mut distance = vec![f64::INFINITY; n];
-        let mut visited = vec![false; n];
-        let mut previous: Vec<Option<(usize, Vec<DVec3>)>> = vec![None; n];
+        let mut distance = Vec::new();
+        distance.try_reserve_exact(n).ok()?;
+        distance.resize(n, f64::INFINITY);
+        let mut visited = Vec::new();
+        visited.try_reserve_exact(n).ok()?;
+        visited.resize(n, false);
+        let mut previous: Vec<Option<(usize, Vec<DVec3>)>> = Vec::new();
+        previous.try_reserve_exact(n).ok()?;
+        previous.resize_with(n, || None);
         distance[0] = 0.;
         // Straight-line distance is a lower bound when endpoint snapping is
         // included in each in-tile edge's cost.
-        let mut queue = BinaryHeap::from([RouteEntry { cost: start.distance(end), node: 0 }]);
+        let mut queue = BinaryHeap::new();
+        queue.try_reserve(n).ok()?;
+        queue.push(RouteEntry { cost: start.distance(end), node: 0 });
         let mut scratch = [DVec3::ZERO; 256];
         loop {
             let current = queue.pop()?.node;
@@ -812,7 +945,7 @@ mod tests {
     #[test]
     fn switching_streams_clears_navigation_query_state() {
         let mut navigation = PartitionNavigation::default();
-        navigation.bind_stream(1);
+        navigation.bind_stream(1).unwrap();
         navigation.rejected.insert("tile".into());
         navigation.route_cache.push_front(RouteCacheEntry {
             start_tile: "a".into(),
@@ -822,10 +955,10 @@ mod tests {
             points: vec![DVec3::ZERO],
         });
         navigation.link_adjacency = Some(HashMap::new());
-        navigation.bind_stream(1);
+        navigation.bind_stream(1).unwrap();
         assert!(navigation.rejected.contains("tile"));
         assert_eq!(navigation.route_cache.len(), 1);
-        navigation.bind_stream(2);
+        navigation.bind_stream(2).unwrap();
         assert!(navigation.rejected.is_empty());
         assert!(navigation.route_cache.is_empty());
         assert!(navigation.link_adjacency.is_none());

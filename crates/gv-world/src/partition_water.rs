@@ -12,6 +12,13 @@ use std::sync::OnceLock;
 const MAGIC: &[u8; 4] = b"GWF1";
 const MAX_CELLS: usize = 1_000_000;
 
+fn try_clone_asset_name(name: &str) -> Option<String> {
+    let mut copy = String::new();
+    copy.try_reserve_exact(name.len()).ok()?;
+    copy.push_str(name);
+    Some(copy)
+}
+
 pub struct WaterTile {
     pub corner: DVec2,
     pub flow: WaterFlow,
@@ -213,17 +220,31 @@ impl PartitionWater {
 
     /// Release nonresident tiles immediately and decode at most `budget` assets.
     pub fn sync(&mut self, stream: &PartitionStream, budget: usize) -> WaterChanges {
-        let resident: HashSet<_> = stream.assets().map(|(name, _)| name).collect();
+        let asset_count = stream.assets().count();
+        let mut resident = HashSet::new();
+        if resident.try_reserve(asset_count).is_err() {
+            return WaterChanges::default();
+        }
+        resident.extend(stream.assets().map(|(name, _)| name));
         let mut changes = WaterChanges::default();
-        self.active.retain(|name, _| {
-            if resident.contains(name.as_str()) {
-                true
-            } else {
-                changes.released.push(name.clone());
-                false
-            }
-        });
-        self.rejected.retain(|name| resident.contains(name.as_str()));
+        let mut removed = Vec::new();
+        if removed.try_reserve_exact(self.active.len()).is_err() {
+            return changes;
+        }
+        for name in self.active.keys().filter(|name| !resident.contains(name.as_str())) {
+            let Some(copy) = try_clone_asset_name(name) else { return changes };
+            removed.push(copy);
+        }
+        let candidate_capacity = budget.min(asset_count);
+        let mut staged = Vec::new();
+        if staged.try_reserve_exact(candidate_capacity).is_err()
+            || changes.released.try_reserve_exact(removed.len()).is_err()
+            || changes.activated.try_reserve(candidate_capacity).is_err()
+            || changes.rejected.try_reserve(candidate_capacity).is_err()
+            || self.rejected.try_reserve(candidate_capacity).is_err()
+        {
+            return changes;
+        }
         let mut attempts = 0;
         for (name, bytes) in stream.assets() {
             if attempts >= budget {
@@ -233,14 +254,24 @@ impl PartitionWater {
                 continue;
             }
             attempts += 1;
-            if let Some(tile) = decode(bytes) {
-                self.active.insert(name.to_owned(), tile);
-                changes.activated.push(name.to_owned());
+            let Some(key) = try_clone_asset_name(name) else { return changes };
+            let Some(report_name) = try_clone_asset_name(name) else { return changes };
+            staged.push((key, report_name, decode(bytes)));
+        }
+        for name in removed {
+            self.active.remove(&name);
+            changes.released.push(name);
+        }
+        for (key, report_name, tile) in staged {
+            if let Some(tile) = tile {
+                self.active.insert(key, tile);
+                changes.activated.push(report_name);
             } else {
-                self.rejected.insert(name.to_owned());
-                changes.rejected.push(name.to_owned());
+                self.rejected.insert(key);
+                changes.rejected.push(report_name);
             }
         }
+        self.rejected.retain(|name| resident.contains(name.as_str()));
         for name in &changes.released {
             self.pending_meshes.remove(name);
         }
@@ -321,33 +352,46 @@ impl PartitionWater {
         if !seconds.is_finite() || !rate.is_finite() || seconds < 0. || rate < 0. || !(0. ..=0.25).contains(&alpha) {
             return None;
         }
-        let names: Vec<_> = if let Some(cursor) = &self.tick_cursor {
-            self.active
-                .range((Excluded(cursor.clone()), Unbounded))
-                .chain(self.active.range((Unbounded, Included(cursor.clone()))))
-                .take(max_tiles)
-                .map(|(name, _)| name.clone())
-                .collect()
+        let count = max_tiles.min(self.active.len());
+        let mut names = Vec::new();
+        names.try_reserve_exact(count).ok()?;
+        if let Some(cursor) = &self.tick_cursor {
+            names.extend(
+                self.active
+                    .range::<str, _>((Excluded(cursor.as_str()), Unbounded))
+                    .chain(self.active.range::<str, _>((Unbounded, Included(cursor.as_str()))))
+                    .take(count)
+                    .map(|(name, _)| name.as_str()),
+            );
         } else {
-            self.active.keys().take(max_tiles).cloned().collect()
-        };
-        let mut report = WaterTick::default();
+            names.extend(self.active.keys().take(count).map(String::as_str));
+        }
+        let mut selected = Vec::new();
+        selected.try_reserve_exact(count).ok()?;
         for name in names {
+            selected.push((try_clone_asset_name(name)?, try_clone_asset_name(name)?, try_clone_asset_name(name)?));
+        }
+        let mut report = WaterTick::default();
+        report.stepped.try_reserve_exact(count).ok()?;
+        report.failed.try_reserve_exact(count).ok()?;
+        report.changed.try_reserve_exact(count).ok()?;
+        report.deferred.try_reserve_exact(count).ok()?;
+        for (name, cursor, changed_name) in selected {
             let size = self.active[&name].flow.grid_size();
             let cells = (size.x as usize).checked_mul(size.y as usize)?;
             if cells > max_cells.saturating_sub(report.processed_cells) {
                 if cells > max_cells {
-                    self.tick_cursor = Some(name.clone());
+                    self.tick_cursor = Some(cursor);
                     report.deferred.push(name);
                     continue;
                 }
                 report.deferred.push(name);
                 break;
             }
-            self.tick_cursor = Some(name.clone());
+            self.tick_cursor = Some(cursor);
             if let Some(stats) = self.step_with_stats(&name, seconds, rate) {
                 if stats.changed_cells > 0 {
-                    report.changed.push(name.clone());
+                    report.changed.push(changed_name);
                     report.changed_cells = report.changed_cells.saturating_add(stats.changed_cells);
                     report.max_depth_change = report.max_depth_change.max(stats.max_depth_change);
                     report.redistributed_volume += stats.redistributed_volume;
@@ -430,28 +474,27 @@ impl PartitionWater {
         if !position.is_finite() || !min_depth.is_finite() || min_depth < 0. {
             return None;
         }
-        let index = self.surface_index.get_or_init(|| {
-            let mut bounds: Vec<_> = self
-                .active
-                .iter()
-                .map(|(name, tile)| {
-                    let size = tile.flow.grid_size().as_dvec2();
-                    SurfaceBounds {
-                        name: name.clone(),
-                        min: tile.corner,
-                        max: tile.corner + size * tile.flow.cell_meters(),
-                        prefix_max_x: f64::NEG_INFINITY,
-                    }
-                })
-                .collect();
+        if self.surface_index.get().is_none() {
+            let mut bounds = Vec::new();
+            bounds.try_reserve_exact(self.active.len()).ok()?;
+            for (name, tile) in &self.active {
+                let size = tile.flow.grid_size().as_dvec2();
+                bounds.push(SurfaceBounds {
+                    name: try_clone_asset_name(name)?,
+                    min: tile.corner,
+                    max: tile.corner + size * tile.flow.cell_meters(),
+                    prefix_max_x: f64::NEG_INFINITY,
+                });
+            }
             bounds.sort_by(|a, b| a.min.x.total_cmp(&b.min.x).then(a.name.cmp(&b.name)));
             let mut maximum = f64::NEG_INFINITY;
             for bound in &mut bounds {
                 maximum = maximum.max(bound.max.x);
                 bound.prefix_max_x = maximum;
             }
-            bounds
-        });
+            let _ = self.surface_index.set(bounds);
+        }
+        let index = self.surface_index.get()?;
         let mut end = index.partition_point(|bound| bound.min.x <= position.x);
         let mut best: Option<(&str, gv_terrain::water_flow::WaterSample)> = None;
         while end > 0 {
@@ -486,8 +529,8 @@ impl PartitionWater {
         if !min_depth.is_finite() || min_depth < 0. {
             return None;
         }
+        output.try_reserve(positions.len()).ok()?;
         output.clear();
-        output.reserve(positions.len());
         let mut count = 0;
         for &position in positions {
             let sample = self.surface_at_world(position, min_depth);
@@ -523,8 +566,8 @@ impl PartitionWater {
         if !min_depth.is_finite() || min_depth < 0. {
             return None;
         }
+        output.try_reserve(positions.len()).ok()?;
         output.clear();
-        output.reserve(positions.len());
         let mut wet = 0;
         for &position in positions {
             let depth = self.depth_at_terrain(terrain, position, min_depth);
@@ -558,7 +601,9 @@ impl PartitionWater {
         min_depth: f64,
     ) -> Option<gv_terrain::shore_field::ShoreField> {
         let mask = self.terrain_mask(region, 1., min_depth)?;
-        let wet: Vec<_> = mask.depths.iter().map(|&depth| depth > 0.).collect();
+        let mut wet = Vec::new();
+        wet.try_reserve_exact(mask.depths.len()).ok()?;
+        wet.extend(mask.depths.iter().map(|&depth| depth > 0.));
         gv_terrain::shore_field::ShoreField::build(region.resolution, &wet, 1., max_distance)
     }
 
@@ -678,17 +723,19 @@ impl PartitionWater {
         physics.apply_buoyancy(body, pontoons, config, |x, z| self.fluid_sample(origin, min_depth, x, z, &current))
     }
 
-    fn build_edges(&self) -> Vec<(String, String)> {
+    fn build_edges(&self) -> Option<Vec<(String, String)>> {
         let key = |p: DVec2| {
             let bits = |v: f64| if v == 0. { 0 } else { v.to_bits() };
             (bits(p.x), bits(p.y))
         };
         // Ambiguous corners cannot identify a unique neighbor.
         let mut corners = HashMap::new();
+        corners.try_reserve(self.active.len()).ok()?;
         for (name, tile) in &self.active {
             corners.entry(key(tile.corner)).and_modify(|v| *v = None).or_insert(Some(name.as_str()));
         }
         let mut edges = Vec::new();
+        edges.try_reserve_exact(self.active.len().checked_mul(2)?).ok()?;
         for (name, tile) in &self.active {
             if corners.get(&key(tile.corner)).is_some_and(Option::is_none) {
                 continue;
@@ -711,7 +758,7 @@ impl PartitionWater {
             }
         }
         edges.sort();
-        edges
+        Some(edges)
     }
 
     /// Exchange across up to `budget` aligned edges in deterministic round-robin
@@ -725,24 +772,39 @@ impl PartitionWater {
             return Some(WaterExchangeTick::default());
         }
         if self.edges.is_none() {
-            self.edges = Some(self.build_edges());
+            self.edges = Some(self.build_edges()?);
         }
         let edges = self.edges.as_ref()?;
         if edges.is_empty() {
             return Some(WaterExchangeTick::default());
         }
         let count = budget.min(edges.len());
-        let selected: Vec<_> = (0..count).map(|i| edges[(self.edge_cursor + i) % edges.len()].clone()).collect();
-        self.edge_cursor = (self.edge_cursor + count) % edges.len();
+        let mut selected = Vec::new();
+        selected.try_reserve_exact(count).ok()?;
+        let mut changed_names = Vec::new();
+        changed_names.try_reserve_exact(count.checked_mul(2)?).ok()?;
+        for i in 0..count {
+            let (a, b) = &edges[(self.edge_cursor + i) % edges.len()];
+            selected.push((try_clone_asset_name(a)?, try_clone_asset_name(b)?));
+            changed_names.push(try_clone_asset_name(a)?);
+            changed_names.push(try_clone_asset_name(b)?);
+        }
         let mut report = WaterExchangeTick::default();
-        let mut changed = std::collections::BTreeSet::new();
-        for (a, b) in selected {
+        report.exchanged.try_reserve_exact(count).ok()?;
+        report.failed.try_reserve_exact(count).ok()?;
+        report.changed.try_reserve_exact(count.checked_mul(2)?).ok()?;
+        self.edge_cursor = (self.edge_cursor + count) % edges.len();
+        for (index, (a, b)) in selected.into_iter().enumerate() {
             if let Some((stats, negative_is_a)) = self.exchange_with_stats(&a, &b, seconds, rate) {
                 if stats.changed_a {
-                    changed.insert(if negative_is_a { a.clone() } else { b.clone() });
+                    let name =
+                        if negative_is_a { &mut changed_names[index * 2] } else { &mut changed_names[index * 2 + 1] };
+                    report.changed.push(std::mem::take(name));
                 }
                 if stats.changed_b {
-                    changed.insert(if negative_is_a { b.clone() } else { a.clone() });
+                    let name =
+                        if negative_is_a { &mut changed_names[index * 2 + 1] } else { &mut changed_names[index * 2] };
+                    report.changed.push(std::mem::take(name));
                 }
                 report.transferred_volume += stats.transferred_volume;
                 report.exchanged.push((a, b));
@@ -750,7 +812,8 @@ impl PartitionWater {
                 report.failed.push((a, b));
             }
         }
-        report.changed = changed.into_iter().collect();
+        report.changed.sort_unstable();
+        report.changed.dedup();
         Some(report)
     }
 

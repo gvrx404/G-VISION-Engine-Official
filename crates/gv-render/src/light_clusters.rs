@@ -61,6 +61,7 @@ pub enum ClusterError {
     InvalidCamera,
     InvalidLight,
     CapacityExceeded,
+    AllocationFailed,
 }
 
 #[derive(Debug, Default)]
@@ -81,7 +82,24 @@ pub struct ClusterWorkspace {
     cursors: Vec<u32>,
 }
 
+impl ClusterWorkspace {
+    /// Retained CPU capacity used by repeated cluster rebuilds.
+    pub fn capacity_bytes(&self) -> u64 {
+        (self.ranges.capacity() as u64)
+            .saturating_mul(std::mem::size_of::<(u32, [u32; 3], [u32; 3])>() as u64)
+            .saturating_add((self.counts.capacity() as u64).saturating_mul(std::mem::size_of::<u32>() as u64))
+            .saturating_add((self.cursors.capacity() as u64).saturating_mul(std::mem::size_of::<u32>() as u64))
+    }
+}
+
 impl LightClusters {
+    /// Retained CPU capacity for packed cluster assignment data.
+    pub fn capacity_bytes(&self) -> u64 {
+        (self.offsets.capacity() as u64)
+            .saturating_mul(std::mem::size_of::<u32>() as u64)
+            .saturating_add((self.light_indices.capacity() as u64).saturating_mul(std::mem::size_of::<u32>() as u64))
+    }
+
     /// Return the light indices for a framebuffer sample. The supplied
     /// configuration must match the one used to build this grid.
     pub fn lights_at(&self, config: ClusterConfig, pixel: [u32; 2], depth: f32) -> Option<&[u32]> {
@@ -181,6 +199,10 @@ impl LightClusters {
         let ClusterWorkspace { ranges, counts, cursors } = workspace;
         ranges.clear();
         counts.clear();
+        cursors.clear();
+        ranges.try_reserve(lights.len()).map_err(|_| ClusterError::AllocationFailed)?;
+        counts.try_reserve(count).map_err(|_| ClusterError::AllocationFailed)?;
+        cursors.try_reserve(count).map_err(|_| ClusterError::AllocationFailed)?;
         counts.resize(count, 0);
         let mut links = 0usize;
         for (id, light) in lights.iter().enumerate() {
@@ -243,6 +265,13 @@ impl LightClusters {
             }
             ranges.push((id as u32, start, end));
         }
+        let offset_count = count.checked_add(1).ok_or(ClusterError::CapacityExceeded)?;
+        self.offsets
+            .try_reserve(offset_count.saturating_sub(self.offsets.len()))
+            .map_err(|_| ClusterError::AllocationFailed)?;
+        self.light_indices
+            .try_reserve(links.saturating_sub(self.light_indices.len()))
+            .map_err(|_| ClusterError::AllocationFailed)?;
         let offsets = &mut self.offsets;
         offsets.clear();
         offsets.push(0u32);
