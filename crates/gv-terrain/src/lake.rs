@@ -107,7 +107,9 @@ impl Lake {
         }
         let n = self.boundary.len();
         let area: f64 = (0..n).map(|i| cross(self.boundary[0], self.boundary[i], self.boundary[(i + 1) % n])).sum();
-        let mut ring: Vec<usize> = (0..n).collect();
+        let mut ring = Vec::new();
+        ring.try_reserve_exact(n).ok()?;
+        ring.extend(0..n);
         if area < 0. {
             ring.reverse();
         }
@@ -129,7 +131,8 @@ impl Lake {
                 None => break,
             }
         }
-        let mut indices = Vec::with_capacity((n - 2) * 3);
+        let mut indices = Vec::new();
+        indices.try_reserve_exact((n - 2).checked_mul(3)?).ok()?;
         while ring.len() > 3 {
             let mut ear = None;
             for i in 0..ring.len() {
@@ -156,8 +159,10 @@ impl Lake {
             return None;
         }
         indices.extend([ring[0] as u32, ring[2] as u32, ring[1] as u32]);
-        let mut positions = Vec::with_capacity(n);
-        let mut normals = Vec::with_capacity(n);
+        let mut positions = Vec::new();
+        positions.try_reserve_exact(n).ok()?;
+        let mut normals = Vec::new();
+        normals.try_reserve_exact(n).ok()?;
         for &p in &self.boundary {
             let sample = self.surface.sample(p, seconds)?;
             let position = (DVec3::new(p.x, sample.height, p.y) - origin).as_vec3();
@@ -181,7 +186,12 @@ impl Lake {
         }
         for _ in 0..levels {
             let mut edges = std::collections::HashMap::new();
-            let mut indices = Vec::with_capacity(mesh.indices.len() * 4);
+            let next_index_count = mesh.indices.len().checked_mul(4)?;
+            if next_index_count > 786_432 {
+                return None;
+            }
+            let mut indices = Vec::new();
+            indices.try_reserve_exact(next_index_count).ok()?;
             for tri in mesh.indices.as_chunks::<3>().0 {
                 let [a, b, c] = *tri;
                 let mut midpoint = |a: u32, b: u32| -> Option<u32> {
@@ -198,6 +208,9 @@ impl Lake {
                         return None;
                     }
                     let index = u32::try_from(mesh.positions.len()).ok()?;
+                    mesh.positions.try_reserve(1).ok()?;
+                    mesh.normals.try_reserve(1).ok()?;
+                    edges.try_reserve(1).ok()?;
                     mesh.positions.push(pos.to_array());
                     mesh.normals.push(sample.normal.as_vec3().to_array());
                     edges.insert(key, index);

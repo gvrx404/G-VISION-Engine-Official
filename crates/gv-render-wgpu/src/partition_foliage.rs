@@ -59,17 +59,18 @@ fn convert(mesh: &Mesh) -> Option<(Vec<InstanceVertex>, Vec<u32>)> {
     }) {
         return None;
     }
-    let vertices = mesh
-        .vertices
-        .iter()
-        .map(|v| InstanceVertex {
-            position: v.position.to_array(),
-            normal: v.normal.to_array(),
-            color: [v.color.x, v.color.y, v.color.z, 1.],
-            uv: v.uv.to_array(),
-        })
-        .collect();
-    Some((vertices, mesh.indices.clone()))
+    let mut vertices = Vec::new();
+    vertices.try_reserve_exact(mesh.vertices.len()).ok()?;
+    vertices.extend(mesh.vertices.iter().map(|v| InstanceVertex {
+        position: v.position.to_array(),
+        normal: v.normal.to_array(),
+        color: [v.color.x, v.color.y, v.color.z, 1.],
+        uv: v.uv.to_array(),
+    }));
+    let mut indices = Vec::new();
+    indices.try_reserve_exact(mesh.indices.len()).ok()?;
+    indices.extend_from_slice(&mesh.indices);
+    Some((vertices, indices))
 }
 
 fn instance(t: &Transform) -> Option<MeshInstance> {
@@ -140,17 +141,29 @@ impl PartitionFoliage {
         let matrices = self.hierarchy.update(world).ok_or(GpuError::Frame("invalid ECS hierarchy"))?;
         let mut result = FoliageUpdate::default();
         let mut groups: BTreeMap<String, Vec<MeshInstance>> = BTreeMap::new();
-        let mut entities: Vec<_> = world.pairs::<Transform, MeshAsset>().collect();
+        let mut entities = Vec::new();
+        for pair in world.pairs::<Transform, MeshAsset>() {
+            entities.try_reserve(1).map_err(|_| GpuError::Frame("unable to allocate foliage entity list"))?;
+            entities.push(pair);
+        }
         entities.sort_unstable_by_key(|(e, _, _)| e.0);
         let mut unsupported = HashSet::new();
         for (entity, _, asset) in entities {
             let Some(bytes) = stream.asset(&asset.0) else {
+                result
+                    .pending
+                    .try_reserve(1)
+                    .map_err(|_| GpuError::Frame("unable to allocate foliage pending list"))?;
                 result.pending.push(entity);
                 continue;
             };
             let Some(placement) =
                 matrices.get(&entity).copied().and_then(gv_ecs::hierarchy::positive_trs).as_ref().and_then(instance)
             else {
+                result
+                    .fallback
+                    .try_reserve(1)
+                    .map_err(|_| GpuError::Frame("unable to allocate foliage fallback list"))?;
                 result.fallback.push(entity);
                 continue;
             };
@@ -165,15 +178,33 @@ impl PartitionFoliage {
                 if let Some((vertices, indices)) = mesh.as_ref().and_then(convert) {
                     let mesh = InstancedMesh::new(gpu, &vertices, &indices, 1, self.color_format, self.depth_format)?;
                     self.batches
+                        .try_reserve(1)
+                        .map_err(|_| GpuError::Frame("unable to allocate foliage batch table"))?;
+                    self.batches
                         .insert(asset.0.clone(), Batch { mesh, vertices, indices, instances: Vec::new(), capacity: 1 });
                 } else {
-                    unsupported.insert(asset.0.clone());
+                    if !unsupported.contains(&asset.0) {
+                        unsupported
+                            .try_reserve(1)
+                            .map_err(|_| GpuError::Frame("unable to allocate unsupported mesh set"))?;
+                        unsupported.insert(asset.0.clone());
+                    }
                 }
             }
             if unsupported.contains(&asset.0) {
+                result
+                    .fallback
+                    .try_reserve(1)
+                    .map_err(|_| GpuError::Frame("unable to allocate foliage fallback list"))?;
                 result.fallback.push(entity);
             } else {
-                groups.entry(asset.0.clone()).or_default().push(placement);
+                let placements = groups.entry(asset.0.clone()).or_default();
+                placements.try_reserve(1).map_err(|_| GpuError::Frame("unable to allocate foliage placements"))?;
+                placements.push(placement);
+                result
+                    .instanced
+                    .try_reserve(1)
+                    .map_err(|_| GpuError::Frame("unable to allocate foliage result set"))?;
                 result.instanced.insert(entity);
             }
         }

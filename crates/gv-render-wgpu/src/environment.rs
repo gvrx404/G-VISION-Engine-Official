@@ -4,6 +4,14 @@ use gv_render::environment::EnvironmentBake;
 use std::sync::OnceLock;
 use wgpu::*;
 
+fn pack_environment_pixels(pixels: &[[f32; 4]]) -> Result<Vec<u16>, GpuError> {
+    let count = pixels.len().checked_mul(4).ok_or(GpuError::Frame("environment upload size overflow"))?;
+    let mut packed = Vec::new();
+    packed.try_reserve_exact(count).map_err(|_| GpuError::Frame("unable to allocate environment upload data"))?;
+    packed.extend(pixels.iter().flatten().map(|&value| half::f16::from_f32(value).to_bits()));
+    Ok(packed)
+}
+
 pub(crate) struct EnvironmentLighting {
     _cube: Texture,
     cube: TextureView,
@@ -38,7 +46,7 @@ impl EnvironmentLighting {
         if let Some(b) = bake {
             for (level, pixels) in b.mips().iter().enumerate() {
                 let side = size >> level;
-                let packed: Vec<u16> = pixels.iter().flatten().map(|&v| half::f16::from_f32(v).to_bits()).collect();
+                let packed = pack_environment_pixels(pixels)?;
                 gpu.queue.write_texture(
                     TexelCopyTextureInfo {
                         texture: &cube,
@@ -157,7 +165,7 @@ impl LocalProbes {
         for (index, probe) in probes.iter().enumerate() {
             for (level, pixels) in probe.bake.mips().iter().enumerate() {
                 let side = size >> level;
-                let packed: Vec<u16> = pixels.iter().flatten().map(|&v| half::f16::from_f32(v).to_bits()).collect();
+                let packed = pack_environment_pixels(pixels)?;
                 gpu.queue.write_texture(
                     TexelCopyTextureInfo {
                         texture: &cube,

@@ -163,7 +163,9 @@ impl TerrainMeshCache {
         height: impl Fn(f64, f64) -> f64,
         material: impl Fn(DVec3, DVec3) -> TerrainMaterial,
     ) -> Option<(TerrainBatch, TerrainCacheStats)> {
-        let active: HashSet<_> = selected.iter().copied().collect();
+        let mut active = HashSet::new();
+        active.try_reserve(selected.len()).ok()?;
+        active.extend(selected.iter().copied());
         if active.len() != selected.len() || active.len() > self.capacity {
             return None;
         }
@@ -172,6 +174,8 @@ impl TerrainMeshCache {
         let mut stats = TerrainCacheStats::default();
         let mut generated = HashMap::new();
         let mut result = TerrainBatch { vertices: Vec::new(), indices: Vec::new(), tiles: Vec::new() };
+        generated.try_reserve(selected.len()).ok()?;
+        result.tiles.try_reserve_exact(selected.len()).ok()?;
         for &tile in selected {
             let mask = *masks.get(&tile)?;
             let batch = if let Some((batch, _, _)) = self.tiles.get(&tile).filter(|(_, _, m)| *m == mask) {
@@ -188,6 +192,8 @@ impl TerrainMeshCache {
             {
                 return None;
             }
+            result.vertices.try_reserve(batch.vertices.len()).ok()?;
+            result.indices.try_reserve(batch.indices.len()).ok()?;
             let base = result.vertices.len() as u32;
             let start = result.indices.len() as u32;
             result.vertices.extend_from_slice(&batch.vertices);
@@ -196,13 +202,14 @@ impl TerrainMeshCache {
         }
         let total =
             self.tiles.len().checked_add(generated.keys().filter(|tile| !self.tiles.contains_key(tile)).count())?;
+        self.tiles.try_reserve(generated.len()).ok()?;
         if total > self.capacity {
-            let mut inactive: Vec<_> = self
-                .tiles
-                .iter()
-                .filter(|(tile, _)| !active.contains(tile))
-                .map(|(&tile, (_, last, _))| (*last, tile))
-                .collect();
+            let mut inactive = Vec::new();
+            let inactive_count = self.tiles.keys().filter(|tile| !active.contains(tile)).count();
+            inactive.try_reserve_exact(inactive_count).ok()?;
+            inactive.extend(
+                self.tiles.iter().filter(|(tile, _)| !active.contains(tile)).map(|(&tile, (_, last, _))| (*last, tile)),
+            );
             inactive.sort_unstable_by_key(|(last, tile)| (*last, tile.level, tile.z, tile.x));
             for (_, tile) in inactive.into_iter().take(total - self.capacity) {
                 self.tiles.remove(&tile);
@@ -234,7 +241,10 @@ impl TerrainBatch {
             return Err(GpuError::Frame("invalid virtual terrain bounds"));
         }
         let offset = glam::DVec2::new(origin.x, origin.z) - min;
-        let mut coordinates = Vec::with_capacity(self.vertices.len());
+        let mut coordinates = Vec::new();
+        coordinates
+            .try_reserve_exact(self.vertices.len())
+            .map_err(|_| GpuError::Frame("virtual terrain coordinate allocation failed"))?;
         for vertex in &self.vertices {
             let uv = (offset + glam::DVec2::new(f64::from(vertex.position[0]), f64::from(vertex.position[2]))) / extent;
             let uv = uv.as_vec2();
@@ -270,6 +280,7 @@ impl TerrainBatch {
             if let Some(last) = spans.last_mut().filter(|r| index <= r.end.saturating_add(max_gap)) {
                 last.end = index + 1;
             } else {
+                spans.try_reserve(1).ok()?;
                 spans.push(index..index + 1);
             }
         }
@@ -299,10 +310,17 @@ impl TerrainBatch {
         max_gap: usize,
     ) -> Result<Option<TerrainUploadStats>, GpuError> {
         let Some(spans) = self.changed_vertex_spans_with_gap(previous, max_gap) else { return Ok(None) };
-        let vertices = spans.iter().map(|r| r.len()).sum::<usize>();
-        let stats =
-            TerrainUploadStats { spans: spans.len(), vertices, bytes: vertices * std::mem::size_of::<MeshVertex>() };
-        let updates: Vec<_> = spans.into_iter().map(|span| (span.start, &self.vertices[span])).collect();
+        let vertices = spans
+            .iter()
+            .try_fold(0usize, |total, range| total.checked_add(range.len()))
+            .ok_or(GpuError::Frame("terrain upload size overflow"))?;
+        let bytes = vertices
+            .checked_mul(std::mem::size_of::<MeshVertex>())
+            .ok_or(GpuError::Frame("terrain upload size overflow"))?;
+        let stats = TerrainUploadStats { spans: spans.len(), vertices, bytes };
+        let mut updates = Vec::new();
+        updates.try_reserve_exact(spans.len()).map_err(|_| GpuError::Frame("terrain upload allocation failed"))?;
+        updates.extend(spans.into_iter().map(|span| (span.start, &self.vertices[span])));
         renderer.update_mesh_vertex_ranges(&updates)?;
         Ok(Some(stats))
     }
@@ -316,7 +334,9 @@ impl TerrainBatch {
         material: impl Fn(DVec3, DVec3) -> TerrainMaterial,
     ) -> Option<Self> {
         let masks = quadtree::coarse_edges(tiles, options.config.max_level)?;
-        let selected: Vec<_> = tiles.iter().map(|&tile| (tile, masks[&tile])).collect();
+        let mut selected = Vec::new();
+        selected.try_reserve_exact(tiles.len()).ok()?;
+        selected.extend(tiles.iter().map(|&tile| (tile, masks[&tile])));
         Self::build_masked(options, &selected, height, material)
     }
 

@@ -158,6 +158,7 @@ fn changed_ranges(current: &[MeshVertex], previous: &[MeshVertex]) -> Option<Vec
             if let Some(last) = ranges.last_mut().filter(|r| i <= r.end.saturating_add(32)) {
                 last.end = i + 1;
             } else {
+                ranges.try_reserve(1).ok()?;
                 ranges.push(i..i + 1);
             }
         }
@@ -178,6 +179,7 @@ fn changed_index_ranges(current: &[u32], previous: &[u32]) -> Option<Vec<std::op
         if let Some(last) = ranges.last_mut().filter(|r| start <= r.end.saturating_add(24)) {
             last.end = start + 3;
         } else {
+            ranges.try_reserve(1).ok()?;
             ranges.push(start..start + 3);
         }
     }
@@ -1274,18 +1276,34 @@ impl PartitionScene {
                 continue;
             }
             let old_vertices = &snapshot.vertices[span.vertices.clone()];
-            for range in changed_ranges(batch.vertices, old_vertices).expect("equal vertex counts") {
+            let Some(ranges) = changed_ranges(batch.vertices, old_vertices) else { return Ok(None) };
+            vertex_updates.try_reserve(ranges.len()).map_err(|_| GpuError::Frame("scene update allocation failed"))?;
+            for range in ranges {
                 vertex_updates.push((span.vertices.start + range.start, &batch.vertices[range]));
             }
             let index_fingerprint = batch.index_fingerprint();
             if index_fingerprint != span.index_fingerprint {
-                let indices: Vec<_> = batch.indices.iter().map(|i| i + span.vertices.start as u32).collect();
-                for range in changed_index_ranges(&indices, &snapshot.indices[span.indices.clone()])
-                    .expect("equal triangle counts")
-                {
-                    index_updates.push((span.indices.start + range.start, indices[range].to_vec()));
+                let mut indices = Vec::new();
+                indices
+                    .try_reserve_exact(batch.indices.len())
+                    .map_err(|_| GpuError::Frame("scene update allocation failed"))?;
+                indices.extend(batch.indices.iter().map(|i| i + span.vertices.start as u32));
+                let Some(ranges) = changed_index_ranges(&indices, &snapshot.indices[span.indices.clone()]) else {
+                    return Ok(None);
+                };
+                index_updates
+                    .try_reserve(ranges.len())
+                    .map_err(|_| GpuError::Frame("scene update allocation failed"))?;
+                for range in ranges {
+                    let mut update = Vec::new();
+                    update
+                        .try_reserve_exact(range.len())
+                        .map_err(|_| GpuError::Frame("scene update allocation failed"))?;
+                    update.extend_from_slice(&indices[range.clone()]);
+                    index_updates.push((span.indices.start + range.start, update));
                 }
             }
+            changed.try_reserve(1).map_err(|_| GpuError::Frame("scene update allocation failed"))?;
             changed.push((batch_index, fingerprint, index_fingerprint));
         }
         let vertex_update = !vertex_updates.is_empty();
@@ -1293,7 +1311,11 @@ impl PartitionScene {
         let partial_upload_bytes =
             vertex_updates.iter().map(|(_, vertices)| std::mem::size_of_val(*vertices)).sum::<usize>()
                 + index_updates.iter().map(|(_, indices)| std::mem::size_of_val(indices.as_slice())).sum::<usize>();
-        let updates: Vec<_> = index_updates.iter().map(|(start, indices)| (*start, indices.as_slice())).collect();
+        let mut updates = Vec::new();
+        updates
+            .try_reserve_exact(index_updates.len())
+            .map_err(|_| GpuError::Frame("scene update allocation failed"))?;
+        updates.extend(index_updates.iter().map(|(start, indices)| (*start, indices.as_slice())));
         renderer.update_mesh_index_ranges(&updates)?;
         renderer.update_mesh_vertex_ranges(&vertex_updates)?;
         let snapshot = self.batch_snapshot.as_mut().unwrap();
@@ -1724,9 +1746,12 @@ impl PartitionScene {
                 .ok_or(GpuError::Frame("streamed mesh draw batch exceeds renderer limits"))?;
         }
         renderer.validate_mesh_buffer_sizes(vertex_capacity, index_capacity)?;
-        let mut vertices = Vec::with_capacity(vertex_capacity);
-        let mut indices = Vec::with_capacity(index_capacity);
-        let mut draws: Vec<MeshDraw> = Vec::with_capacity(draw_capacity);
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        let mut draws: Vec<MeshDraw> = Vec::new();
+        vertices.try_reserve_exact(vertex_capacity).map_err(|_| GpuError::Frame("streamed mesh allocation failed"))?;
+        indices.try_reserve_exact(index_capacity).map_err(|_| GpuError::Frame("streamed mesh allocation failed"))?;
+        draws.try_reserve_exact(draw_capacity).map_err(|_| GpuError::Frame("streamed mesh allocation failed"))?;
         for (entity, transform, name, _) in &instances {
             let key = name.as_ref();
             if stream.asset(key).is_none() {
@@ -1762,7 +1787,10 @@ impl PartitionScene {
                 entry.last_used = self.instance_clock;
                 vertices.extend_from_slice(&entry.vertices);
             } else {
-                let mut transformed = Vec::with_capacity(mesh.vertices.len());
+                let mut transformed = Vec::new();
+                transformed
+                    .try_reserve_exact(mesh.vertices.len())
+                    .map_err(|_| GpuError::Frame("streamed mesh allocation failed"))?;
                 for v in &mesh.vertices {
                     let position = transform.translation + transform.rotation * (v.position * transform.scale);
                     let normal = (transform.rotation * (v.normal / transform.scale)).normalize_or_zero();
@@ -1985,15 +2013,29 @@ impl PartitionScene {
             partial_upload_bytes =
                 ranges.iter().map(|range| range.len() * std::mem::size_of::<MeshVertex>()).sum::<usize>()
                     + index_ranges.iter().map(|range| range.len() * std::mem::size_of::<u32>()).sum::<usize>();
-            let updates: Vec<_> = index_ranges.iter().map(|r| (r.start, &indices[r.clone()])).collect();
+            let mut updates = Vec::new();
+            updates
+                .try_reserve_exact(index_ranges.len())
+                .map_err(|_| GpuError::Frame("scene update allocation failed"))?;
+            updates.extend(index_ranges.iter().map(|r| (r.start, &indices[r.clone()])));
+            let mut vertex_ranges = Vec::new();
+            vertex_ranges
+                .try_reserve_exact(ranges.len())
+                .map_err(|_| GpuError::Frame("scene update allocation failed"))?;
+            vertex_ranges.extend(ranges.iter().map(|r| (r.start, &vertices[r.clone()])));
             renderer.update_mesh_index_ranges(&updates)?;
-            let updates: Vec<_> = ranges.iter().map(|r| (r.start, &vertices[r.clone()])).collect();
-            renderer.update_mesh_vertex_ranges(&updates)?;
+            renderer.update_mesh_vertex_ranges(&vertex_ranges)?;
             let snapshot = self.batch_snapshot.as_mut().unwrap();
             snapshot.vertices = vertices;
             snapshot.indices = indices;
         } else {
-            let draw_ranges = if track_batch { draws.iter().map(|d| d.indices.clone()).collect() } else { Vec::new() };
+            let mut draw_ranges = Vec::new();
+            if track_batch {
+                draw_ranges
+                    .try_reserve_exact(draws.len())
+                    .map_err(|_| GpuError::Frame("scene snapshot allocation failed"))?;
+                draw_ranges.extend(draws.iter().map(|draw| draw.indices.clone()));
+            }
             let prefix = self.batch_snapshot.as_ref().map_or(0, |old| {
                 old.vertices
                     .iter()

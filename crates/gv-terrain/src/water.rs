@@ -140,21 +140,24 @@ impl WaterMesh {
         if !origin.is_finite() {
             return None;
         }
-        self.positions
-            .iter()
-            .map(|p| {
-                let world = origin + glam::Vec3::from_array(*p).as_dvec3();
-                if !world.is_finite() {
-                    return None;
-                }
-                let depth = match ground(world.x, world.z) {
-                    Some(height) if height.is_finite() => (world.y - height).max(0.),
-                    Some(_) => return None,
-                    None => 0.,
-                } as f32;
-                depth.is_finite().then_some(depth)
-            })
-            .collect()
+        let mut depths = Vec::new();
+        depths.try_reserve_exact(self.positions.len()).ok()?;
+        for p in &self.positions {
+            let world = origin + glam::Vec3::from_array(*p).as_dvec3();
+            if !world.is_finite() {
+                return None;
+            }
+            let depth = match ground(world.x, world.z) {
+                Some(height) if height.is_finite() => (world.y - height).max(0.),
+                Some(_) => return None,
+                None => 0.,
+            } as f32;
+            if !depth.is_finite() {
+                return None;
+            }
+            depths.push(depth);
+        }
+        Some(depths)
     }
 }
 
@@ -279,10 +282,10 @@ impl WaterSurface {
             return None;
         }
         let count = ((nx + 1) * (nz + 1)) as usize;
+        output.positions.try_reserve(count.saturating_sub(output.positions.len())).ok()?;
+        output.normals.try_reserve(count.saturating_sub(output.normals.len())).ok()?;
         output.positions.clear();
         output.normals.clear();
-        output.positions.reserve(count);
-        output.normals.reserve(count);
         for z in 0..=nz {
             for x in 0..=nx {
                 let p = min + (max - min) * DVec2::new(f64::from(x) / f64::from(nx), f64::from(z) / f64::from(nz));
@@ -313,19 +316,21 @@ impl WaterSurface {
     ) -> Option<WaterMesh> {
         let mut vertices = WaterVertices::default();
         self.grid_vertices_with_ripples_into(min, max, cells, origin, seconds, Some(ripples), &mut vertices)?;
-        Some(Self::mesh_from_vertices(vertices, cells))
+        Self::mesh_from_vertices(vertices, cells)
     }
 
     /// Build an origin-relative grid over a world-space rectangle.
     pub fn grid(&self, min: DVec2, max: DVec2, cells: [u32; 2], origin: DVec3, seconds: f64) -> Option<WaterMesh> {
         let WaterVertices { positions, normals } = self.grid_vertices(min, max, cells, origin, seconds)?;
-        Some(Self::mesh_from_vertices(WaterVertices { positions, normals }, cells))
+        Self::mesh_from_vertices(WaterVertices { positions, normals }, cells)
     }
 
-    fn mesh_from_vertices(vertices: WaterVertices, cells: [u32; 2]) -> WaterMesh {
+    fn mesh_from_vertices(vertices: WaterVertices, cells: [u32; 2]) -> Option<WaterMesh> {
         let WaterVertices { positions, normals } = vertices;
         let [nx, nz] = cells;
-        let mut indices = Vec::with_capacity((6 * nx * nz) as usize);
+        let index_count = usize::try_from(nx).ok()?.checked_mul(usize::try_from(nz).ok()?)?.checked_mul(6)?;
+        let mut indices = Vec::new();
+        indices.try_reserve_exact(index_count).ok()?;
         for z in 0..nz {
             for x in 0..nx {
                 let a = z * (nx + 1) + x;
@@ -333,7 +338,7 @@ impl WaterSurface {
                 indices.extend([a, b, b + 1, a, b + 1, a + 1]);
             }
         }
-        WaterMesh { positions, normals, indices }
+        Some(WaterMesh { positions, normals, indices })
     }
 }
 

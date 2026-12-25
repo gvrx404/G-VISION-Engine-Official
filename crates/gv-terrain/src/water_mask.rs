@@ -22,8 +22,10 @@ pub fn build(
         return None;
     }
     let origin = DVec2::new(f64::from(region.id.0.x) * f64::from(w - 1), f64::from(region.id.0.y) * f64::from(h - 1));
-    let mut depths = Vec::with_capacity(count);
-    let mut coverage = Vec::with_capacity(count);
+    let mut depths = Vec::new();
+    depths.try_reserve_exact(count).ok()?;
+    let mut coverage = Vec::new();
+    coverage.try_reserve_exact(count).ok()?;
     for (i, &ground) in region.heights.iter().enumerate() {
         if !ground.is_finite() {
             return None;

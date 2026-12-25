@@ -44,9 +44,24 @@ impl MeshletDraw {
         {
             return None;
         }
+        let index_count = clusters
+            .iter()
+            .try_fold(0usize, |count, cluster| count.checked_add(cluster.triangles.len().checked_mul(3)?))?;
+        if index_count > u32::MAX as usize || positions.len() > u32::MAX as usize {
+            return None;
+        }
+        let limits = gpu.device.limits();
+        for bytes in [positions.len().checked_mul(16)?, clusters.len().checked_mul(8)?, index_count.checked_mul(4)?] {
+            if bytes as u64 > limits.max_storage_buffer_binding_size || bytes as u64 > limits.max_buffer_size {
+                return None;
+            }
+        }
         let mut metadata = Vec::<[u32; 2]>::new();
         let mut indices = Vec::<u32>::new();
         let mut bounds = Vec::new();
+        metadata.try_reserve_exact(clusters.len()).ok()?;
+        indices.try_reserve_exact(index_count).ok()?;
+        bounds.try_reserve_exact(clusters.len()).ok()?;
         let mut max_triangles = 0;
         for cluster in clusters {
             if cluster.triangles.is_empty() || !cluster.bounds.0.is_finite() || !cluster.bounds.1.is_finite() {
@@ -70,15 +85,11 @@ impl MeshletDraw {
             bounds.push(actual);
         }
         let vertices_per_draw = max_triangles.checked_mul(3)?;
-        let limits = gpu.device.limits();
-        for bytes in [positions.len().checked_mul(16)?, metadata.len().checked_mul(8)?, indices.len().checked_mul(4)?] {
-            if bytes as u64 > limits.max_storage_buffer_binding_size || bytes as u64 > limits.max_buffer_size {
-                return None;
-            }
-        }
         let culler = GpuFrustumCuller::new(&gpu.device, clusters.len() as u32).ok()?;
         culler.upload_bounds(&gpu.queue, &bounds).ok()?;
-        let positions: Vec<_> = positions.iter().map(|p| [p.x, p.y, p.z, 1.]).collect();
+        let mut packed_positions = Vec::new();
+        packed_positions.try_reserve_exact(positions.len()).ok()?;
+        packed_positions.extend(positions.iter().map(|p| [p.x, p.y, p.z, 1.]));
         let upload = |label, bytes: &[u8]| {
             gpu.device.create_buffer_init(&util::BufferInitDescriptor {
                 label: Some(label),
@@ -86,7 +97,7 @@ impl MeshletDraw {
                 usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             })
         };
-        let vertices = upload("meshlet positions", bytemuck::cast_slice(&positions));
+        let vertices = upload("meshlet positions", bytemuck::cast_slice(&packed_positions));
         let cluster_buffer = upload("meshlet metadata", bytemuck::cast_slice(&metadata));
         let triangles = upload("meshlet triangles", bytemuck::cast_slice(&indices));
         let camera = gpu.device.create_buffer(&BufferDescriptor {

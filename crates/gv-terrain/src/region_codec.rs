@@ -12,7 +12,10 @@ pub fn encode(region: &TerrainRegion) -> Option<Vec<u8>> {
     {
         return None;
     }
-    let mut bytes = b"GVT1".to_vec();
+    let length = 20usize.checked_add(count.checked_mul(9)?)?;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(length).ok()?;
+    bytes.extend_from_slice(b"GVT1");
     bytes.extend(region.id.0.x.to_le_bytes());
     bytes.extend(region.id.0.y.to_le_bytes());
     bytes.extend(region.resolution.x.to_le_bytes());
@@ -40,6 +43,8 @@ pub fn encode_compressed(region: &TerrainRegion) -> Option<Vec<u8>> {
 fn compress_raw(raw: &[u8]) -> Option<Vec<u8>> {
     let length = u32::try_from(raw.len()).ok()?;
     let mut out = Vec::new();
+    let capacity = 16usize.checked_add(raw.len())?.checked_add(raw.len() / 128)?.checked_add(2)?;
+    out.try_reserve_exact(capacity).ok()?;
     out.extend_from_slice(COMPRESSED_MAGIC);
     out.extend_from_slice(&length.to_le_bytes());
     out.extend_from_slice(&checksum(raw).to_le_bytes());
@@ -85,7 +90,8 @@ fn decompress(bytes: &[u8], max_samples: usize) -> Option<Vec<u8>> {
     if length < 20 || length > limit {
         return None;
     }
-    let mut raw = Vec::with_capacity(length);
+    let mut raw = Vec::new();
+    raw.try_reserve_exact(length).ok()?;
     let mut pos = 16;
     while pos < bytes.len() {
         let tag = *bytes.get(pos)?;
@@ -126,9 +132,12 @@ pub fn decode(bytes: &[u8], max_samples: usize) -> Option<TerrainRegion> {
     if w < 2 || h < 2 || count > max_samples || bytes.len() != 20usize.checked_add(count.checked_mul(9)?)? {
         return None;
     }
-    let mut heights = Vec::with_capacity(count);
-    let mut control = Vec::with_capacity(count);
-    let mut holes = Vec::with_capacity(count);
+    let mut heights = Vec::new();
+    heights.try_reserve_exact(count).ok()?;
+    let mut control = Vec::new();
+    control.try_reserve_exact(count).ok()?;
+    let mut holes = Vec::new();
+    holes.try_reserve_exact(count).ok()?;
     for sample in bytes[20..].as_chunks::<9>().0 {
         let height = f32::from_le_bytes(sample[..4].try_into().ok()?);
         if !height.is_finite() || sample[8] > 1 {

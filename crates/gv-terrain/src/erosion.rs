@@ -31,8 +31,12 @@ pub fn thermal(region: &TerrainRegion, config: Erosion) -> Option<Vec<f32>> {
     }
     let w = w as usize;
     let h = h as usize;
-    let mut heights: Vec<f64> = region.heights.iter().map(|&v| f64::from(v)).collect();
-    let mut delta = vec![0.; count];
+    let mut heights = Vec::new();
+    heights.try_reserve_exact(count).ok()?;
+    heights.extend(region.heights.iter().map(|&v| f64::from(v)));
+    let mut delta = Vec::new();
+    delta.try_reserve_exact(count).ok()?;
+    delta.resize(count, 0.);
     for _ in 0..config.iterations {
         delta.fill(0.);
         for z in 1..h.saturating_sub(1) {
@@ -60,7 +64,10 @@ pub fn thermal(region: &TerrainRegion, config: Erosion) -> Option<Vec<f32>> {
             }
         }
     }
-    Some(heights.into_iter().map(|v| v as f32).collect())
+    let mut output = Vec::new();
+    output.try_reserve_exact(count).ok()?;
+    output.extend(heights.into_iter().map(|v| v as f32));
+    Some(output)
 }
 
 #[cfg(test)]

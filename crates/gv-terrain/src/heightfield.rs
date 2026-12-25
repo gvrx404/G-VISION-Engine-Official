@@ -98,7 +98,8 @@ impl HeightField {
         if bytes.len().checked_sub(pos)? != count.checked_mul(width)? {
             return None;
         }
-        let mut heights = Vec::with_capacity(count);
+        let mut heights = Vec::new();
+        heights.try_reserve_exact(count).ok()?;
         for sample in bytes[pos..].chunks_exact(width) {
             let value =
                 if width == 1 { u32::from(sample[0]) } else { u32::from(u16::from_be_bytes([sample[0], sample[1]])) };
@@ -117,6 +118,8 @@ impl HeightField {
             return None;
         }
         let mut bytes = format!("P5\n{} {}\n65535\n", self.size.x, self.size.y).into_bytes();
+        let payload_bytes = self.heights.len().checked_mul(2)?;
+        bytes.try_reserve(payload_bytes).ok()?;
         let span = f64::from(range.max) - f64::from(range.min);
         for &height in &self.heights {
             let value = (((f64::from(height) - f64::from(range.min)) / span) * 65535.).round() as u16;

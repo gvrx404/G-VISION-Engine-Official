@@ -57,7 +57,13 @@ impl WaterFlow {
         {
             return None;
         }
-        Some(Self { size, cell_meters, ground, depth, outgoing: vec![0.; count], delta: vec![0.; count] })
+        let mut outgoing = Vec::new();
+        outgoing.try_reserve_exact(count).ok()?;
+        outgoing.resize(count, 0.);
+        let mut delta = Vec::new();
+        delta.try_reserve_exact(count).ok()?;
+        delta.resize(count, 0.);
+        Some(Self { size, cell_meters, ground, depth, outgoing, delta })
     }
 
     pub fn depths(&self) -> &[f64] {
@@ -149,7 +155,6 @@ impl WaterFlow {
         if count != matching {
             return None;
         }
-        let mut changes = Vec::with_capacity(count as usize);
         for n in 0..count as usize {
             let (a, b) = match axis {
                 FlowAxis::X => (n * self.size.x as usize + self.size.x as usize - 1, n * other.size.x as usize),
@@ -169,11 +174,18 @@ impl WaterFlow {
             {
                 return None;
             }
-            changes.push((a, b, da, db));
         }
         let mut stats = WaterExchangeStats::default();
         let mut transferred = 0.;
-        for (a, b, da, db) in changes {
+        for n in 0..count as usize {
+            let (a, b) = match axis {
+                FlowAxis::X => (n * self.size.x as usize + self.size.x as usize - 1, n * other.size.x as usize),
+                FlowAxis::Z => ((self.size.y as usize - 1) * self.size.x as usize + n, n),
+            };
+            let flow = ((self.ground[a] + self.depth[a]) - (other.ground[b] + other.depth[b])) * alpha;
+            let flow = flow.clamp(-other.depth[b], self.depth[a]);
+            let da = self.depth[a] - flow;
+            let db = other.depth[b] + flow;
             stats.changed_a |= self.depth[a] != da;
             stats.changed_b |= other.depth[b] != db;
             transferred += (self.depth[a] - da).abs();
@@ -199,15 +211,29 @@ impl WaterFlow {
         if !corner.is_finite() || !origin.is_finite() || !min_depth.is_finite() || min_depth < 0. {
             return None;
         }
+        let width = self.size.x as usize;
+        let height = self.size.y as usize;
+        let wet = |i: usize| self.depth[i] > min_depth;
+        let mut index_count = 0usize;
+        for z in 0..height - 1 {
+            for x in 0..width - 1 {
+                let a = z * width + x;
+                let b = a + width;
+                if [a, b, b + 1].into_iter().all(wet) {
+                    index_count = index_count.checked_add(3)?;
+                }
+                if [a, b + 1, a + 1].into_iter().all(wet) {
+                    index_count = index_count.checked_add(3)?;
+                }
+            }
+        }
+        mesh.positions.try_reserve(self.depth.len().saturating_sub(mesh.positions.len())).ok()?;
+        mesh.normals.try_reserve(self.depth.len().saturating_sub(mesh.normals.len())).ok()?;
+        mesh.indices.try_reserve(index_count.saturating_sub(mesh.indices.len())).ok()?;
         mesh.positions.clear();
         mesh.normals.clear();
         mesh.indices.clear();
-        mesh.positions.reserve(self.depth.len());
-        mesh.normals.reserve(self.depth.len());
-        let width = self.size.x as usize;
-        let height = self.size.y as usize;
         let surface = |i: usize| self.ground[i] + self.depth[i];
-        let wet = |i: usize| self.depth[i] > min_depth;
         let result = (|| {
             for z in 0..height {
                 for x in 0..width {

@@ -34,10 +34,10 @@ impl ShoreField {
         {
             return None;
         }
-        fn transform(input: &[f64], output: &mut [f64]) {
+        fn transform(input: &[f64], output: &mut [f64], sites: &mut Vec<usize>, boundaries: &mut Vec<f64>) {
             let n = input.len();
-            let mut sites = Vec::<usize>::with_capacity(n);
-            let mut boundaries = Vec::<f64>::with_capacity(n);
+            sites.clear();
+            boundaries.clear();
             for q in 0..n {
                 if !input[q].is_finite() {
                     continue;
@@ -71,43 +71,48 @@ impl ShoreField {
                 *out = d * d + input[sites[site]];
             }
         }
-        let distances = |feature: bool| {
-            let mut grid = vec![f64::INFINITY; count];
-            let mut input = vec![0.; (w.max(h)) as usize];
-            let mut output = input.clone();
+        let line_len = w.max(h) as usize;
+        let mut sites = Vec::new();
+        sites.try_reserve_exact(line_len).ok()?;
+        let mut boundaries = Vec::new();
+        boundaries.try_reserve_exact(line_len).ok()?;
+        let mut distances = |feature: bool| -> Option<Vec<f64>> {
+            let mut grid = Vec::new();
+            grid.try_reserve_exact(count).ok()?;
+            grid.resize(count, f64::INFINITY);
+            let mut input = Vec::new();
+            input.try_reserve_exact(line_len).ok()?;
+            input.resize(line_len, 0.);
+            let mut output = Vec::new();
+            output.try_reserve_exact(line_len).ok()?;
+            output.resize(line_len, 0.);
             for z in 0..h as usize {
                 for x in 0..w as usize {
                     input[x] = if wet[z * w as usize + x] == feature { 0. } else { f64::INFINITY };
                 }
-                transform(&input[..w as usize], &mut output[..w as usize]);
+                transform(&input[..w as usize], &mut output[..w as usize], &mut sites, &mut boundaries);
                 grid[z * w as usize..(z + 1) * w as usize].copy_from_slice(&output[..w as usize]);
             }
             for x in 0..w as usize {
                 for z in 0..h as usize {
                     input[z] = grid[z * w as usize + x];
                 }
-                transform(&input[..h as usize], &mut output[..h as usize]);
+                transform(&input[..h as usize], &mut output[..h as usize], &mut sites, &mut boundaries);
                 for z in 0..h as usize {
                     grid[z * w as usize + x] = output[z];
                 }
             }
-            grid
+            Some(grid)
         };
-        let to_wet = distances(true);
-        let to_dry = distances(false);
-        let distance = wet
-            .iter()
-            .enumerate()
-            .map(|(i, &is_wet)| {
-                let squared = if is_wet { to_dry[i] } else { to_wet[i] };
-                let d = (squared.sqrt() * spacing).min(max_distance) as f32;
-                if is_wet {
-                    d
-                } else {
-                    -d
-                }
-            })
-            .collect();
+        let to_wet = distances(true)?;
+        let to_dry = distances(false)?;
+        let mut distance = Vec::new();
+        distance.try_reserve_exact(count).ok()?;
+        for (i, &is_wet) in wet.iter().enumerate() {
+            let squared = if is_wet { to_dry[i] } else { to_wet[i] };
+            let d = (squared.sqrt() * spacing).min(max_distance) as f32;
+            distance.push(if is_wet { d } else { -d });
+        }
         Some(Self { size, distance })
     }
 
@@ -120,7 +125,9 @@ impl ShoreField {
         if size.min_element() == 0 || end_x > self.size.x || end_z > self.size.y || self.distance.len() != count {
             return None;
         }
-        let mut distance = Vec::with_capacity((size.x as usize).checked_mul(size.y as usize)?);
+        let crop_count = (size.x as usize).checked_mul(size.y as usize)?;
+        let mut distance = Vec::new();
+        distance.try_reserve_exact(crop_count).ok()?;
         for z in min.y..end_z {
             let start = z as usize * self.size.x as usize + min.x as usize;
             distance.extend_from_slice(&self.distance[start..start + size.x as usize]);
@@ -168,17 +175,17 @@ impl ShoreField {
         if !mesh_origin.is_finite() || !field_origin.is_finite() || !spacing.is_finite() || spacing <= 0. {
             return None;
         }
-        mesh.positions
-            .iter()
-            .map(|p| {
-                let world = mesh_origin + glam::Vec3::from_array(*p).as_dvec3();
-                if !world.is_finite() {
-                    return None;
-                }
-                let grid = (glam::DVec2::new(world.x, world.z) - field_origin) / spacing;
-                self.foam_at(grid.x, grid.y, width)
-            })
-            .collect()
+        let mut foam = Vec::new();
+        foam.try_reserve_exact(mesh.positions.len()).ok()?;
+        for p in &mesh.positions {
+            let world = mesh_origin + glam::Vec3::from_array(*p).as_dvec3();
+            if !world.is_finite() {
+                return None;
+            }
+            let grid = (glam::DVec2::new(world.x, world.z) - field_origin) / spacing;
+            foam.push(self.foam_at(grid.x, grid.y, width)?);
+        }
+        Some(foam)
     }
 
     /// Wet-side foam strength, fading to zero at the requested width.
@@ -186,18 +193,16 @@ impl ShoreField {
         if !width.is_finite() || width <= 0. {
             return None;
         }
-        Some(
-            self.distance
-                .iter()
-                .map(|&d| {
-                    if d <= 0. {
-                        return 0;
-                    }
-                    let t = (d / width).clamp(0., 1.);
-                    ((1. - t * t * (3. - 2. * t)) * 255.).round() as u8
-                })
-                .collect(),
-        )
+        let mut foam = Vec::new();
+        foam.try_reserve_exact(self.distance.len()).ok()?;
+        foam.extend(self.distance.iter().map(|&d| {
+            if d <= 0. {
+                return 0;
+            }
+            let t = (d / width).clamp(0., 1.);
+            ((1. - t * t * (3. - 2. * t)) * 255.).round() as u8
+        }));
+        Some(foam)
     }
 }
 

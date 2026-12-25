@@ -31,13 +31,17 @@ impl EditTransaction {
     /// Encode undo data in sorted coordinate order for an editor journal.
     pub fn encode(&self) -> Option<Vec<u8>> {
         let count = u32::try_from(self.before.len()).ok()?;
-        let mut bytes = Vec::with_capacity(12usize.checked_add(self.before.len().checked_mul(21)?)?);
+        let size = 12usize.checked_add(self.before.len().checked_mul(21)?)?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(size).ok()?;
         bytes.extend_from_slice(b"GVET");
         bytes.extend_from_slice(&1u32.to_le_bytes());
         bytes.extend_from_slice(&count.to_le_bytes());
-        let mut entries: Vec<_> = self.before.iter().collect();
+        let mut entries = Vec::new();
+        entries.try_reserve_exact(self.before.len()).ok()?;
+        entries.extend(self.before.iter());
         entries.sort_unstable_by_key(|(key, _)| *key);
-        for &((x, z), value) in entries {
+        for ((x, z), value) in entries {
             bytes.extend_from_slice(&x.to_le_bytes());
             bytes.extend_from_slice(&z.to_le_bytes());
             bytes.push(u8::from(value.is_some()));
@@ -55,7 +59,8 @@ impl EditTransaction {
         if count > max_samples || bytes.len() != 12usize.checked_add(count.checked_mul(21)?)? {
             return None;
         }
-        let mut before = Vec::with_capacity(count);
+        let mut before = Vec::new();
+        before.try_reserve_exact(count).ok()?;
         for entry in bytes[12..].as_chunks::<21>().0 {
             let key =
                 (i64::from_le_bytes(entry[..8].try_into().ok()?), i64::from_le_bytes(entry[8..16].try_into().ok()?));
@@ -111,19 +116,34 @@ impl EditHistory {
             let oldest = self.undo.pop_front().expect("nonempty bounded history");
             self.samples -= oldest.before.len();
         }
+        if self.undo.try_reserve(1).is_err() {
+            self.undo.clear();
+            self.samples = 0;
+            return;
+        }
         self.samples += count;
         self.undo.push_back(edit);
     }
 
     pub fn undo(&mut self, terrain: &mut HeightEdits) -> bool {
-        let Some(edit) = self.undo.pop_back() else { return false };
-        self.redo.push(terrain.swap_transaction(edit));
+        let Some(edit) = self.undo.back() else { return false };
+        if self.redo.try_reserve(1).is_err() {
+            return false;
+        }
+        let Some(inverse) = terrain.try_swap_transaction(edit) else { return false };
+        self.undo.pop_back();
+        self.redo.push(inverse);
         true
     }
 
     pub fn redo(&mut self, terrain: &mut HeightEdits) -> bool {
-        let Some(edit) = self.redo.pop() else { return false };
-        self.undo.push_back(terrain.swap_transaction(edit));
+        let Some(edit) = self.redo.last() else { return false };
+        if self.undo.try_reserve(1).is_err() {
+            return false;
+        }
+        let Some(inverse) = terrain.try_swap_transaction(edit) else { return false };
+        self.redo.pop();
+        self.undo.push_back(inverse);
         true
     }
 
@@ -133,9 +153,12 @@ impl EditHistory {
         if resolution.min_element() < 2 {
             return None;
         }
-        let edit = self.undo.pop_back()?;
-        let regions = HeightEdits::affected(&edit, resolution);
-        self.redo.push(terrain.swap_transaction(edit));
+        let edit = self.undo.back()?;
+        let regions = HeightEdits::try_affected(edit, resolution)?;
+        self.redo.try_reserve(1).ok()?;
+        let inverse = terrain.try_swap_transaction(edit)?;
+        self.undo.pop_back();
+        self.redo.push(inverse);
         Some(regions)
     }
 
@@ -144,9 +167,12 @@ impl EditHistory {
         if resolution.min_element() < 2 {
             return None;
         }
-        let edit = self.redo.pop()?;
-        let regions = HeightEdits::affected(&edit, resolution);
-        self.undo.push_back(terrain.swap_transaction(edit));
+        let edit = self.redo.last()?;
+        let regions = HeightEdits::try_affected(edit, resolution)?;
+        self.undo.try_reserve(1).ok()?;
+        let inverse = terrain.try_swap_transaction(edit)?;
+        self.redo.pop();
+        self.undo.push_back(inverse);
         Some(regions)
     }
 
@@ -162,18 +188,24 @@ impl HeightEdits {
     /// Replace sparse deltas atomically. Duplicate coordinates must agree.
     pub fn set_deltas(&mut self, deltas: &[((i64, i64), f32)]) -> Option<EditTransaction> {
         let mut unique = HashMap::new();
+        unique.try_reserve(deltas.len()).ok()?;
         for &(key, value) in deltas {
             if !value.is_finite() || unique.insert(key, value).is_some_and(|old| old != value) {
                 return None;
             }
         }
         let mut before = Vec::new();
-        for (key, value) in unique {
+        before.try_reserve_exact(unique.len()).ok()?;
+        for (&key, &value) in &unique {
             let old = self.samples.get(&key).copied();
             if old.unwrap_or(0.) == value {
                 continue;
             }
             before.push((key, old));
+        }
+        self.samples.try_reserve(before.len()).ok()?;
+        for &(key, _) in &before {
+            let value = unique[&key];
             if value == 0. {
                 self.samples.remove(&key);
             } else {
@@ -237,10 +269,14 @@ impl HeightEdits {
                 if old.unwrap_or(0.) == next {
                     continue;
                 }
+                changes.try_reserve(1).ok()?;
                 changes.push((key, old, next));
             }
         }
-        let before = changes.iter().map(|&(key, old, _)| (key, old)).collect();
+        let mut before = Vec::new();
+        before.try_reserve_exact(changes.len()).ok()?;
+        before.extend(changes.iter().map(|&(key, old, _)| (key, old)));
+        self.samples.try_reserve(changes.len()).ok()?;
         for (key, _, next) in changes {
             if next == 0. {
                 self.samples.remove(&key);
@@ -264,9 +300,25 @@ impl HeightEdits {
 
     /// Restore a transaction and return the inverse for redo.
     pub fn swap_transaction(&mut self, transaction: EditTransaction) -> EditTransaction {
-        let before = transaction.before.iter().map(|&(key, _)| (key, self.samples.get(&key).copied())).collect();
-        self.undo(transaction);
-        EditTransaction { before }
+        self.try_swap_transaction(&transaction).expect("terrain transaction allocation failed")
+    }
+
+    /// Restore a transaction and return its inverse, leaving terrain unchanged on allocation failure.
+    pub fn try_swap_transaction(&mut self, transaction: &EditTransaction) -> Option<EditTransaction> {
+        let mut before = Vec::new();
+        before.try_reserve_exact(transaction.before.len()).ok()?;
+        before.extend(transaction.before.iter().map(|&(key, _)| (key, self.samples.get(&key).copied())));
+        let inserts =
+            transaction.before.iter().filter(|(key, value)| value.is_some() && !self.samples.contains_key(key)).count();
+        self.samples.try_reserve(inserts).ok()?;
+        for &(key, value) in &transaction.before {
+            if let Some(value) = value {
+                self.samples.insert(key, value);
+            } else {
+                self.samples.remove(&key);
+            }
+        }
+        Some(EditTransaction { before })
     }
 
     /// Apply edits to a freshly loaded base region. Both copies of a shared
@@ -278,7 +330,8 @@ impl HeightEdits {
         }
         let x0 = i64::from(region.id.0.x) * i64::from(w - 1);
         let z0 = i64::from(region.id.0.y) * i64::from(h - 1);
-        let mut heights = Vec::with_capacity(region.heights.len());
+        let mut heights = Vec::new();
+        heights.try_reserve_exact(region.heights.len()).ok()?;
         for z in 0..h {
             for x in 0..w {
                 let i = z as usize * w as usize + x as usize;
@@ -298,9 +351,17 @@ impl HeightEdits {
         if resolution.min_element() < 2 {
             return vec![];
         }
+        Self::try_affected(transaction, resolution).unwrap_or_default()
+    }
+
+    fn try_affected(transaction: &EditTransaction, resolution: UVec2) -> Option<Vec<RegionId>> {
+        if resolution.min_element() < 2 {
+            return None;
+        }
         let sx = i64::from(resolution.x - 1);
         let sz = i64::from(resolution.y - 1);
         let mut ids = HashSet::new();
+        ids.try_reserve(transaction.before.len().checked_mul(4)?).ok()?;
         for &((x, z), _) in &transaction.before {
             let rx = x.div_euclid(sx);
             let rz = z.div_euclid(sz);
@@ -313,17 +374,22 @@ impl HeightEdits {
                 }
             }
         }
-        let mut result: Vec<_> = ids.into_iter().collect();
+        let mut result = Vec::new();
+        result.try_reserve_exact(ids.len()).ok()?;
+        result.extend(ids);
         result.sort_unstable_by_key(|id| (id.0.x, id.0.y));
-        result
+        Some(result)
     }
 
     /// Stable little-endian format GVHE, version 1, count, then x/z/delta.
     pub fn encode(&self) -> Option<Vec<u8>> {
         let count = u32::try_from(self.samples.len()).ok()?;
-        let mut entries: Vec<_> = self.samples.iter().collect();
+        let mut entries = Vec::new();
+        entries.try_reserve_exact(self.samples.len()).ok()?;
+        entries.extend(self.samples.iter());
         entries.sort_unstable_by_key(|(key, _)| **key);
         let mut bytes = Vec::new();
+        bytes.try_reserve_exact(12usize.checked_add(self.samples.len().checked_mul(20)?)?).ok()?;
         bytes.extend_from_slice(b"GVHE");
         bytes.extend_from_slice(&1u32.to_le_bytes());
         bytes.extend_from_slice(&count.to_le_bytes());
@@ -343,7 +409,8 @@ impl HeightEdits {
         if count > max_samples || bytes.len() != 12usize.checked_add(count.checked_mul(20)?)? {
             return None;
         }
-        let mut samples = HashMap::with_capacity(count);
+        let mut samples = HashMap::new();
+        samples.try_reserve(count).ok()?;
         for entry in bytes[12..].as_chunks::<20>().0 {
             let x = i64::from_le_bytes(entry[..8].try_into().ok()?);
             let z = i64::from_le_bytes(entry[8..16].try_into().ok()?);

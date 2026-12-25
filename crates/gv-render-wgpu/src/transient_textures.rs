@@ -20,6 +20,8 @@ pub enum TexturePoolError {
     UnknownSize,
     #[error("transient textures require an estimated {required} bytes, exceeding budget {budget}")]
     BudgetExceeded { required: u64, budget: u64 },
+    #[error("unable to allocate transient texture pool metadata")]
+    AllocationFailed,
 }
 
 fn validate_class(class: TextureClass) -> Result<(), TexturePoolError> {
@@ -89,7 +91,8 @@ impl TransientTextures {
     ) -> Result<(), TexturePoolError> {
         // Reject overlapping slot ownership before allocating or changing the pool.
         graph.alias_handoffs().map_err(|_| TexturePoolError::InvalidSlot)?;
-        let mut descriptors = Vec::with_capacity(graph.slots.len());
+        let mut descriptors = Vec::new();
+        descriptors.try_reserve_exact(graph.slots.len()).map_err(|_| TexturePoolError::AllocationFailed)?;
         for &desc in &graph.slots {
             let class = *classes.get(desc.class as usize).ok_or(TexturePoolError::InvalidClass)?;
             validate_class(class)?;
@@ -98,21 +101,33 @@ impl TransientTextures {
             }
             descriptors.push((desc, class));
         }
-        let slots: Vec<_> = graph.lifetimes.iter().map(|l| l.as_ref().and_then(|l| l.slot)).collect();
+        let mut slots = Vec::new();
+        slots.try_reserve_exact(graph.lifetimes.len()).map_err(|_| TexturePoolError::AllocationFailed)?;
+        slots.extend(graph.lifetimes.iter().map(|l| l.as_ref().and_then(|l| l.slot)));
         if slots.iter().flatten().any(|&s| s >= descriptors.len()) {
             return Err(TexturePoolError::InvalidSlot);
         }
         if self.descriptors != descriptors || self.device.as_ref() != Some(device) {
             let same_device = self.device.as_ref() == Some(device);
-            self.textures = descriptors
-                .iter()
-                .enumerate()
-                .map(|(slot, (desc, class))| {
-                    if same_device && self.descriptors.get(slot) == Some(&(*desc, *class)) {
-                        if let Some(texture) = self.textures.get(slot) {
-                            return texture.clone();
-                        }
+            let mut textures = Vec::new();
+            textures.try_reserve_exact(descriptors.len()).map_err(|_| TexturePoolError::AllocationFailed)?;
+            for (slot, (desc, class)) in descriptors.iter().enumerate() {
+                let texture = if same_device && self.descriptors.get(slot) == Some(&(*desc, *class)) {
+                    if let Some(texture) = self.textures.get(slot) {
+                        texture.clone()
+                    } else {
+                        device.create_texture(&TextureDescriptor {
+                            label: Some("frame graph transient texture"),
+                            size: Extent3d { width: class.width, height: class.height, depth_or_array_layers: 1 },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: TextureDimension::D2,
+                            format: class.format,
+                            usage: class.usage,
+                            view_formats: &[],
+                        })
                     }
+                } else {
                     device.create_texture(&TextureDescriptor {
                         label: Some("frame graph transient texture"),
                         size: Extent3d { width: class.width, height: class.height, depth_or_array_layers: 1 },
@@ -123,8 +138,10 @@ impl TransientTextures {
                         usage: class.usage,
                         view_formats: &[],
                     })
-                })
-                .collect();
+                };
+                textures.push(texture);
+            }
+            self.textures = textures;
             self.descriptors = descriptors;
             self.device = Some(device.clone());
         }

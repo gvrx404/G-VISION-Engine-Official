@@ -46,6 +46,7 @@ impl Corridor {
             if w < 2 || h < 2 || region.heights.len() != size || count > 4_000_000 {
                 return None;
             }
+            deltas.try_reserve(size).ok()?;
             let x0 = i64::from(region.id.0.x).checked_mul(i64::from(w - 1))?;
             let z0 = i64::from(region.id.0.y).checked_mul(i64::from(h - 1))?;
             for z in 0..h {
@@ -79,7 +80,8 @@ impl Corridor {
         {
             return None;
         }
-        let mut samples = Vec::with_capacity(segments + 1);
+        let mut samples = Vec::new();
+        samples.try_reserve_exact(segments.checked_add(1)?).ok()?;
         let mut min = DVec2::splat(f64::INFINITY);
         let mut max = DVec2::splat(f64::NEG_INFINITY);
         for i in 0..=segments {
@@ -159,7 +161,8 @@ impl Corridor {
         }
         let origin =
             DVec2::new(f64::from(region.id.0.x) * f64::from(w - 1), f64::from(region.id.0.y) * f64::from(h - 1));
-        let mut heights = Vec::with_capacity(count);
+        let mut heights = Vec::new();
+        heights.try_reserve_exact(count).ok()?;
         let mut changed = 0;
         for (i, &old) in region.heights.iter().enumerate() {
             let point = origin + DVec2::new((i % w as usize) as f64, (i / w as usize) as f64);

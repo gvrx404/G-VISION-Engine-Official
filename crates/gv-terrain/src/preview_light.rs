@@ -43,7 +43,8 @@ impl PreviewLight {
         if count > 2_000_000 {
             return None;
         }
-        let mut pixels = Vec::with_capacity(count);
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(count).ok()?;
         for z in 0..h - 1 {
             for x in 0..w - 1 {
                 let index = (z as usize).checked_mul(w as usize)?.checked_add(x as usize)?;

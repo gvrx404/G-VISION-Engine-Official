@@ -107,7 +107,8 @@ pub fn plan_levels(camera: [i64; 2], side: u32, levels: u32, previous: &[Window]
     if side == 0 || !(1..=16).contains(&levels) {
         return None;
     }
-    let mut result = Vec::with_capacity(levels as usize);
+    let mut result = Vec::new();
+    result.try_reserve_exact(levels as usize).ok()?;
     for level in 0..levels {
         let spacing = 1i64 << level;
         let half = i64::from(side / 2);

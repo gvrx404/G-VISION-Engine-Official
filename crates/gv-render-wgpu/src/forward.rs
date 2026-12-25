@@ -1158,6 +1158,22 @@ pub struct PartitionWaterTarget {
 }
 
 #[cfg(feature = "world-partition")]
+fn push_partition_water_candidate(
+    candidates: &mut Vec<(String, PartitionWaterTarget)>,
+    targets: &std::collections::BTreeMap<String, PartitionWaterTarget>,
+    name: &str,
+) -> bool {
+    let Some(target) = targets.get(name) else { return true };
+    let mut owned = String::new();
+    if owned.try_reserve_exact(name.len()).is_err() {
+        return false;
+    }
+    owned.push_str(name);
+    candidates.push((owned, *target));
+    true
+}
+
+#[cfg(feature = "world-partition")]
 #[derive(Debug, Default)]
 pub struct PartitionWaterUploads {
     pub updated: Vec<String>,
@@ -1196,6 +1212,9 @@ impl WaterShoreline {
         if positions.len() != self.ground.len() {
             return Err(GpuError::Frame("water shoreline topology changed"));
         }
+        output
+            .try_reserve(positions.len().saturating_sub(output.len()))
+            .map_err(|_| GpuError::Frame("water shoreline allocation failed"))?;
         output.clear();
         for (p, ground) in positions.iter().zip(&self.ground) {
             let depth = ground.map_or(0., |g| (p[1] - g).max(0.));
@@ -1934,29 +1953,47 @@ impl ForwardRenderer {
         if budget == 0 {
             return PartitionWaterUploads::default();
         }
-        let mut candidates = Vec::with_capacity(budget.min(64));
+        let candidate_limit =
+            budget.min(water.pending_mesh_updates().filter(|name| targets.contains_key(*name)).count());
+        let mut candidates = Vec::new();
+        if candidates.try_reserve_exact(candidate_limit).is_err() {
+            return PartitionWaterUploads::default();
+        }
         if let Some(last) = cursor.as_deref() {
-            candidates.extend(
-                water
-                    .pending_mesh_updates()
-                    .filter(|name| *name > last)
-                    .filter_map(|name| targets.get(name).map(|target| (name.to_owned(), *target)))
-                    .take(budget),
-            );
+            for name in water.pending_mesh_updates().filter(|name| *name > last) {
+                if candidates.len() == budget {
+                    break;
+                }
+                if !push_partition_water_candidate(&mut candidates, targets, name) {
+                    return PartitionWaterUploads::default();
+                }
+            }
         }
         let remaining = budget.saturating_sub(candidates.len());
         if remaining > 0 {
-            candidates.extend(
-                water
-                    .pending_mesh_updates()
-                    .filter(|name| cursor.as_deref().is_none_or(|last| *name <= last))
-                    .filter_map(|name| targets.get(name).map(|target| (name.to_owned(), *target)))
-                    .take(remaining),
-            );
+            for name in water.pending_mesh_updates().filter(|name| cursor.as_deref().is_none_or(|last| *name <= last)) {
+                if candidates.len() == budget {
+                    break;
+                }
+                if !push_partition_water_candidate(&mut candidates, targets, name) {
+                    return PartitionWaterUploads::default();
+                }
+            }
         }
         let mut report = PartitionWaterUploads::default();
+        if report.updated.try_reserve_exact(candidates.len()).is_err()
+            || report.failed.try_reserve_exact(candidates.len()).is_err()
+        {
+            return report;
+        }
         for (name, target) in candidates {
-            *cursor = Some(name.clone());
+            let mut cursor_value = String::new();
+            if cursor_value.try_reserve_exact(name.len()).is_err() {
+                report.failed.push((name, GpuError::Frame("water cursor allocation failed")));
+                continue;
+            }
+            cursor_value.push_str(&name);
+            *cursor = Some(cursor_value);
             match self.update_partition_water_with_stats(water, &name, target.surface, target.origin, target.min_depth)
             {
                 Ok(stats) => {
@@ -2044,7 +2081,10 @@ impl ForwardRenderer {
             .surface
             .grid_vertices(min, max, grid.cells, grid.origin, grid.seconds)
             .ok_or(GpuError::Frame("invalid water grid sample"))?;
-        let mut heights = Vec::with_capacity(vertices.positions.len());
+        let mut heights = Vec::new();
+        heights
+            .try_reserve_exact(vertices.positions.len())
+            .map_err(|_| GpuError::Frame("water shoreline allocation failed"))?;
         for p in &vertices.positions {
             let world = grid.origin + glam::Vec3::from_array(*p).as_dvec3();
             let height = match ground(world.x, world.z) {

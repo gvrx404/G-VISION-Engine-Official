@@ -129,20 +129,32 @@ fn select_with_margin(config: LodConfig, camera: DVec3, margin: f64) -> Option<V
     if !config.valid() || !camera.is_finite() || !margin.is_finite() || margin < 0. {
         return None;
     }
-    let mut stack = vec![Tile { level: 0, x: 0, z: 0 }];
+    let mut stack = Vec::new();
+    stack.try_reserve_exact(1).ok()?;
+    stack.push(Tile { level: 0, x: 0, z: 0 });
     let mut leaves = Vec::new();
     while let Some(tile) = stack.pop() {
         if tile.level < config.max_level && config.error(tile, camera, margin) > config.pixel_error {
+            if stack.len().checked_add(4)?.checked_add(leaves.len())? > config.max_leaves {
+                return None;
+            }
+            stack.try_reserve(4).ok()?;
             stack.extend(tile.children());
         } else {
+            if leaves.len().checked_add(stack.len())?.checked_add(1)? > config.max_leaves {
+                return None;
+            }
+            leaves.try_reserve(1).ok()?;
             leaves.push(tile);
         }
-        if leaves.len() + stack.len() > config.max_leaves {
+        if leaves.len().checked_add(stack.len())? > config.max_leaves {
             return None;
         }
     }
     loop {
-        let index: HashSet<_> = leaves.iter().copied().collect();
+        let mut index = HashSet::new();
+        index.try_reserve(leaves.len()).ok()?;
+        index.extend(leaves.iter().copied());
         let mut split = HashSet::new();
         let limit = 1i32 << config.max_level;
         for &tile in &leaves {
@@ -161,6 +173,9 @@ fn select_with_margin(config: LodConfig, camera: DVec3, margin: f64) -> Option<V
                     let neighbor = Tile { level, x: (nx as u32) >> shift, z: (nz as u32) >> shift };
                     if index.contains(&neighbor) {
                         if tile.level > neighbor.level + 1 {
+                            if !split.contains(&neighbor) {
+                                split.try_reserve(1).ok()?;
+                            }
                             split.insert(neighbor);
                         }
                         break;
@@ -171,9 +186,11 @@ fn select_with_margin(config: LodConfig, camera: DVec3, margin: f64) -> Option<V
         if split.is_empty() {
             break;
         }
-        if leaves.len().saturating_add(split.len().saturating_mul(3)) > config.max_leaves {
+        let new_leaf_count = leaves.len().checked_add(split.len().checked_mul(3)?)?;
+        if new_leaf_count > config.max_leaves {
             return None;
         }
+        leaves.try_reserve(new_leaf_count.saturating_sub(leaves.len())).ok()?;
         leaves.retain(|tile| !split.contains(tile));
         for tile in split {
             leaves.extend(tile.children());
@@ -205,12 +222,15 @@ pub fn coarse_edges(tiles: &[Tile], max_level: u8) -> Option<std::collections::H
     if max_level > 12 {
         return None;
     }
-    let index: HashSet<_> = tiles.iter().copied().collect();
+    let mut index = HashSet::new();
+    index.try_reserve(tiles.len()).ok()?;
+    index.extend(tiles.iter().copied());
     if index.len() != tiles.len() {
         return None;
     }
     let limit = 1i32 << max_level;
     let mut masks = std::collections::HashMap::new();
+    masks.try_reserve(tiles.len()).ok()?;
     for &tile in tiles {
         if tile.level > max_level || tile.x >= 1u32 << tile.level || tile.z >= 1u32 << tile.level {
             return None;
@@ -318,8 +338,17 @@ pub fn tile_mesh(
     let size = config.size / f64::from(1u32 << tile.level);
     let x0 = config.origin_xz[0] + f64::from(tile.x) * size;
     let z0 = config.origin_xz[1] + f64::from(tile.z) * size;
-    let mut positions = Vec::with_capacity((resolution * resolution + 4 * resolution) as usize);
+    let position_count = resolution.checked_mul(resolution)?.checked_add(resolution.checked_mul(4)?)? as usize;
+    let cell_count = (resolution - 1).checked_mul(resolution - 1)? as usize;
+    let skirt_segments = (resolution - 1).checked_mul(4)? as usize;
+    let index_count = cell_count.checked_mul(6)?.checked_add(skirt_segments.checked_mul(6)?)?;
+    if position_count > u32::MAX as usize || index_count > u32::MAX as usize {
+        return None;
+    }
+    let mut positions = Vec::new();
+    positions.try_reserve_exact(position_count).ok()?;
     let mut indices = Vec::new();
+    indices.try_reserve_exact(index_count).ok()?;
     for z in 0..resolution {
         for x in 0..resolution {
             let wx = x0 + size * f64::from(x) / f64::from(resolution - 1);
@@ -336,15 +365,15 @@ pub fn tile_mesh(
         }
     }
     let n = resolution;
-    let edges = [
-        (0..n).collect::<Vec<_>>(),
-        (0..n).map(|z| z * n + n - 1).collect(),
-        (0..n).rev().map(|x| (n - 1) * n + x).collect(),
-        (0..n).rev().map(|z| z * n).collect(),
-    ];
-    for edge in edges {
+    for edge in 0..4 {
         let start = positions.len() as u32;
-        for &index in &edge {
+        for offset in 0..n {
+            let index = match edge {
+                0 => offset,
+                1 => offset * n + n - 1,
+                2 => (n - 1) * n + (n - 1 - offset),
+                _ => (n - 1 - offset) * n,
+            };
             let mut p = positions[index as usize];
             p[1] -= skirt_depth as f32;
             if !p[1].is_finite() {
@@ -352,9 +381,21 @@ pub fn tile_mesh(
             }
             positions.push(p);
         }
-        for (i, pair) in edge.windows(2).enumerate() {
-            let b = start + i as u32;
-            indices.extend_from_slice(&[pair[0], b + 1, b, pair[0], pair[1], b + 1]);
+        for offset in 0..n - 1 {
+            let a = match edge {
+                0 => offset,
+                1 => offset * n + n - 1,
+                2 => (n - 1) * n + (n - 1 - offset),
+                _ => (n - 1 - offset) * n,
+            };
+            let next = match edge {
+                0 => offset + 1,
+                1 => (offset + 1) * n + n - 1,
+                2 => (n - 1) * n + (n - 2 - offset),
+                _ => (n - 2 - offset) * n,
+            };
+            let b = start + offset;
+            indices.extend_from_slice(&[a, b + 1, b, a, next, b + 1]);
         }
     }
     Some(TileMesh { positions, indices })

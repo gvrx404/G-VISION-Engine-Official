@@ -61,9 +61,14 @@ pub fn ribbon(
         return None;
     }
     let steps = steps as usize;
-    let mut positions = Vec::with_capacity((steps + 1) * 2);
-    let mut distance = Vec::with_capacity((steps + 1) * 2);
-    let mut indices = Vec::with_capacity(steps * 6);
+    let vertex_count = steps.checked_add(1)?.checked_mul(2)?;
+    let index_count = steps.checked_mul(6)?;
+    let mut positions = Vec::new();
+    positions.try_reserve_exact(vertex_count).ok()?;
+    let mut distance = Vec::new();
+    distance.try_reserve_exact(vertex_count).ok()?;
+    let mut indices = Vec::new();
+    indices.try_reserve_exact(index_count).ok()?;
     for i in 0..=steps {
         let d = total * i as f64 / steps as f64;
         let hi = lengths.partition_point(|&v| v < d).clamp(1, TABLE);

@@ -182,7 +182,7 @@ fn linear_to_srgb(v: f32) -> u8 {
 }
 
 /// Upload a linear data texture with box-filtered mip levels.
-fn linear_map(gpu: &GpuContext, width: u32, height: u32, rgba: &[u8]) -> TextureView {
+fn linear_map(gpu: &GpuContext, width: u32, height: u32, rgba: &[u8]) -> Result<TextureView, GpuError> {
     let levels = 32 - width.max(height).leading_zeros();
     let texture = gpu.device.create_texture(&TextureDescriptor {
         label: Some("foliage linear material map"),
@@ -194,7 +194,10 @@ fn linear_map(gpu: &GpuContext, width: u32, height: u32, rgba: &[u8]) -> Texture
         usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    let (mut w, mut h, mut pixels) = (width, height, rgba.to_vec());
+    let mut pixels = Vec::new();
+    pixels.try_reserve_exact(rgba.len()).map_err(|_| GpuError::Frame("foliage texture allocation failed"))?;
+    pixels.extend_from_slice(rgba);
+    let (mut w, mut h) = (width, height);
     for level in 0..levels {
         gpu.queue.write_texture(
             TexelCopyTextureInfo {
@@ -211,7 +214,10 @@ fn linear_map(gpu: &GpuContext, width: u32, height: u32, rgba: &[u8]) -> Texture
             break;
         }
         let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-        let mut next = Vec::with_capacity((nw * nh * 4) as usize);
+        let byte_count = usize::try_from(u64::from(nw) * u64::from(nh) * 4)
+            .map_err(|_| GpuError::Frame("foliage mip size overflow"))?;
+        let mut next = Vec::new();
+        next.try_reserve_exact(byte_count).map_err(|_| GpuError::Frame("foliage mip allocation failed"))?;
         for y in 0..nh {
             for x in 0..nw {
                 let mut sum = [0u32; 4];
@@ -231,20 +237,31 @@ fn linear_map(gpu: &GpuContext, width: u32, height: u32, rgba: &[u8]) -> Texture
         pixels = next;
         (w, h) = (nw, nh);
     }
-    texture.create_view(&Default::default())
+    Ok(texture.create_view(&Default::default()))
 }
 
 /// Build sRGB mip levels with alpha-weighted color and approximate cutout coverage.
-fn foliage_mips(width: u32, height: u32, rgba: &[u8], cutoff: f32) -> Vec<(u32, u32, Vec<u8>)> {
+fn foliage_mips(width: u32, height: u32, rgba: &[u8], cutoff: f32) -> Result<Vec<(u32, u32, Vec<u8>)>, GpuError> {
     let threshold = (cutoff * 255.).ceil() as u8;
     let coverage =
         rgba.as_chunks::<4>().0.iter().filter(|p| p[3] >= threshold).count() as f64 / (rgba.len() / 4) as f64;
     let (mut w, mut h) = (width, height);
-    let mut raw = rgba.to_vec();
-    let mut levels = vec![(w, h, raw.clone())];
+    let mut raw = Vec::new();
+    raw.try_reserve_exact(rgba.len()).map_err(|_| GpuError::Frame("foliage mip allocation failed"))?;
+    raw.extend_from_slice(rgba);
+    let level_count = 32 - width.max(height).leading_zeros();
+    let mut levels = Vec::new();
+    levels.try_reserve_exact(level_count as usize).map_err(|_| GpuError::Frame("foliage mip allocation failed"))?;
+    let mut first = Vec::new();
+    first.try_reserve_exact(raw.len()).map_err(|_| GpuError::Frame("foliage mip allocation failed"))?;
+    first.extend_from_slice(&raw);
+    levels.push((w, h, first));
     while w > 1 || h > 1 {
         let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
-        let mut next = Vec::with_capacity(nw as usize * nh as usize * 4);
+        let byte_count = usize::try_from(u64::from(nw) * u64::from(nh) * 4)
+            .map_err(|_| GpuError::Frame("foliage mip size overflow"))?;
+        let mut next = Vec::new();
+        next.try_reserve_exact(byte_count).map_err(|_| GpuError::Frame("foliage mip allocation failed"))?;
         for y in 0..nh {
             for x in 0..nw {
                 let mut rgb = [0f32; 3];
@@ -267,7 +284,9 @@ fn foliage_mips(width: u32, height: u32, rgba: &[u8], cutoff: f32) -> Vec<(u32, 
                 next.push((alpha / count * 255.).round() as u8);
             }
         }
-        let mut output = next.clone();
+        let mut output = Vec::new();
+        output.try_reserve_exact(next.len()).map_err(|_| GpuError::Frame("foliage mip allocation failed"))?;
+        output.extend_from_slice(&next);
         if threshold > 0 {
             let mut histogram = [0usize; 256];
             for p in next.as_chunks::<4>().0 {
@@ -296,7 +315,7 @@ fn foliage_mips(width: u32, height: u32, rgba: &[u8], cutoff: f32) -> Vec<(u32, 
         raw = next;
         (w, h) = (nw, nh);
     }
-    levels
+    Ok(levels)
 }
 
 impl InstancedMesh {
@@ -325,7 +344,7 @@ impl InstancedMesh {
         {
             return Err(GpuError::Frame("invalid foliage PBR maps"));
         }
-        self.material_views = [linear_map(gpu, width, height, normal), linear_map(gpu, width, height, orm)];
+        self.material_views = [linear_map(gpu, width, height, normal)?, linear_map(gpu, width, height, orm)?];
         self.rebind_material(gpu);
         gpu.queue.write_buffer(&self.cutoff, 12, bytemuck::cast_slice(&[1f32]));
         Ok(())
@@ -710,7 +729,8 @@ impl InstancedMesh {
             Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
         );
         let view = white.create_view(&Default::default());
-        let material_views = [linear_map(gpu, 1, 1, &[128, 128, 255, 255]), linear_map(gpu, 1, 1, &[255, 230, 0, 255])];
+        let material_views =
+            [linear_map(gpu, 1, 1, &[128, 128, 255, 255])?, linear_map(gpu, 1, 1, &[255, 230, 0, 255])?];
         let bind = make_bind(&gpu.device, &layout, &camera, (&view, &sampler, &material_views), &cutoff, &history);
         let shadow_bind =
             make_bind(&gpu.device, &layout, &shadow_camera, (&view, &sampler, &material_views), &cutoff, &history);
@@ -810,12 +830,15 @@ impl InstancedMesh {
         {
             return Err(GpuError::Frame("invalid instance history flags"));
         }
-        let encoded: Vec<_> = previous
-            .iter()
-            .zip(instances)
-            .zip(history_valid)
-            .map(|((&p, &current), &valid)| if valid { p } else { MeshInstance { scale: 0., ..current } })
-            .collect();
+        let mut encoded = Vec::new();
+        encoded.try_reserve_exact(previous.len()).map_err(|_| GpuError::Frame("instance upload allocation failed"))?;
+        encoded.extend(previous.iter().zip(instances).zip(history_valid).map(|((&p, &current), &valid)| {
+            if valid {
+                p
+            } else {
+                MeshInstance { scale: 0., ..current }
+            }
+        }));
         if !encoded.is_empty() {
             queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(instances));
             queue.write_buffer(&self.previous_instances, 0, bytemuck::cast_slice(&encoded));
@@ -839,8 +862,10 @@ impl InstancedMesh {
         if batch.len() > self.capacity as usize {
             return Err(GpuError::Frame("invalid vegetation instance count"));
         }
-        let mut current = Vec::with_capacity(batch.len());
-        let mut previous = Vec::with_capacity(batch.len());
+        let mut current = Vec::new();
+        let mut previous = Vec::new();
+        current.try_reserve_exact(batch.len()).map_err(|_| GpuError::Frame("vegetation upload allocation failed"))?;
+        previous.try_reserve_exact(batch.len()).map_err(|_| GpuError::Frame("vegetation upload allocation failed"))?;
         for item in batch {
             let now = convert(item.current);
             let before = if item.valid { convert(item.previous) } else { MeshInstance { scale: 0., ..now } };
@@ -882,7 +907,7 @@ impl InstancedMesh {
         {
             return Err(GpuError::Frame("invalid foliage texture"));
         }
-        let levels = foliage_mips(width, height, rgba, cutoff);
+        let levels = foliage_mips(width, height, rgba, cutoff)?;
         let size = Extent3d { width, height, depth_or_array_layers: 1 };
         let texture = gpu.device.create_texture(&TextureDescriptor {
             label: Some("foliage color"),
@@ -1364,7 +1389,7 @@ mod tests {
     #[test]
     fn foliage_mips_keep_odd_edges_and_ignore_transparent_color() {
         let pixels = [255, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255, 0];
-        let levels = foliage_mips(3, 1, &pixels, 0.5);
+        let levels = foliage_mips(3, 1, &pixels, 0.5).unwrap();
         assert_eq!(levels.len(), 2);
         assert_eq!((levels[1].0, levels[1].1), (1, 1));
         assert_eq!(&levels[1].2[..3], &[255, 0, 0]);

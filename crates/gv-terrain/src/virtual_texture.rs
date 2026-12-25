@@ -1,5 +1,5 @@
 //! CPU residency and fallback table for sparse terrain material pages.
-use std::collections::{HashMap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Page {
@@ -106,14 +106,10 @@ impl PageCache {
             return None;
         }
         let root = Page { mip: max_mip, x: 0, y: 0 };
-        Some(Self {
-            max_mip,
-            capacity,
-            frame: 0,
-            resident: HashMap::from([(root, (0, 0))]),
-            pending: HashSet::new(),
-            feedback: HashMap::new(),
-        })
+        let mut resident = HashMap::new();
+        resident.try_reserve(1).ok()?;
+        resident.insert(root, (0, 0));
+        Some(Self { max_mip, capacity, frame: 0, resident, pending: HashSet::new(), feedback: HashMap::new() })
     }
     fn valid(&self, p: Page) -> bool {
         p.mip <= self.max_mip && p.x < (1 << (self.max_mip - p.mip)) && p.y < (1 << (self.max_mip - p.mip))
@@ -129,6 +125,9 @@ impl PageCache {
         }
         if count == 0 {
             return true;
+        }
+        if !self.feedback.contains_key(&page) && self.feedback.try_reserve(1).is_err() {
+            return false;
         }
         let n = self.feedback.entry(page).or_default();
         *n = n.saturating_add(count);
@@ -160,7 +159,9 @@ impl PageCache {
         if count > max_entries as u64 {
             return None;
         }
-        let mut table = Vec::with_capacity(count as usize);
+        let count = usize::try_from(count).ok()?;
+        let mut table = Vec::new();
+        table.try_reserve_exact(count).ok()?;
         for mip in 0..=self.max_mip {
             let side = 1u32 << (self.max_mip - mip);
             for y in 0..side {
@@ -196,6 +197,7 @@ impl PageCache {
                             if let Some(last) = ranges.last_mut().filter(|last| last.end == index) {
                                 last.end += 1;
                             } else {
+                                ranges.try_reserve(1).ok()?;
                                 ranges.push(index..index + 1);
                             }
                         }
@@ -218,19 +220,30 @@ impl PageCache {
         if budget == 0 {
             return Vec::new();
         }
-        let mut candidates: Vec<_> = self
-            .feedback
-            .iter()
-            .filter(|(p, _)| !self.resident.contains_key(p) && !self.pending.contains(p))
-            .map(|(&p, &n)| (p, n))
-            .collect();
-        let priority = |&(p, n): &(Page, u32)| (std::cmp::Reverse(n), std::cmp::Reverse(p.mip), p.x, p.y);
-        if budget < candidates.len() {
-            candidates.select_nth_unstable_by_key(budget, priority);
-            candidates.truncate(budget);
+        let mut candidates = BinaryHeap::new();
+        if candidates.try_reserve(budget.min(self.feedback.len())).is_err() {
+            return Vec::new();
         }
-        candidates.sort_unstable_by_key(priority);
-        let pages: Vec<_> = candidates.into_iter().map(|(p, _)| p).collect();
+        for (&page, &count) in &self.feedback {
+            if self.resident.contains_key(&page) || self.pending.contains(&page) {
+                continue;
+            }
+            let priority = (std::cmp::Reverse(count), std::cmp::Reverse(page.mip), page.x, page.y);
+            if candidates.len() < budget {
+                candidates.push((priority, page));
+            } else if candidates.peek().is_some_and(|(worst, _)| priority < *worst) {
+                candidates.pop();
+                candidates.push((priority, page));
+            }
+        }
+        let mut pages = Vec::new();
+        if pages.try_reserve_exact(candidates.len()).is_err() {
+            return Vec::new();
+        }
+        pages.extend(candidates.into_sorted_vec().into_iter().map(|(_, page)| page));
+        if self.pending.try_reserve(pages.len()).is_err() {
+            return Vec::new();
+        }
         self.pending.extend(pages.iter().copied());
         pages
     }
@@ -240,13 +253,12 @@ impl PageCache {
         if !self.pending.remove(&page) || !success {
             return None;
         }
-        let mut used = HashSet::new();
-        for &(slot, _) in self.resident.values() {
-            used.insert(slot);
+        if self.resident.len() < self.capacity as usize {
+            self.resident.try_reserve(1).ok()?;
         }
-        let free = (0..self.capacity).find(|s| !used.contains(s));
-        let (slot, evicted) = if let Some(slot) = free {
-            (slot, None)
+        // Initial slots are assigned contiguously; a full-cache eviction reuses its slot.
+        let (slot, evicted) = if self.resident.len() < self.capacity as usize {
+            (u32::try_from(self.resident.len()).ok()?, None)
         } else {
             let (&old, &(slot, _)) = self
                 .resident

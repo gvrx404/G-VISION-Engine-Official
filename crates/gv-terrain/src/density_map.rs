@@ -33,7 +33,9 @@ impl DensityMap {
     /// Import an 8-bit or 16-bit binary PGM as normalized density.
     pub fn from_pgm(origin: DVec2, spacing: f64, bytes: &[u8]) -> Option<Self> {
         let field = HeightField::from_pgm(bytes, HeightRange { min: 0., max: 1. }, 2_000_000)?;
-        let values = field.heights().iter().map(|&v| (v * 255.).round() as u8).collect();
+        let mut values = Vec::new();
+        values.try_reserve_exact(field.heights().len()).ok()?;
+        values.extend(field.heights().iter().map(|&v| (v * 255.).round() as u8));
         Self::new(origin, spacing, field.size(), values)
     }
 
@@ -120,6 +122,7 @@ impl DensityMap {
                     .round()
                     .clamp(0., 255.) as u8;
                 if before != after {
+                    changes.try_reserve(1).ok()?;
                     changes.push((index, before, after));
                 }
             }
@@ -135,7 +138,8 @@ impl DensityMap {
         if transaction.changes.iter().any(|&(index, _, after)| self.values.get(index) != Some(&after)) {
             return None;
         }
-        let mut inverse = Vec::with_capacity(transaction.changes.len());
+        let mut inverse = Vec::new();
+        inverse.try_reserve_exact(transaction.changes.len()).ok()?;
         for &(index, before, after) in &transaction.changes {
             self.values[index] = before;
             inverse.push((index, after, before));

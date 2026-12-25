@@ -462,6 +462,12 @@ struct Studio {
     asset_filter: String,
     asset_import_path: String,
     meshes: studio_mesh::MeshLibrary,
+    transform_scratch: TransformScratch,
+    viewport_bounds: Vec<Transform>,
+    viewport_faces: Vec<(f32, usize, usize, [Pos2; 4])>,
+    viewport_boxes: Vec<gv_render_wgpu::BoxInstance>,
+    pose_positions: Vec<Vec3>,
+    pose_rotations: Vec<Quat>,
     terrain_brush: Option<studio_terrain::TerrainBrush>,
     #[cfg(feature = "native")]
     terrain_route: Option<(uuid::Uuid, Vec<[f32; 3]>)>,
@@ -952,29 +958,39 @@ impl Studio {
 }
 
 // Apply a gizmo edit only to selected roots so selected children inherit it once.
-fn selection_roots(objects: &[Object], primary: usize, extra: &std::collections::HashSet<uuid::Uuid>) -> Vec<usize> {
-    let mut selected = extra.clone();
-    selected.insert(objects[primary].id);
-    let parents: std::collections::HashMap<_, _> = objects.iter().map(|o| (o.id, o.parent)).collect();
-    objects
-        .iter()
-        .enumerate()
-        .filter_map(|(i, o)| {
-            if !selected.contains(&o.id) {
-                return None;
+fn selection_roots(
+    objects: &[Object],
+    primary: usize,
+    extra: &std::collections::HashSet<uuid::Uuid>,
+    indices: &std::collections::HashMap<uuid::Uuid, usize>,
+    roots: &mut Vec<usize>,
+) -> bool {
+    let Some(primary_id) = objects.get(primary).map(|object| object.id) else { return false };
+    let selected = |id| id == primary_id || extra.contains(&id);
+    roots.clear();
+    if roots.try_reserve_exact(extra.len().saturating_add(1).min(objects.len())).is_err() {
+        return false;
+    }
+    for (index, object) in objects.iter().enumerate() {
+        if !selected(object.id) {
+            continue;
+        }
+        let mut parent = object.parent;
+        while let Some(id) = parent {
+            if selected(id) {
+                break;
             }
-            let mut parent = o.parent;
-            while let Some(id) = parent {
-                if selected.contains(&id) {
-                    return None;
-                }
-                parent = parents.get(&id).copied().flatten();
-            }
-            Some(i)
-        })
-        .collect()
+            let Some(&index) = indices.get(&id) else { return false };
+            parent = objects[index].parent;
+        }
+        if !parent.is_some_and(selected) {
+            roots.push(index);
+        }
+    }
+    true
 }
 
+#[cfg(test)]
 fn edit_selection(
     objects: &mut [Object],
     primary: usize,
@@ -983,13 +999,38 @@ fn edit_selection(
     axis: usize,
     amount: f32,
 ) -> bool {
-    let Some(world) = world_transforms(objects) else { return false };
-    let roots = selection_roots(objects, primary, extra);
-    let indices: std::collections::HashMap<_, _> = objects.iter().enumerate().map(|(i, o)| (o.id, i)).collect();
-    let original = objects.to_vec();
+    edit_selection_with_scratch(objects, primary, extra, tool, axis, amount, &mut TransformScratch::default())
+}
+
+fn edit_selection_with_scratch(
+    objects: &mut [Object],
+    primary: usize,
+    extra: &std::collections::HashSet<uuid::Uuid>,
+    tool: Tool,
+    axis: usize,
+    amount: f32,
+    scratch: &mut TransformScratch,
+) -> bool {
+    if !world_transforms_into(objects, scratch) {
+        return false;
+    }
+    if !selection_roots(objects, primary, extra, &scratch.indices, &mut scratch.roots) {
+        return false;
+    }
+    scratch.rollback.clear();
+    if scratch.rollback.try_reserve_exact(scratch.roots.len()).is_err() {
+        return false;
+    }
+    scratch.rollback.extend(scratch.roots.iter().map(|&index| {
+        let object = &objects[index];
+        (index, object.position, object.size, object.rotation)
+    }));
     let direction = [Vec3::X, Vec3::Y, Vec3::Z][axis];
-    for i in roots {
-        let parent = objects[i].parent.and_then(|id| indices.get(&id)).map_or(Transform::IDENTITY, |&j| world[j]);
+    for &i in &scratch.roots {
+        let parent = objects[i]
+            .parent
+            .and_then(|id| scratch.indices.get(&id))
+            .map_or(Transform::IDENTITY, |&j| scratch.output[j]);
         match tool {
             Tool::Move => {
                 let delta = parent.rotation.inverse() * (direction * amount) / parent.scale;
@@ -997,9 +1038,10 @@ fn edit_selection(
             }
             Tool::Rotate => {
                 let rotation = Quat::from_axis_angle(direction, amount);
-                let position = world[primary].position + rotation * (world[i].position - world[primary].position);
+                let position = scratch.output[primary].position
+                    + rotation * (scratch.output[i].position - scratch.output[primary].position);
                 objects[i].position = (parent.rotation.inverse() * (position - parent.position)) / parent.scale;
-                objects[i].rotation = (parent.rotation.inverse() * rotation * world[i].rotation).normalize();
+                objects[i].rotation = (parent.rotation.inverse() * rotation * scratch.output[i].rotation).normalize();
             }
             Tool::Scale => {
                 let factor = (1. + amount).clamp(0.01, 100.);
@@ -1008,8 +1050,12 @@ fn edit_selection(
             Tool::Select => {}
         }
     }
-    if world_transforms(objects).is_none() {
-        objects.clone_from_slice(&original);
+    if !world_transforms_into(objects, scratch) {
+        for &(index, position, size, rotation) in &scratch.rollback {
+            objects[index].position = position;
+            objects[index].size = size;
+            objects[index].rotation = rotation;
+        }
         return false;
     }
     true
@@ -1486,30 +1532,63 @@ impl Transform {
     const IDENTITY: Self = Self { position: Vec3::ZERO, scale: Vec3::ONE, rotation: Quat::IDENTITY };
 }
 
+#[derive(Default)]
+struct TransformScratch {
+    indices: std::collections::HashMap<uuid::Uuid, usize>,
+    positions: Vec<Option<Transform>>,
+    chain: Vec<usize>,
+    output: Vec<Transform>,
+    roots: Vec<usize>,
+    rollback: Vec<(usize, Vec3, Vec3, Quat)>,
+}
+
 // Cubes use their local size as scale. Child offsets and sizes inherit parent scale.
 fn world_transforms(objects: &[Object]) -> Option<Vec<Transform>> {
-    use std::collections::HashMap;
-    let indices: HashMap<_, _> = objects.iter().enumerate().map(|(i, o)| (o.id, i)).collect();
-    let mut positions: Vec<Option<Transform>> = vec![None; objects.len()];
+    let mut scratch = TransformScratch::default();
+    world_transforms_into(objects, &mut scratch).then_some(scratch.output)
+}
+
+fn world_transforms_into(objects: &[Object], scratch: &mut TransformScratch) -> bool {
+    scratch.indices.clear();
+    if scratch.indices.try_reserve(objects.len()).is_err() {
+        return false;
+    }
+    for (index, object) in objects.iter().enumerate() {
+        if scratch.indices.insert(object.id, index).is_some() {
+            return false;
+        }
+    }
+    scratch.positions.clear();
+    if scratch.positions.try_reserve_exact(objects.len()).is_err() {
+        return false;
+    }
+    scratch.positions.resize(objects.len(), None);
+    scratch.chain.clear();
+    if scratch.chain.try_reserve_exact(objects.len()).is_err() {
+        return false;
+    }
     for start in 0..objects.len() {
-        let mut chain = Vec::new();
+        scratch.chain.clear();
         let mut cursor = Some(start);
         let mut base = Transform::IDENTITY;
         while let Some(i) = cursor {
-            if let Some(pos) = positions[i] {
+            if let Some(pos) = scratch.positions[i] {
                 base = pos;
                 break;
             }
-            if chain.len() >= objects.len() {
-                return None;
+            if scratch.chain.len() >= objects.len() {
+                return false;
             }
-            chain.push(i);
+            scratch.chain.push(i);
             cursor = match objects[i].parent {
-                Some(id) => Some(*indices.get(&id)?),
+                Some(id) => match scratch.indices.get(&id) {
+                    Some(&index) => Some(index),
+                    None => return false,
+                },
                 None => None,
             };
         }
-        for i in chain.into_iter().rev() {
+        for &i in scratch.chain.iter().rev() {
             if !objects[i].position.is_finite()
                 || objects[i].position.abs().max_element() > 1_000_000.
                 || !objects[i].size.is_finite()
@@ -1518,7 +1597,7 @@ fn world_transforms(objects: &[Object]) -> Option<Vec<Transform>> {
                 || !objects[i].rotation.is_finite()
                 || (objects[i].rotation.length_squared() - 1.).abs() > 0.001
             {
-                return None;
+                return false;
             }
             base = Transform {
                 position: base.position + base.rotation * (objects[i].position * base.scale),
@@ -1531,12 +1610,20 @@ fn world_transforms(objects: &[Object]) -> Option<Vec<Transform>> {
                 || base.scale.max_element() > 1_000_000.
                 || base.position.abs().max_element() > 1_000_000.
             {
-                return None;
+                return false;
             }
-            positions[i] = Some(base);
+            scratch.positions[i] = Some(base);
         }
     }
-    positions.into_iter().collect()
+    if scratch.output.try_reserve_exact(scratch.positions.len().saturating_sub(scratch.output.len())).is_err() {
+        return false;
+    }
+    scratch.output.clear();
+    for position in &scratch.positions {
+        let Some(position) = position else { return false };
+        scratch.output.push(*position);
+    }
+    true
 }
 
 #[cfg(test)]
@@ -1774,13 +1861,26 @@ impl eframe::App for Studio {
                         break;
                     }
                 }
-                if let Some(poses) = bodies
-                    .iter()
-                    .map(|body| Some((physics.position(*body)?, physics.rotation(*body)?)))
-                    .collect::<Option<Vec<_>>>()
+                self.pose_positions.clear();
+                self.pose_rotations.clear();
+                if self.pose_positions.try_reserve(bodies.len()).is_err()
+                    || self.pose_rotations.try_reserve(bodies.len()).is_err()
                 {
-                    let (positions, rotations): (Vec<_>, Vec<_>) = poses.into_iter().unzip();
-                    set_world_poses(&mut self.objects, &positions, &rotations);
+                    self.status = "Physics pose buffer allocation failed".into();
+                } else {
+                    let mut valid = true;
+                    for body in bodies.iter() {
+                        let (Some(position), Some(rotation)) = (physics.position(*body), physics.rotation(*body))
+                        else {
+                            valid = false;
+                            break;
+                        };
+                        self.pose_positions.push(position);
+                        self.pose_rotations.push(rotation);
+                    }
+                    if valid {
+                        set_world_poses(&mut self.objects, &self.pose_positions, &self.pose_rotations);
+                    }
                 }
             }
             #[cfg(not(feature = "native"))]
@@ -1792,9 +1892,20 @@ impl eframe::App for Studio {
                     }
                 }
                 if let Some(transforms) = world_transforms(&self.objects) {
-                    let positions: Vec<_> = physics.bodies().iter().map(|b| b.position).collect();
-                    let rotations: Vec<_> = transforms.iter().map(|t| t.rotation).collect();
-                    set_world_poses(&mut self.objects, &positions, &rotations);
+                    let bodies = physics.bodies();
+                    self.pose_positions.clear();
+                    self.pose_rotations.clear();
+                    if bodies.len() != transforms.len() {
+                        self.status = "Physics body count does not match the scene".into();
+                    } else if self.pose_positions.try_reserve(bodies.len()).is_err()
+                        || self.pose_rotations.try_reserve(transforms.len()).is_err()
+                    {
+                        self.status = "Physics pose buffer allocation failed".into();
+                    } else {
+                        self.pose_positions.extend(bodies.iter().map(|body| body.position));
+                        self.pose_rotations.extend(transforms.iter().map(|transform| transform.rotation));
+                        set_world_poses(&mut self.objects, &self.pose_positions, &self.pose_rotations);
+                    }
                 }
             }
             ctx.request_repaint();
@@ -2704,24 +2815,30 @@ impl eframe::App for Studio {
                 let q = view.transform_point3(v);
                 r.rect.center() + vec2(q.x, -q.y) * (r.rect.height() / distance * 0.85)
             };
-            let transforms = world_transforms(&self.objects).unwrap();
-            let positions: Vec<_> = transforms.iter().map(|t| t.position).collect();
-            let origin = project(positions[self.selected]);
+            if !world_transforms_into(&self.objects, &mut self.transform_scratch) {
+                self.status = "Could not resolve scene transforms".into();
+                return;
+            }
+            let selected_transform = self.transform_scratch.output[self.selected];
+            let selected_position = selected_transform.position;
+            let origin = project(selected_position);
             let axes = [Vec3::X, Vec3::Y, Vec3::Z];
             let gizmo_len = self.distance * 0.12;
             let ends = axes.map(|a| {
-                let axis = if self.tool == Tool::Scale { transforms[self.selected].rotation * a } else { a };
-                project(positions[self.selected] + axis * gizmo_len)
+                let axis = if self.tool == Tool::Scale { selected_transform.rotation * a } else { a };
+                project(selected_position + axis * gizmo_len)
             });
-            let rings = axes.map(|axis| {
-                let u = if axis.x > 0.5 { Vec3::Y } else { Vec3::X };
-                let v = axis.cross(u);
-                (0..=64)
-                    .map(|j| {
-                        let angle = std::f32::consts::TAU * j as f32 / 64.;
-                        project(positions[self.selected] + (u * angle.cos() + v * angle.sin()) * gizmo_len)
-                    })
-                    .collect::<Vec<_>>()
+            let rings = (self.tool == Tool::Rotate).then(|| {
+                axes.map(|axis| {
+                    let u = if axis.x > 0.5 { Vec3::Y } else { Vec3::X };
+                    let v = axis.cross(u);
+                    (0..=64)
+                        .map(|j| {
+                            let angle = std::f32::consts::TAU * j as f32 / 64.;
+                            project(selected_position + (u * angle.cos() + v * angle.sin()) * gizmo_len)
+                        })
+                        .collect::<Vec<_>>()
+                })
             });
             if r.drag_started_by(PointerButton::Primary) && ui.input(|i| i.modifiers.shift) && !self.playing {
                 self.marquee_start = ui.input(|i| i.pointer.press_origin());
@@ -2737,7 +2854,7 @@ impl eframe::App for Studio {
                     self.active_axis = (0..3)
                         .filter_map(|i| {
                             if self.tool == Tool::Rotate {
-                                let (distance, _) = nearest_ring_segment(&rings[i], pointer);
+                                let (distance, _) = nearest_ring_segment(&rings.as_ref()?[i], pointer);
                                 return (distance < 12.).then_some((i, distance));
                             }
                             let d = ends[i] - origin;
@@ -2760,29 +2877,31 @@ impl eframe::App for Studio {
                             } else {
                                 delta
                             };
-                            edit_selection(
+                            edit_selection_with_scratch(
                                 &mut self.objects,
                                 self.selected,
                                 &self.extra_selection,
                                 Tool::Move,
                                 i,
                                 delta,
+                                &mut self.transform_scratch,
                             );
                         }
                         Tool::Scale => {
-                            let amount = delta / transforms[self.selected].scale[i].max(0.000001);
-                            edit_selection(
+                            let amount = delta / selected_transform.scale[i].max(0.000001);
+                            edit_selection_with_scratch(
                                 &mut self.objects,
                                 self.selected,
                                 &self.extra_selection,
                                 Tool::Scale,
                                 i,
                                 amount,
+                                &mut self.transform_scratch,
                             );
                         }
                         Tool::Rotate => {
                             let pointer = r.interact_pointer_pos().unwrap_or(origin);
-                            let (_, tangent) = nearest_ring_segment(&rings[i], pointer);
+                            let (_, tangent) = nearest_ring_segment(&rings.as_ref().unwrap()[i], pointer);
                             let angle = r.drag_delta().dot(tangent) / tangent.length_sq().max(0.01)
                                 * std::f32::consts::TAU
                                 / 64.;
@@ -2791,13 +2910,14 @@ impl eframe::App for Studio {
                             } else {
                                 angle
                             };
-                            edit_selection(
+                            edit_selection_with_scratch(
                                 &mut self.objects,
                                 self.selected,
                                 &self.extra_selection,
                                 Tool::Rotate,
                                 i,
                                 angle,
+                                &mut self.transform_scratch,
                             );
                         }
                         Tool::Select => {}
@@ -2821,14 +2941,18 @@ impl eframe::App for Studio {
                     );
                 }
             }
-            let transforms = world_transforms(&self.objects).unwrap_or_else(|| transforms.clone());
-            self.meshes.update(&self.objects, &transforms);
-            let bounds: Vec<_> = self
-                .objects
-                .iter()
-                .zip(&transforms)
-                .map(|(object, &transform)| self.meshes.bounds(object, transform).unwrap_or(transform))
-                .collect();
+            self.meshes.update(&self.objects, &self.transform_scratch.output);
+            self.viewport_bounds.clear();
+            if self.viewport_bounds.try_reserve(self.transform_scratch.output.len()).is_err() {
+                self.status = "Viewport transform buffer allocation failed".into();
+                return;
+            }
+            self.viewport_bounds.extend(
+                self.objects
+                    .iter()
+                    .zip(&self.transform_scratch.output)
+                    .map(|(object, &transform)| self.meshes.bounds(object, transform).unwrap_or(transform)),
+            );
             if self.gpu.is_none() && !self.gpu_failed {
                 match self
                     .gpu_state
@@ -2855,10 +2979,18 @@ impl eframe::App for Studio {
                         Err(error) => self.status = error,
                     }
                 }
-                let mut boxes = Vec::with_capacity(transforms.len() + 123);
+                self.viewport_boxes.clear();
+                let Some(box_capacity) = self.transform_scratch.output.len().checked_add(123) else {
+                    self.status = "Viewport instance count overflow".into();
+                    return;
+                };
+                if self.viewport_boxes.try_reserve(box_capacity).is_err() {
+                    self.status = "Viewport instance buffer allocation failed".into();
+                    return;
+                }
                 let identity = [0., 0., 0., 1.];
                 if !self.objects.iter().any(Object::is_terrain) {
-                    boxes.push(BoxInstance {
+                    self.viewport_boxes.push(BoxInstance {
                         center: [0., -0.07, 0.],
                         half_size: [30., 0.05, 30.],
                         material: [0.035, 0.045, 0.055, 0.],
@@ -2869,7 +3001,7 @@ impl eframe::App for Studio {
                         for (center, half_size) in
                             [([x, -0.012, 0.], [0.008, 0.005, 30.]), ([0., -0.012, x], [30., 0.005, 0.008])]
                         {
-                            boxes.push(BoxInstance {
+                            self.viewport_boxes.push(BoxInstance {
                                 center,
                                 half_size,
                                 material: [0.09, 0.12, 0.15, 0.],
@@ -2878,12 +3010,12 @@ impl eframe::App for Studio {
                         }
                     }
                 }
-                for (i, transform) in transforms.iter().enumerate() {
+                for (i, transform) in self.transform_scratch.output.iter().enumerate() {
                     if self.meshes.bounds(&self.objects[i], *transform).is_some() {
                         continue;
                     }
                     let selected = i == self.selected || self.extra_selection.contains(&self.objects[i].id);
-                    boxes.push(BoxInstance {
+                    self.viewport_boxes.push(BoxInstance {
                         center: transform.position.to_array(),
                         half_size: (transform.scale * 0.5).to_array(),
                         material: if selected {
@@ -2915,7 +3047,7 @@ impl eframe::App for Studio {
                 };
                 gpu.set_render_resolution(self.render_resolution.size());
                 gpu.set_render_quality(self.render_quality.0);
-                match gpu.render(&ctx, &boxes, view, eye, [distance, aspect], lights) {
+                match gpu.render(&ctx, &self.viewport_boxes, view, eye, [distance, aspect], lights) {
                     Ok(image) => gpu_image = image,
                     Err(error) => {
                         self.gpu_failed = true;
@@ -2944,7 +3076,8 @@ impl eframe::App for Studio {
                     p.rect_filled(rect, 0., Color32::from_rgba_unmultiplied(80, 160, 255, 35));
                     p.rect_stroke(rect, 0., Stroke::new(1.0_f32, Color32::LIGHT_BLUE), StrokeKind::Inside);
                     if r.drag_stopped() {
-                        let selected: Vec<_> = bounds
+                        let selected: Vec<_> = self
+                            .viewport_bounds
                             .iter()
                             .enumerate()
                             .filter_map(|(i, &bound)| projected_bounds_overlap(bound, rect, project).then_some(i))
@@ -2980,7 +3113,7 @@ impl eframe::App for Studio {
                     let hit = self
                         .objects
                         .iter()
-                        .zip(&transforms)
+                        .zip(&self.transform_scratch.output)
                         .enumerate()
                         .filter_map(|(i, (object, &transform))| {
                             self.meshes.raycast_object(object, transform, ray).map(|distance| (i, distance))
@@ -2992,8 +3125,12 @@ impl eframe::App for Studio {
                     }
                 }
             }
-            let mut faces = Vec::new();
-            for (i, bound) in bounds.iter().enumerate() {
+            self.viewport_faces.clear();
+            if self.viewport_faces.try_reserve(self.viewport_bounds.len().saturating_mul(3)).is_err() {
+                self.status = "Viewport face buffer allocation failed".into();
+                return;
+            }
+            for (i, bound) in self.viewport_bounds.iter().enumerate() {
                 for axis in 0..3 {
                     let mut n = Vec3::ZERO;
                     let local_eye = bound.rotation.inverse() * (eye - bound.position);
@@ -3004,11 +3141,11 @@ impl eframe::App for Studio {
                     let c = bound.position + bound.rotation * (n * bound.scale * 0.5);
                     let pts =
                         [-u - v, u - v, u + v, -u + v].map(|d| project(c + bound.rotation * (d * bound.scale * 0.5)));
-                    faces.push((view.transform_point3(c).z, i, axis, pts));
+                    self.viewport_faces.push((view.transform_point3(c).z, i, axis, pts));
                 }
             }
-            faces.sort_by(|a, b| a.0.total_cmp(&b.0));
-            for (_, i, axis, pts) in faces {
+            self.viewport_faces.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for &(_, i, axis, pts) in &self.viewport_faces {
                 let selected = i == self.selected || self.extra_selection.contains(&self.objects[i].id);
                 let color = if selected { Color32::from_rgb(255, 167, 60) } else { Color32::from_rgb(119, 176, 201) };
                 if gpu_image.is_none() {
@@ -3024,7 +3161,7 @@ impl eframe::App for Studio {
                     if object.mesh.is_none() || (i != self.selected && !self.extra_selection.contains(&object.id)) {
                         continue;
                     }
-                    let t = bounds[i];
+                    let t = self.viewport_bounds[i];
                     let corners: Vec<_> = (0..8)
                         .map(|bits| {
                             let local = Vec3::new(
@@ -3047,14 +3184,17 @@ impl eframe::App for Studio {
             #[cfg(feature = "native")]
             if let Some((id, route)) = &self.terrain_route {
                 if self.objects[self.selected].id == *id {
-                    let transform = transforms[self.selected];
+                    let transform = self.transform_scratch.output[self.selected];
                     let local_to_view = |point: [f32; 3]| {
                         project(transform.position + transform.rotation * (Vec3::from(point) * transform.scale))
                     };
-                    p.add(Shape::line(
-                        route.iter().copied().map(local_to_view).collect(),
-                        Stroke::new(2.5_f32, Color32::YELLOW),
-                    ));
+                    let mut route_points = route.iter().copied().map(local_to_view);
+                    if let Some(mut previous) = route_points.next() {
+                        for point in route_points {
+                            p.line_segment([previous, point], Stroke::new(2.5_f32, Color32::YELLOW));
+                            previous = point;
+                        }
+                    }
                     for endpoint in route.first().into_iter().chain(route.last()) {
                         p.circle_filled(local_to_view(*endpoint), 4., Color32::WHITE);
                     }
@@ -3063,7 +3203,7 @@ impl eframe::App for Studio {
             if self.tool != Tool::Select && !self.playing {
                 for (i, color) in [Color32::RED, Color32::GREEN, Color32::LIGHT_BLUE].into_iter().enumerate() {
                     if self.tool == Tool::Rotate {
-                        p.add(Shape::line(rings[i].clone(), Stroke::new(2.0_f32, color)));
+                        p.add(Shape::line(rings.as_ref().unwrap()[i].clone(), Stroke::new(2.0_f32, color)));
                         continue;
                     }
                     p.line_segment([origin, ends[i]], Stroke::new(3.0_f32, color));
@@ -3161,6 +3301,12 @@ fn main() -> eframe::Result {
         asset_filter: String::new(),
         asset_import_path: String::new(),
         meshes: studio_mesh::MeshLibrary::default(),
+        transform_scratch: TransformScratch::default(),
+        viewport_bounds: Vec::new(),
+        viewport_faces: Vec::new(),
+        viewport_boxes: Vec::new(),
+        pose_positions: Vec::new(),
+        pose_rotations: Vec::new(),
         terrain_brush: None,
         #[cfg(feature = "native")]
         terrain_route: None,
@@ -3501,7 +3647,11 @@ mod tests {
         let child = object(Vec3::Y, Some(parent.id));
         let extra = std::collections::HashSet::from([child.id]);
         let mut scene = vec![parent, child];
-        assert_eq!(selection_roots(&scene, 0, &extra), vec![0]);
+        let indices: std::collections::HashMap<_, _> =
+            scene.iter().enumerate().map(|(index, object)| (object.id, index)).collect();
+        let mut roots = Vec::new();
+        assert!(selection_roots(&scene, 0, &extra, &indices, &mut roots));
+        assert_eq!(roots, vec![0]);
         assert!(edit_selection(&mut scene, 0, &extra, Tool::Move, 0, 2.));
         let world = world_positions(&scene).unwrap();
         assert_eq!(world[0], Vec3::X * 2.);

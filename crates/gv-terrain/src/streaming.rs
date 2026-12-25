@@ -74,7 +74,10 @@ impl RegionStreamer {
         if self.pending.len() >= max_pending || self.resident.contains(&center) || self.pending.contains_key(&center) {
             return None;
         }
-        self.reserve_candidates(vec![center]).pop()
+        let mut candidates = Vec::new();
+        candidates.try_reserve_exact(1).ok()?;
+        candidates.push(center);
+        self.reserve_candidates(candidates).pop()
     }
 
     /// Reserve ahead of the camera while keeping every request inside its keep radius.
@@ -137,9 +140,19 @@ impl RegionStreamer {
                     <= i64::from(self.keep_radius)
             })
         {
-            return vec![center];
+            let mut candidates = Vec::new();
+            if candidates.try_reserve_exact(1).is_err() {
+                return candidates;
+            }
+            candidates.push(center);
+            return candidates;
         }
         let mut nearest = BinaryHeap::new();
+        let side = self.load_radius as usize * 2 + 1;
+        let capacity = budget.min(side * side);
+        if nearest.try_reserve(capacity).is_err() {
+            return Vec::new();
+        }
         for ring in 0..=self.load_radius {
             let horizontal =
                 (-ring..=ring).map(|x| (x, -ring)).chain((-ring..=ring).filter(|_| ring > 0).map(|x| (x, ring)));
@@ -170,11 +183,20 @@ impl RegionStreamer {
                 break;
             }
         }
-        nearest.into_sorted_vec().into_iter().map(|(_, x, y)| RegionId(IVec2Compat { x, y })).collect()
+        let sorted = nearest.into_sorted_vec();
+        let mut candidates = Vec::new();
+        if candidates.try_reserve_exact(sorted.len()).is_err() {
+            return Vec::new();
+        }
+        candidates.extend(sorted.into_iter().map(|(_, x, y)| RegionId(IVec2Compat { x, y })));
+        candidates
     }
 
     fn reserve_candidates(&mut self, candidates: Vec<RegionId>) -> Vec<LoadTicket> {
-        let mut tickets = Vec::with_capacity(candidates.len());
+        let mut tickets = Vec::new();
+        if tickets.try_reserve_exact(candidates.len()).is_err() || self.pending.try_reserve(candidates.len()).is_err() {
+            return tickets;
+        }
         for region in candidates {
             let Some(generation) = self.generation.checked_add(1) else { break };
             self.generation = generation;
@@ -203,19 +225,26 @@ impl RegionStreamer {
 
     /// Invalidate requests outside the keep radius. The loader can cancel returned work.
     pub fn cancel_outside(&mut self, center: RegionId) -> Vec<LoadTicket> {
-        let mut cancelled: Vec<_> = self
+        let mut cancelled = Vec::new();
+        let outside = self
             .pending
-            .iter()
-            .filter_map(|(&region, &generation)| {
+            .keys()
+            .filter(|region| {
                 let dx = (i64::from(region.0.x) - i64::from(center.0.x)).abs();
                 let dy = (i64::from(region.0.y) - i64::from(center.0.y)).abs();
-                (dx.max(dy) > i64::from(self.keep_radius)).then_some(LoadTicket {
-                    region,
-                    generation,
-                    stream_id: self.stream_id,
-                })
+                dx.max(dy) > i64::from(self.keep_radius)
             })
-            .collect();
+            .count();
+        if cancelled.try_reserve_exact(outside).is_err() {
+            return cancelled;
+        }
+        for (&region, &generation) in &self.pending {
+            let dx = (i64::from(region.0.x) - i64::from(center.0.x)).abs();
+            let dy = (i64::from(region.0.y) - i64::from(center.0.y)).abs();
+            if dx.max(dy) > i64::from(self.keep_radius) {
+                cancelled.push(LoadTicket { region, generation, stream_id: self.stream_id });
+            }
+        }
         cancelled.sort_unstable_by_key(|t| (t.region.0.x, t.region.0.y));
         for ticket in &cancelled {
             self.pending.remove(&ticket.region);
@@ -235,8 +264,12 @@ impl RegionStreamer {
             let dy = i64::from(id.0.y) - i64::from(center.0.y);
             dx.abs().max(dy.abs())
         };
-        let mut unload: Vec<_> =
-            self.resident.iter().copied().filter(|&id| distance(id) > i64::from(self.keep_radius)).collect();
+        let mut unload = Vec::new();
+        let outside = self.resident.iter().filter(|&&id| distance(id) > i64::from(self.keep_radius)).count();
+        if unload.try_reserve_exact(outside).is_err() {
+            return unload;
+        }
+        unload.extend(self.resident.iter().copied().filter(|&id| distance(id) > i64::from(self.keep_radius)));
         unload.sort_unstable_by_key(|id| (id.0.x, id.0.y));
         unload
     }

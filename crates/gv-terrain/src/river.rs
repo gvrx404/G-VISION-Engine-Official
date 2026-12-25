@@ -110,7 +110,8 @@ impl River {
         if !origin.is_finite() || !spacing.is_finite() || spacing <= 0. || count == 0 || count > 16384 {
             return None;
         }
-        let mut flow = Vec::with_capacity(count as usize);
+        let mut flow = Vec::new();
+        flow.try_reserve_exact(count as usize).ok()?;
         for z in 0..size[1] {
             for x in 0..size[0] {
                 let point = origin + DVec2::new(f64::from(x), f64::from(z)) * spacing;
@@ -132,7 +133,8 @@ impl River {
         let ribbon = crate::spline::ribbon(self.path, spacing, origin, |x, z| {
             self.nearest(DVec2::new(x, z)).map_or(f64::NAN, |(t, _, _)| self.elevation(t))
         })?;
-        let mut normals = Vec::with_capacity(ribbon.positions.len());
+        let mut normals = Vec::new();
+        normals.try_reserve_exact(ribbon.positions.len()).ok()?;
         for p in &ribbon.positions {
             let world = origin + glam::Vec3::from_array(*p).as_dvec3();
             let (t, _, tangent) = self.nearest(DVec2::new(world.x, world.z))?;
