@@ -4,7 +4,7 @@ use crate::{
     Bounds, Ray,
 };
 use glam::{DVec3, Vec3};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SceneClosestPoint {
@@ -37,16 +37,20 @@ enum Node {
 }
 
 impl Node {
-    fn build_index(items: &mut [(u64, Bounds)]) -> (Vec<Self>, Option<usize>) {
+    fn build_index(items: &mut [(u64, Bounds)]) -> Result<(Vec<Self>, Option<usize>), &'static str> {
         if items.is_empty() {
-            return (Vec::new(), None);
+            return Ok((Vec::new(), None));
         }
-        let capacity = items.len().saturating_mul(2).saturating_sub(1);
+        let capacity = items
+            .len()
+            .checked_mul(2)
+            .and_then(|count| count.checked_sub(1))
+            .ok_or("static scene index exceeds limits")?;
         let mut nodes = Vec::new();
-        nodes.reserve_exact(capacity);
+        nodes.try_reserve_exact(capacity).map_err(|_| "static scene index allocation failed")?;
         let root = Self::build(items, &mut nodes);
         debug_assert_eq!(nodes.len(), capacity);
-        (nodes, Some(root))
+        Ok((nodes, Some(root)))
     }
 
     fn bounds(nodes: &[Self], index: usize) -> Bounds {
@@ -253,6 +257,7 @@ pub struct SceneUpdateStats {
 pub struct StaticMeshScene {
     meshes: BTreeMap<u64, TriangleMesh>,
     nodes: Vec<Node>,
+    update_ids: Vec<u64>,
     root: Option<usize>,
     revision: u64,
 }
@@ -265,9 +270,11 @@ impl StaticMeshScene {
                 return Err("duplicate static mesh ID");
             }
         }
-        let mut items: Vec<_> = map.iter().map(|(&id, mesh)| (id, mesh.bounds())).collect();
-        let (nodes, root) = Node::build_index(&mut items);
-        Ok(Self { meshes: map, nodes, root, revision: 0 })
+        let mut items = Vec::new();
+        items.try_reserve_exact(map.len()).map_err(|_| "static scene bounds allocation failed")?;
+        items.extend(map.iter().map(|(&id, mesh)| (id, mesh.bounds())));
+        let (nodes, root) = Node::build_index(&mut items)?;
+        Ok(Self { meshes: map, nodes, update_ids: Vec::new(), root, revision: 0 })
     }
 
     pub fn revision(&self) -> u64 {
@@ -284,9 +291,11 @@ impl StaticMeshScene {
         self.nodes.capacity().saturating_mul(std::mem::size_of::<Node>())
     }
 
-    /// Retained triangle meshes and broad-phase node buffer capacity.
+    /// Retained mesh, broad-phase and batch-validation buffer capacities.
     pub fn memory_bytes(&self) -> usize {
-        self.mesh_memory_bytes().saturating_add(self.spatial_index_memory_bytes())
+        self.mesh_memory_bytes()
+            .saturating_add(self.spatial_index_memory_bytes())
+            .saturating_add(self.update_ids.capacity().saturating_mul(std::mem::size_of::<u64>()))
     }
 
     /// Apply a streaming batch and rebuild the index once. Upserts replace
@@ -298,18 +307,48 @@ impl StaticMeshScene {
     /// Apply a batch and report whether the broad-phase index was rebuilt.
     pub fn update_with_stats(
         &mut self,
-        upserts: Vec<(u64, TriangleMesh)>,
+        mut upserts: Vec<(u64, TriangleMesh)>,
         removals: &[u64],
     ) -> Result<SceneUpdateStats, &'static str> {
-        let mut ids = BTreeSet::new();
+        self.update_drain_with_stats(&mut upserts, removals)
+    }
+
+    /// Apply a batch from reusable caller-owned storage, draining meshes after
+    /// validation and index construction so the vector retains its capacity.
+    pub fn update_drain(
+        &mut self,
+        upserts: &mut Vec<(u64, TriangleMesh)>,
+        removals: &[u64],
+    ) -> Result<(), &'static str> {
+        self.update_drain_with_stats(upserts, removals).map(|_| ())
+    }
+
+    /// Apply a reusable batch and report whether the broad-phase index rebuilt.
+    pub fn update_drain_with_stats(
+        &mut self,
+        upserts: &mut Vec<(u64, TriangleMesh)>,
+        removals: &[u64],
+    ) -> Result<SceneUpdateStats, &'static str> {
         for &id in removals {
-            if !ids.insert(id) || !self.meshes.contains_key(&id) {
+            if !self.meshes.contains_key(&id) {
                 return Err("invalid static mesh removal");
             }
         }
-        for (id, _) in &upserts {
-            if !ids.insert(*id) {
-                return Err("duplicate static mesh update");
+        let id_count = removals.len().checked_add(upserts.len()).ok_or("static mesh update size overflow")?;
+        let ids = &mut self.update_ids;
+        ids.clear();
+        ids.try_reserve_exact(id_count).map_err(|_| "static mesh update allocation failed")?;
+        ids.extend_from_slice(removals);
+        ids.extend(upserts.iter().map(|(id, _)| *id));
+        ids.sort_unstable();
+        for pair in ids.windows(2) {
+            if pair[0] == pair[1] {
+                let removal_count = removals.iter().filter(|&&id| id == pair[0]).take(2).count();
+                return Err(if removal_count > 1 {
+                    "invalid static mesh removal"
+                } else {
+                    "duplicate static mesh update"
+                });
             }
         }
         if ids.is_empty() {
@@ -327,15 +366,34 @@ impl StaticMeshScene {
                     a.center != b.center || a.half != b.half
                 })
             });
+        let index = if rebuild {
+            let count = self
+                .meshes
+                .len()
+                .checked_sub(removals.len())
+                .and_then(|count| count.checked_add(inserted))
+                .ok_or("static scene mesh count overflow")?;
+            let mut items = Vec::new();
+            items.try_reserve_exact(count).map_err(|_| "static scene bounds allocation failed")?;
+            items.extend(
+                self.meshes
+                    .iter()
+                    .filter_map(|(&id, mesh)| ids.binary_search(&id).is_err().then_some((id, mesh.bounds()))),
+            );
+            items.extend(upserts.iter().map(|(id, mesh)| (*id, mesh.bounds())));
+            Some(Node::build_index(&mut items)?)
+        } else {
+            None
+        };
         for id in removals {
             self.meshes.remove(id);
         }
-        for (id, mesh) in upserts {
+        for (id, mesh) in upserts.drain(..) {
             self.meshes.insert(id, mesh);
         }
-        if rebuild {
-            let mut items: Vec<_> = self.meshes.iter().map(|(&id, mesh)| (id, mesh.bounds())).collect();
-            (self.nodes, self.root) = Node::build_index(&mut items);
+        if let Some((nodes, root)) = index {
+            self.nodes = nodes;
+            self.root = root;
         }
         self.revision = revision;
         Ok(SceneUpdateStats { inserted, replaced, removed: removals.len(), index_rebuilt: rebuild })

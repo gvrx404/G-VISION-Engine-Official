@@ -3,7 +3,7 @@
 #[path = "partition_collision_async.rs"]
 mod asynchronous;
 #[cfg(feature = "async-collision")]
-pub use asynchronous::{AsyncCollisionUpdates, AsyncPartitionCollision};
+pub use asynchronous::{AsyncCollisionUpdates, AsyncPartitionCollision, DEFAULT_ASYNC_COLLISION_MEMORY_BUDGET_BYTES};
 
 use crate::partition_terrain::{PartitionTerrain, TerrainChanges};
 use glam::{DVec3, Vec3};
@@ -76,7 +76,10 @@ pub struct PartitionCollision {
     meshes: BTreeSet<(i32, i32)>,
     pending: BTreeSet<(i32, i32)>,
     pending_order: Vec<(i32, i32)>,
+    upserts: Vec<(u64, TriangleMesh)>,
+    removals: Vec<u64>,
     cursor: Option<(i32, i32)>,
+    readiness_revision: u64,
 }
 
 // Slides and recovery can leave the original segment.
@@ -120,14 +123,23 @@ fn mesh_id((x, z): (i32, i32)) -> u64 {
 }
 
 fn cook(region: &TerrainRegion, origin: DVec3) -> Result<Option<TriangleMesh>, &'static str> {
-    let mesh = gv_terrain::collision::build(region).ok_or("invalid terrain collision")?;
-    if mesh.indices.is_empty() {
+    let (anchor, indices) = gv_terrain::collision::build_triangles_with_limit(
+        region,
+        gv_physics::triangle_mesh::MAX_TRIANGLE_MESH_TRIANGLES,
+    )
+    .ok_or("invalid or oversized terrain collision")?;
+    if indices.is_empty() {
         return Ok(None);
     }
-    let offset = mesh.anchor - origin;
-    TriangleMesh::from_iter(
-        mesh.vertices.into_iter().map(|p| (DVec3::from_array(p.map(f64::from)) + offset).as_vec3()),
-        &mesh.indices,
+    let offset = anchor - origin;
+    let width = region.resolution.x as usize;
+    TriangleMesh::from_triangles(
+        region.heights.iter().enumerate().map(|(index, &height)| {
+            let x = (index % width) as f32;
+            let z = (index / width) as f32;
+            (DVec3::new(f64::from(x), f64::from(height), f64::from(z)) + offset).as_vec3()
+        }),
+        indices,
     )
     .map(Some)
 }
@@ -141,7 +153,10 @@ impl PartitionCollision {
             meshes: BTreeSet::new(),
             pending: BTreeSet::new(),
             pending_order: Vec::new(),
+            upserts: Vec::new(),
+            removals: Vec::new(),
             cursor: None,
+            readiness_revision: 0,
         })
     }
 
@@ -155,8 +170,7 @@ impl PartitionCollision {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         self.origin.to_array().map(f64::to_bits).hash(&mut hash);
         self.scene.revision().hash(&mut hash);
-        self.installed.hash(&mut hash);
-        self.pending.hash(&mut hash);
+        self.readiness_revision.hash(&mut hash);
         hash.finish()
     }
 
@@ -164,8 +178,9 @@ impl PartitionCollision {
         &self.scene
     }
 
-    /// Static mesh and broad-phase storage plus region-key payloads. BTreeSet
-    /// node overhead, allocator bookkeeping and pending job output are excluded.
+    /// Static mesh, broad-phase and reusable update storage plus region-key
+    /// payloads. BTreeSet node overhead, allocator bookkeeping and pending job
+    /// output are excluded.
     pub fn memory_bytes(&self) -> usize {
         let key_bytes = std::mem::size_of::<(i32, i32)>();
         self.scene
@@ -174,6 +189,8 @@ impl PartitionCollision {
             .saturating_add(self.meshes.len().saturating_mul(key_bytes))
             .saturating_add(self.pending.len().saturating_mul(key_bytes))
             .saturating_add(self.pending_order.capacity().saturating_mul(key_bytes))
+            .saturating_add(self.upserts.capacity().saturating_mul(std::mem::size_of::<(u64, TriangleMesh)>()))
+            .saturating_add(self.removals.capacity().saturating_mul(std::mem::size_of::<u64>()))
     }
 
     /// Check a swept sphere against ready collision. Returns None for invalid
@@ -415,25 +432,34 @@ impl PartitionCollision {
         budget: usize,
         time_budget: Option<Duration>,
     ) -> CollisionUpdates {
-        let mut removals = Vec::new();
+        let removals = &mut self.removals;
+        removals.clear();
+        let mut readiness_changed = false;
         for id in changes.released.iter().copied().map(key) {
-            self.pending.remove(&id);
-            self.installed.remove(&id);
+            readiness_changed |= self.pending.remove(&id);
+            readiness_changed |= self.installed.remove(&id);
             if self.meshes.remove(&id) {
                 removals.push(mesh_id(id));
             }
         }
-        self.scene.update(Vec::new(), &removals).expect("tracked collision meshes");
-        self.pending.extend(changes.activated.iter().chain(edited).copied().map(key));
+        for id in changes.activated.iter().chain(edited).copied().map(key) {
+            readiness_changed |= self.pending.insert(id);
+        }
         self.pending_order.clear();
-        self.pending_order.extend(self.pending.iter().copied());
         if let Some(cursor) = self.cursor {
-            let split = self.pending_order.partition_point(|id| *id <= cursor);
-            self.pending_order.rotate_left(split);
+            use std::ops::Bound::{Excluded, Included, Unbounded};
+            self.pending_order.extend(
+                self.pending
+                    .range((Excluded(cursor), Unbounded))
+                    .chain(self.pending.range((Unbounded, Included(cursor))))
+                    .copied()
+                    .take(budget),
+            );
+        } else {
+            self.pending_order.extend(self.pending.iter().copied().take(budget));
         }
         let mut report = CollisionUpdates::default();
-        let mut upserts = Vec::new();
-        let mut empty_removals = Vec::new();
+        let upserts = &mut self.upserts;
         let started = Instant::now();
         for id @ (x, z) in self.pending_order.iter().copied().take(budget) {
             if time_budget.is_some_and(|limit| started.elapsed() >= limit) {
@@ -442,10 +468,10 @@ impl PartitionCollision {
             self.cursor = Some(id);
             let region_id = RegionId(IVec2Compat { x, y: z });
             let Some(region) = terrain.region(region_id) else {
-                self.pending.remove(&id);
-                self.installed.remove(&id);
+                readiness_changed |= self.pending.remove(&id);
+                readiness_changed |= self.installed.remove(&id);
                 if self.meshes.remove(&id) {
-                    empty_removals.push(mesh_id(id));
+                    removals.push(mesh_id(id));
                 }
                 continue;
             };
@@ -456,7 +482,7 @@ impl PartitionCollision {
                 }
                 Ok(None) => {
                     if self.meshes.remove(&id) {
-                        empty_removals.push(mesh_id(id));
+                        removals.push(mesh_id(id));
                     }
                 }
                 Err(_) => {
@@ -464,11 +490,16 @@ impl PartitionCollision {
                     continue;
                 }
             }
-            self.pending.remove(&id);
-            self.installed.insert(id);
+            readiness_changed |= self.pending.remove(&id);
+            readiness_changed |= self.installed.insert(id);
             report.installed += 1;
         }
-        self.scene.update(upserts, &empty_removals).expect("unique collision updates");
+        upserts.sort_unstable_by_key(|(id, _)| *id);
+        removals.retain(|removed| upserts.binary_search_by_key(removed, |(id, _)| *id).is_err());
+        self.scene.update_drain(upserts, removals).expect("unique collision updates");
+        if readiness_changed {
+            self.readiness_revision = self.readiness_revision.wrapping_add(1);
+        }
         self.pending_order.clear();
         report.pending = self.pending.len();
         report
@@ -517,15 +548,15 @@ mod tests {
         let origin = DVec3::new(200_000., 1., -4.);
         let mut collision = PartitionCollision::new(origin).unwrap();
         assert_eq!(collision.update(&terrain, &changes, &[], 0).pending, 1);
-        let pending_order_capacity = collision.pending_order.capacity();
-        assert!(pending_order_capacity >= 1);
-        assert!(collision.memory_bytes() >= pending_order_capacity * std::mem::size_of::<(i32, i32)>());
         assert_eq!(
             collision
                 .update_with_time_budget(&terrain, &TerrainChanges::default(), &[], 1, Some(Duration::ZERO))
                 .pending,
             1
         );
+        let pending_order_capacity = collision.pending_order.capacity();
+        assert!(pending_order_capacity >= 1);
+        assert!(collision.memory_bytes() >= pending_order_capacity * std::mem::size_of::<(i32, i32)>());
         assert_eq!(collision.pending_order.capacity(), pending_order_capacity);
         assert!(!collision.ready(id));
         assert_eq!(collision.update(&terrain, &TerrainChanges::default(), &[], 1).installed, 1);
@@ -687,6 +718,19 @@ mod tests {
         assert!(collision.scene().sphere_contact(Vec3::new(1., 2., 1.), 1., &mut Default::default()).is_none());
         drop(stream);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn pending_scratch_only_copies_the_frame_budget() {
+        let terrain = PartitionTerrain::new(3).unwrap();
+        let mut collision = PartitionCollision::new(DVec3::ZERO).unwrap();
+        collision.pending.extend((0..4096).map(|x| (x, 0)));
+
+        let report = collision.update(&terrain, &TerrainChanges::default(), &[], 1);
+
+        assert_eq!(report.pending, 4095);
+        assert!(collision.pending_order.capacity() < 64);
+        assert!(collision.memory_bytes() >= collision.pending_order.capacity() * std::mem::size_of::<(i32, i32)>());
     }
 
     fn uuid_name() -> u128 {

@@ -22,8 +22,8 @@ bounding volume hierarchy from indexed triangles and supports double-sided
 nearest-hit ray queries. Inputs are validated. Mesh geometry and returned
 normals are in the mesh coordinate space. Transform rays into that space
 before querying and convert hit positions back to world space when instances
-are scaled. One collision mesh is limited to 2,000,000 vertices and 6,000,000
-indices; large worlds should use streamed collision chunks.
+are scaled. One collision mesh is limited to 2,000,000 vertices and 2,097,152
+triangles; large worlds should use streamed collision chunks.
 `TriangleMesh::memory_bytes` and `StaticMeshScene::mesh_memory_bytes` report
 retained geometry capacities. `StaticMeshScene::spatial_index_memory_bytes`
 reports the flat broad-phase node buffer capacity, and `memory_bytes` combines
@@ -32,9 +32,27 @@ reference `PhysicsWorld` and `PhysicsSnapshot` also report retained body-vector
 capacities. `BoxWorld::memory_bytes` includes body storage and its reusable
 body and broad-phase scratch buffers. `MeshQueryScratch::memory_bytes` reports
 the reusable BVH traversal stack separately. `PartitionCollision::memory_bytes`
-adds the static scene estimate and region-key payloads. The async collision
-estimate adds revision keys, queued/running keys and submission scratch; tree
-node overhead, channel storage and worker completion payloads are excluded.
+adds the static scene estimate, retained mesh-batch scratch and region-key
+payloads. The async collision estimate adds revision keys, queued/running keys,
+submission scratch, and estimated in-flight region and mesh payloads under a
+configurable 256 MiB default worker reservation budget; tree node overhead and
+channel storage are excluded. Per-frame async reports expose budget-blocked
+work and reserved bytes. Terrain collision cooks move owned triangle indices
+into physics and stream positions directly from resident heights to avoid
+temporary full-mesh buffers.
+Collision readiness signatures use a revision counter, so cached route checks do
+not hash every resident region on each query.
+`PartitionTerrain::region_payload_capacity_bytes` reports resident terrain
+vector capacity. `StreamedCollisionWorld::memory` combines the stream estimate,
+terrain region buffers, collision estimate and pending region keys on demand.
+It walks the resident collections, so callers should sample it for diagnostics
+instead of calculating it on every frame. Terrain edit fingerprints hash the
+validated resident fields directly without encoding a temporary byte payload.
+Non-transactional height, material and hole sample batches prevalidate their
+affected regions and fallibly reserve changed-region scratch before mutation,
+then update only touched resident values rather than cloning full terrain
+tiles. Border edits deduplicate their affected region keys before refreshing
+content fingerprints.
 Studio retains lazily cooked collision BVHs under a 256 MiB cache budget.
 Oversized BVHs remain queryable but are rebuilt for later queries.
 

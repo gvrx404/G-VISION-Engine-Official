@@ -2,7 +2,7 @@
 use crate::{
     partition::Cell,
     partition_collision::{AsyncCollisionUpdates, AsyncPartitionCollision, PartitionCollision},
-    partition_stream::{PartitionChanges, PartitionStream, PartitionStreamStats},
+    partition_stream::{PartitionChanges, PartitionStream, PartitionStreamStats, StreamPayloadMemory},
     partition_terrain::{BrushFalloff, HeightTransaction, PartitionTerrain, TerrainChanges},
     terrain_edit_store::TerrainEditStore,
 };
@@ -49,6 +49,17 @@ pub struct StreamedCollisionFrame {
     pub unsaved_releases: Vec<RegionId>,
 }
 
+/// Payload-level memory breakdown for a streamed terrain and collision world.
+/// Container nodes, allocator metadata and worker completion messages are excluded.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct StreamedCollisionMemory {
+    pub stream: StreamPayloadMemory,
+    pub terrain_region_capacity: usize,
+    pub collision: usize,
+    pub pending_region_keys: usize,
+    pub tracked_total: usize,
+}
+
 /// Owns the update order so collision changes are applied before completed
 /// jobs can be installed. The caller supplies budgets for each frame.
 pub struct StreamedCollisionWorld {
@@ -80,6 +91,24 @@ impl StreamedCollisionWorld {
 
     pub fn collision(&self) -> &PartitionCollision {
         self.collision.collision()
+    }
+
+    /// Snapshot tracked payload capacities across the stream, terrain and collision layers.
+    pub fn memory(&self) -> StreamedCollisionMemory {
+        let stream = self.stream.payload_memory();
+        let terrain_region_capacity = self.terrain.region_payload_capacity_bytes();
+        let collision = self.collision.memory_bytes();
+        let pending_region_keys = self
+            .restore_pending
+            .len()
+            .saturating_add(self.dirty.len())
+            .saturating_mul(std::mem::size_of::<(i32, i32)>());
+        let tracked_total = stream
+            .accounted_upper_bound()
+            .saturating_add(terrain_region_capacity)
+            .saturating_add(collision)
+            .saturating_add(pending_region_keys);
+        StreamedCollisionMemory { stream, terrain_region_capacity, collision, pending_region_keys, tracked_total }
     }
 
     /// Advance a sphere-center agent using this world's current collision state.
@@ -604,9 +633,26 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(world.collision().ready(id));
+        let memory = world.memory();
+        assert!(memory.stream.resident_capacity > 0);
+        assert!(memory.terrain_region_capacity > 0);
+        assert!(memory.collision > 0);
+        assert!(memory.tracked_total >= memory.stream.accounted_upper_bound());
         let missing = RegionId(IVec2Compat { x: 99, y: 99 });
         let frame = world.update(&[cell], &[missing, missing], budgets, None).unwrap();
         assert_eq!(frame.collision.queued, 0);
+        let memory = world.memory();
+        assert!(memory.tracked_total > 0);
+        assert!(memory.collision > 0);
+        assert_eq!(
+            memory.tracked_total,
+            memory
+                .stream
+                .accounted_upper_bound()
+                .saturating_add(memory.terrain_region_capacity)
+                .saturating_add(memory.collision)
+                .saturating_add(memory.pending_region_keys)
+        );
         assert!(world.collision().ready(id));
         assert!(world
             .collision()

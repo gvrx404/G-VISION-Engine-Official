@@ -5,8 +5,10 @@ use glam::Vec3;
 /// Upper bound for one static collision mesh. Large worlds should be split
 /// into streamed collision chunks so mesh cooking has a predictable footprint.
 pub const MAX_TRIANGLE_MESH_VERTICES: usize = 2_000_000;
+/// Supports the maximum 1025-by-1025 terrain region with two triangles per cell.
+pub const MAX_TRIANGLE_MESH_TRIANGLES: usize = 2_097_152;
 /// Maximum index payload accepted for one static collision mesh.
-pub const MAX_TRIANGLE_MESH_INDICES: usize = 6_000_000;
+pub const MAX_TRIANGLE_MESH_INDICES: usize = MAX_TRIANGLE_MESH_TRIANGLES * 3;
 const TRIANGLES_PER_LEAF: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -209,6 +211,24 @@ pub struct TriangleMesh {
 }
 
 impl TriangleMesh {
+    /// Estimate retained mesh payload bytes for a validated geometry size.
+    pub fn estimated_memory_bytes(vertex_count: usize, triangle_count: usize) -> Option<usize> {
+        if vertex_count == 0
+            || vertex_count > MAX_TRIANGLE_MESH_VERTICES
+            || triangle_count == 0
+            || triangle_count > MAX_TRIANGLE_MESH_TRIANGLES
+        {
+            return None;
+        }
+        let leaf_count = triangle_count.div_ceil(TRIANGLES_PER_LEAF);
+        let node_count = leaf_count.checked_mul(2)?.checked_sub(1)?;
+        vertex_count
+            .checked_mul(std::mem::size_of::<Vec3>())?
+            .checked_add(triangle_count.checked_mul(std::mem::size_of::<[u32; 3]>())?)?
+            .checked_add(triangle_count.checked_mul(std::mem::size_of::<usize>())?)?
+            .checked_add(node_count.checked_mul(std::mem::size_of::<Node>())?)
+    }
+
     /// Retained vector capacities, excluding allocator bookkeeping.
     pub fn memory_bytes(&self) -> usize {
         self.vertices
@@ -233,6 +253,30 @@ impl TriangleMesh {
         if indices.len() > MAX_TRIANGLE_MESH_INDICES {
             return Err("triangle mesh exceeds geometry limits");
         }
+        let vertices = vertices.into_iter();
+        let (lower, _) = vertices.size_hint();
+        if lower > MAX_TRIANGLE_MESH_VERTICES {
+            return Err("triangle mesh exceeds geometry limits");
+        }
+        let triangle_count = indices.len() / 3;
+        let mut triangle_indices = Vec::new();
+        triangle_indices.try_reserve_exact(triangle_count).map_err(|_| "triangle mesh allocation failed")?;
+        triangle_indices.extend(indices.as_chunks::<3>().0.iter().copied());
+        Self::from_triangles(vertices, triangle_indices)
+    }
+
+    /// Builds a mesh from owned triangle indices without copying an
+    /// intermediate flat index buffer.
+    pub fn from_triangles(
+        vertices: impl IntoIterator<Item = Vec3>,
+        indices: Vec<[u32; 3]>,
+    ) -> Result<Self, &'static str> {
+        if indices.is_empty() {
+            return Err("invalid triangle mesh");
+        }
+        if indices.len() > MAX_TRIANGLE_MESH_TRIANGLES {
+            return Err("triangle mesh exceeds geometry limits");
+        }
         let input = vertices.into_iter();
         let (lower, _) = input.size_hint();
         if lower > MAX_TRIANGLE_MESH_VERTICES {
@@ -254,24 +298,20 @@ impl TriangleMesh {
         if vertices.is_empty() || vertices.iter().any(|v| !v.is_finite()) {
             return Err("invalid triangle mesh");
         }
-        if indices.iter().any(|&i| i as usize >= vertices.len()) {
+        if indices.iter().flatten().any(|&i| i as usize >= vertices.len()) {
             return Err("triangle index out of range");
         }
-        let triangle_count = indices.len() / 3;
-        let mut triangle_indices = Vec::new();
-        triangle_indices.try_reserve_exact(triangle_count).map_err(|_| "triangle mesh allocation failed")?;
-        triangle_indices.extend(indices.as_chunks::<3>().0.iter().copied());
         let mut order = Vec::new();
-        order.try_reserve_exact(triangle_count).map_err(|_| "triangle mesh allocation failed")?;
-        order.extend(0..triangle_count);
-        let leaf_count = triangle_count.div_ceil(TRIANGLES_PER_LEAF);
+        order.try_reserve_exact(indices.len()).map_err(|_| "triangle mesh allocation failed")?;
+        order.extend(0..indices.len());
+        let leaf_count = indices.len().div_ceil(TRIANGLES_PER_LEAF);
         let node_count = leaf_count
             .checked_mul(2)
             .and_then(|count| count.checked_sub(1))
             .ok_or("triangle mesh exceeds geometry limits")?;
         let mut nodes = Vec::new();
         nodes.try_reserve_exact(node_count).map_err(|_| "triangle mesh allocation failed")?;
-        let mut mesh = Self { vertices, indices: triangle_indices, order, nodes };
+        let mut mesh = Self { vertices, indices, order, nodes };
         mesh.build(0, mesh.order.len());
         Ok(mesh)
     }
