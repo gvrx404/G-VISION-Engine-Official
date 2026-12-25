@@ -30,9 +30,11 @@ reports the flat broad-phase node buffer capacity, and `memory_bytes` combines
 these payload estimates; map and allocator bookkeeping are excluded. The
 reference `PhysicsWorld` and `PhysicsSnapshot` also report retained body-vector
 capacities. `BoxWorld::memory_bytes` includes body storage and its reusable
-body and broad-phase scratch buffers. `PartitionCollision::memory_bytes` adds
-the static scene estimate and region-key payloads; async job outputs are not
-included.
+body and broad-phase scratch buffers. `MeshQueryScratch::memory_bytes` reports
+the reusable BVH traversal stack separately. `PartitionCollision::memory_bytes`
+adds the static scene estimate and region-key payloads. The async collision
+estimate adds revision keys, queued/running keys and submission scratch; tree
+node overhead, channel storage and worker completion payloads are excluded.
 Studio retains lazily cooked collision BVHs under a 256 MiB cache budget.
 Oversized BVHs remain queryable but are rebuilt for later queries.
 

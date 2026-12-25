@@ -1831,17 +1831,19 @@ impl PartitionScene {
             }
         }
         if self.decode_pool.is_some() {
-            pending_mesh_decodes = active_assets
+            pending_mesh_decodes = self
+                .active_asset_scratch
                 .iter()
-                .filter(|&&name| !self.cache.contains_key(name) && !self.rejected.contains(name))
+                .filter(|name| !self.cache.contains_key(name.as_ref()) && !self.rejected.contains(name.as_ref()))
                 .count();
-            deferred_mesh_decodes = active_assets
+            deferred_mesh_decodes = self
+                .active_asset_scratch
                 .iter()
-                .filter(|&&name| {
-                    !self.cache.contains_key(name)
-                        && !self.rejected.contains(name)
-                        && !self.decode_tasks.contains_key(name)
-                        && !self.decoded_meshes.contains_key(name)
+                .filter(|name| {
+                    !self.cache.contains_key(name.as_ref())
+                        && !self.rejected.contains(name.as_ref())
+                        && !self.decode_tasks.contains_key(name.as_ref())
+                        && !self.decoded_meshes.contains_key(name.as_ref())
                 })
                 .count();
         }

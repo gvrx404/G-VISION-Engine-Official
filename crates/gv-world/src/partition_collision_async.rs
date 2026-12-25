@@ -72,6 +72,18 @@ impl AsyncPartitionCollision {
         &self.collision
     }
 
+    /// Tracked collision payloads and async key/scratch storage. BTree node
+    /// overhead, channel internals and completed worker messages are excluded.
+    pub fn memory_bytes(&self) -> usize {
+        let key_bytes = std::mem::size_of::<Key>();
+        self.collision
+            .memory_bytes()
+            .saturating_add(self.revisions.len().saturating_mul(std::mem::size_of::<(Key, u64)>()))
+            .saturating_add(self.queued.len().saturating_mul(key_bytes))
+            .saturating_add(self.running.len().saturating_mul(std::mem::size_of::<(Key, u64)>()))
+            .saturating_add(self.submit_order.capacity().saturating_mul(key_bytes))
+    }
+
     /// Switch to a new local frame and queue resident regions for rebuilding.
     /// Queries remain unavailable until their new collision has been installed.
     /// In-flight results from the previous frame are discarded on completion.
@@ -302,6 +314,7 @@ mod tests {
         assert_eq!(collision.update_near(&terrain, &prioritized, &[], 1, 0, id).submitted, 1);
         let submit_order_capacity = collision.submit_order.capacity();
         assert!(submit_order_capacity >= 2);
+        assert!(collision.memory_bytes() >= collision.collision.memory_bytes());
         assert!(collision.running.iter().any(|(key, _)| *key == super::key(id)));
         assert!(!collision.collision().ready(id));
         let released = TerrainChanges { released: vec![id], ..Default::default() };

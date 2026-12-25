@@ -190,6 +190,11 @@ pub struct MeshQueryScratch {
 }
 
 impl MeshQueryScratch {
+    /// Retained BVH traversal stack capacity, excluding allocator metadata.
+    pub fn memory_bytes(&self) -> usize {
+        self.stack.capacity().saturating_mul(std::mem::size_of::<(usize, f64)>())
+    }
+
     pub fn stats(&self) -> MeshQueryStats {
         self.stats
     }
@@ -699,10 +704,12 @@ mod tests {
         let mut scratch = MeshQueryScratch::default();
         assert_eq!(mesh.raycast_with_scratch(ray, &mut scratch), mesh.raycast(ray));
         let capacity = scratch.stack.capacity();
+        assert_eq!(scratch.memory_bytes(), capacity * std::mem::size_of::<(usize, f64)>());
         assert!(mesh.raycast_with_scratch(Ray { direction: Vec3::ZERO, ..ray }, &mut scratch).is_none());
         assert!(scratch.stack.is_empty());
         assert!(mesh.raycast_with_scratch(Ray { origin: Vec3::splat(10.), ..ray }, &mut scratch).is_none());
         assert_eq!(scratch.stack.capacity(), capacity);
+        assert_eq!(scratch.memory_bytes(), capacity * std::mem::size_of::<(usize, f64)>());
         assert_eq!(mesh.raycast_with_scratch(ray, &mut scratch), mesh.raycast(ray));
     }
 
