@@ -63,6 +63,9 @@ pub struct InstancedMesh {
     index_count: u32,
     count: u32,
     capacity: u32,
+    #[cfg(feature = "world-vegetation")]
+    upload_current: Vec<MeshInstance>,
+    upload_previous: Vec<MeshInstance>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -758,6 +761,9 @@ impl InstancedMesh {
             index_count,
             count: 0,
             capacity,
+            #[cfg(feature = "world-vegetation")]
+            upload_current: Vec::new(),
+            upload_previous: Vec::new(),
         })
     }
 
@@ -830,18 +836,22 @@ impl InstancedMesh {
         {
             return Err(GpuError::Frame("invalid instance history flags"));
         }
-        let mut encoded = Vec::new();
-        encoded.try_reserve_exact(previous.len()).map_err(|_| GpuError::Frame("instance upload allocation failed"))?;
-        encoded.extend(previous.iter().zip(instances).zip(history_valid).map(|((&p, &current), &valid)| {
-            if valid {
-                p
-            } else {
-                MeshInstance { scale: 0., ..current }
-            }
-        }));
-        if !encoded.is_empty() {
+        self.upload_previous.clear();
+        self.upload_previous
+            .try_reserve(previous.len())
+            .map_err(|_| GpuError::Frame("instance upload allocation failed"))?;
+        self.upload_previous.extend(previous.iter().zip(instances).zip(history_valid).map(
+            |((&p, &current), &valid)| {
+                if valid {
+                    p
+                } else {
+                    MeshInstance { scale: 0., ..current }
+                }
+            },
+        ));
+        if !self.upload_previous.is_empty() {
             queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(instances));
-            queue.write_buffer(&self.previous_instances, 0, bytemuck::cast_slice(&encoded));
+            queue.write_buffer(&self.previous_instances, 0, bytemuck::cast_slice(&self.upload_previous));
         }
         self.count = instances.len() as u32;
         Ok(())
@@ -862,25 +872,31 @@ impl InstancedMesh {
         if batch.len() > self.capacity as usize {
             return Err(GpuError::Frame("invalid vegetation instance count"));
         }
-        let mut current = Vec::new();
-        let mut previous = Vec::new();
-        current.try_reserve_exact(batch.len()).map_err(|_| GpuError::Frame("vegetation upload allocation failed"))?;
-        previous.try_reserve_exact(batch.len()).map_err(|_| GpuError::Frame("vegetation upload allocation failed"))?;
+        self.upload_current.clear();
+        self.upload_previous.clear();
+        self.upload_current
+            .try_reserve(batch.len())
+            .map_err(|_| GpuError::Frame("vegetation upload allocation failed"))?;
+        self.upload_previous
+            .try_reserve(batch.len())
+            .map_err(|_| GpuError::Frame("vegetation upload allocation failed"))?;
         for item in batch {
             let now = convert(item.current);
             let before = if item.valid { convert(item.previous) } else { MeshInstance { scale: 0., ..now } };
             if !valid_instance(&now) || (item.valid && !valid_instance(&before)) {
+                self.upload_current.clear();
+                self.upload_previous.clear();
                 return Err(GpuError::Frame("invalid vegetation instance history"));
             }
-            current.push(now);
-            previous.push(before);
+            self.upload_current.push(now);
+            self.upload_previous.push(before);
         }
         // Validate the entire batch before changing GPU buffers or the draw count.
-        if !current.is_empty() {
-            queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&current));
-            queue.write_buffer(&self.previous_instances, 0, bytemuck::cast_slice(&previous));
+        if !self.upload_current.is_empty() {
+            queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&self.upload_current));
+            queue.write_buffer(&self.previous_instances, 0, bytemuck::cast_slice(&self.upload_previous));
         }
-        self.count = current.len() as u32;
+        self.count = self.upload_current.len() as u32;
         Ok(())
     }
 

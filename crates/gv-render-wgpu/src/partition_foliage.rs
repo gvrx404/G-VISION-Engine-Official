@@ -5,7 +5,7 @@ use crate::{
 use gv_assets::mesh::Mesh;
 use gv_ecs::{Entity, Transform, World};
 use gv_world::{partition_entities::MeshAsset, partition_stream::PartitionStream};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use wgpu::TextureFormat;
 
 struct Batch {
@@ -13,10 +13,19 @@ struct Batch {
     vertices: Vec<InstanceVertex>,
     indices: Vec<u32>,
     instances: Vec<MeshInstance>,
+    next_instances: Vec<MeshInstance>,
+    changed_ranges: Vec<std::ops::Range<usize>>,
     capacity: u32,
 }
 
 const MAX_PARTIAL_INSTANCE_RANGES: usize = 32;
+
+fn reserve_foliage_slot<T>(values: &mut Vec<T>, growth: usize, message: &'static str) -> Result<(), GpuError> {
+    if values.len() == values.capacity() {
+        values.try_reserve(growth.max(1)).map_err(|_| GpuError::Frame(message))?;
+    }
+    Ok(())
+}
 
 #[derive(Default)]
 pub struct FoliageUpdate {
@@ -38,7 +47,8 @@ pub struct FoliageUpdate {
 pub struct PartitionFoliage {
     stream_id: Option<u64>,
     hierarchy: gv_ecs::hierarchy::HierarchyCache,
-    batches: HashMap<String, Batch>,
+    batches: BTreeMap<String, Batch>,
+    unsupported: HashSet<String>,
     color_format: TextureFormat,
     depth_format: TextureFormat,
 }
@@ -99,22 +109,37 @@ fn resized_capacity(current: u32, required: usize) -> Option<u32> {
     }
 }
 
-fn changed_instance_ranges(previous: &[MeshInstance], next: &[MeshInstance]) -> Vec<std::ops::Range<usize>> {
+fn changed_instance_ranges_into(
+    previous: &[MeshInstance],
+    next: &[MeshInstance],
+    ranges: &mut Vec<std::ops::Range<usize>>,
+) -> Result<(), GpuError> {
+    ranges.clear();
     if previous.len() != next.len() {
-        return std::iter::once(0..next.len()).collect();
+        reserve_foliage_slot(ranges, 8, "unable to allocate foliage change ranges")?;
+        ranges.push(0..next.len());
+        return Ok(());
     }
-    let mut ranges = Vec::new();
     let mut start = None;
     for (index, (old, new)) in previous.iter().zip(next).enumerate() {
         if bytemuck::bytes_of(old) != bytemuck::bytes_of(new) {
             start.get_or_insert(index);
         } else if let Some(first) = start.take() {
+            reserve_foliage_slot(ranges, 8, "unable to allocate foliage change ranges")?;
             ranges.push(first..index);
         }
     }
     if let Some(first) = start {
+        reserve_foliage_slot(ranges, 8, "unable to allocate foliage change ranges")?;
         ranges.push(first..next.len());
     }
+    Ok(())
+}
+
+#[cfg(test)]
+fn changed_instance_ranges(previous: &[MeshInstance], next: &[MeshInstance]) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    changed_instance_ranges_into(previous, next, &mut ranges).unwrap();
     ranges
 }
 
@@ -124,7 +149,14 @@ fn prefer_full_instance_upload(range_count: usize, changed: usize, total: usize)
 
 impl PartitionFoliage {
     pub fn new(color_format: TextureFormat, depth_format: TextureFormat) -> Self {
-        Self { stream_id: None, hierarchy: Default::default(), batches: HashMap::new(), color_format, depth_format }
+        Self {
+            stream_id: None,
+            hierarchy: Default::default(),
+            batches: BTreeMap::new(),
+            unsupported: HashSet::new(),
+            color_format,
+            depth_format,
+        }
     }
 
     /// Unsupported resident entities are returned for rendering through the full material path.
@@ -136,38 +168,34 @@ impl PartitionFoliage {
     ) -> Result<FoliageUpdate, GpuError> {
         if self.stream_id != Some(stream.id()) {
             self.batches.clear();
+            self.unsupported.clear();
             self.stream_id = Some(stream.id());
         }
         let matrices = self.hierarchy.update(world).ok_or(GpuError::Frame("invalid ECS hierarchy"))?;
         let mut result = FoliageUpdate::default();
-        let mut groups: BTreeMap<String, Vec<MeshInstance>> = BTreeMap::new();
+        for batch in self.batches.values_mut() {
+            batch.next_instances.clear();
+        }
         let mut entities = Vec::new();
         for pair in world.pairs::<Transform, MeshAsset>() {
-            entities.try_reserve(1).map_err(|_| GpuError::Frame("unable to allocate foliage entity list"))?;
+            reserve_foliage_slot(&mut entities, 128, "unable to allocate foliage entity list")?;
             entities.push(pair);
         }
         entities.sort_unstable_by_key(|(e, _, _)| e.0);
-        let mut unsupported = HashSet::new();
         for (entity, _, asset) in entities {
             let Some(bytes) = stream.asset(&asset.0) else {
-                result
-                    .pending
-                    .try_reserve(1)
-                    .map_err(|_| GpuError::Frame("unable to allocate foliage pending list"))?;
+                reserve_foliage_slot(&mut result.pending, 64, "unable to allocate foliage pending list")?;
                 result.pending.push(entity);
                 continue;
             };
             let Some(placement) =
                 matrices.get(&entity).copied().and_then(gv_ecs::hierarchy::positive_trs).as_ref().and_then(instance)
             else {
-                result
-                    .fallback
-                    .try_reserve(1)
-                    .map_err(|_| GpuError::Frame("unable to allocate foliage fallback list"))?;
+                reserve_foliage_slot(&mut result.fallback, 64, "unable to allocate foliage fallback list")?;
                 result.fallback.push(entity);
                 continue;
             };
-            if !self.batches.contains_key(&asset.0) && !unsupported.contains(&asset.0) {
+            if !self.batches.contains_key(&asset.0) && !self.unsupported.contains(&asset.0) {
                 let mesh = if asset.0.ends_with(".obj") {
                     std::str::from_utf8(bytes).ok().and_then(|s| gv_assets::mesh::import_obj(s).ok())
                 } else if asset.0.ends_with(".glb") || asset.0.ends_with(".gltf") {
@@ -177,41 +205,45 @@ impl PartitionFoliage {
                 };
                 if let Some((vertices, indices)) = mesh.as_ref().and_then(convert) {
                     let mesh = InstancedMesh::new(gpu, &vertices, &indices, 1, self.color_format, self.depth_format)?;
-                    self.batches
-                        .try_reserve(1)
-                        .map_err(|_| GpuError::Frame("unable to allocate foliage batch table"))?;
-                    self.batches
-                        .insert(asset.0.clone(), Batch { mesh, vertices, indices, instances: Vec::new(), capacity: 1 });
+                    self.batches.insert(
+                        asset.0.clone(),
+                        Batch {
+                            mesh,
+                            vertices,
+                            indices,
+                            instances: Vec::new(),
+                            next_instances: Vec::new(),
+                            changed_ranges: Vec::new(),
+                            capacity: 1,
+                        },
+                    );
                 } else {
-                    if !unsupported.contains(&asset.0) {
-                        unsupported
-                            .try_reserve(1)
-                            .map_err(|_| GpuError::Frame("unable to allocate unsupported mesh set"))?;
-                        unsupported.insert(asset.0.clone());
-                    }
+                    self.unsupported
+                        .try_reserve(1)
+                        .map_err(|_| GpuError::Frame("unable to allocate unsupported mesh set"))?;
+                    self.unsupported.insert(asset.0.clone());
                 }
             }
-            if unsupported.contains(&asset.0) {
-                result
-                    .fallback
-                    .try_reserve(1)
-                    .map_err(|_| GpuError::Frame("unable to allocate foliage fallback list"))?;
+            if self.unsupported.contains(&asset.0) {
+                reserve_foliage_slot(&mut result.fallback, 64, "unable to allocate foliage fallback list")?;
                 result.fallback.push(entity);
             } else {
-                let placements = groups.entry(asset.0.clone()).or_default();
-                placements.try_reserve(1).map_err(|_| GpuError::Frame("unable to allocate foliage placements"))?;
-                placements.push(placement);
-                result
-                    .instanced
-                    .try_reserve(1)
-                    .map_err(|_| GpuError::Frame("unable to allocate foliage result set"))?;
+                let batch = self.batches.get_mut(&asset.0).ok_or(GpuError::Frame("foliage batch disappeared"))?;
+                reserve_foliage_slot(&mut batch.next_instances, 64, "unable to allocate foliage placements")?;
+                batch.next_instances.push(placement);
+                if result.instanced.len() == result.instanced.capacity() {
+                    result
+                        .instanced
+                        .try_reserve(64)
+                        .map_err(|_| GpuError::Frame("unable to allocate foliage result set"))?;
+                }
                 result.instanced.insert(entity);
             }
         }
-        self.batches.retain(|name, _| groups.contains_key(name));
-        for (name, placements) in groups {
+        self.batches.retain(|_, batch| !batch.next_instances.is_empty());
+        for batch in self.batches.values_mut() {
+            let placements = &batch.next_instances;
             let count = u32::try_from(placements.len()).map_err(|_| GpuError::Frame("too many foliage instances"))?;
-            let batch = self.batches.get_mut(&name).unwrap();
             let mut resized = false;
             if let Some(capacity) = resized_capacity(batch.capacity, count as usize) {
                 batch.mesh = InstancedMesh::new(
@@ -227,23 +259,27 @@ impl PartitionFoliage {
             }
             result.instances += placements.len();
             if resized || batch.instances.len() != placements.len() {
-                batch.mesh.upload(&gpu.queue, &placements)?;
+                batch
+                    .instances
+                    .try_reserve(placements.len().saturating_sub(batch.instances.len()))
+                    .map_err(|_| GpuError::Frame("unable to allocate foliage instance snapshot"))?;
+                batch.mesh.upload(&gpu.queue, placements)?;
                 batch.instances.clear();
-                batch.instances.extend_from_slice(&placements);
+                batch.instances.extend_from_slice(placements);
                 result.uploaded_batches += 1;
                 result.uploaded_instances += placements.len();
             } else {
-                let ranges = changed_instance_ranges(&batch.instances, &placements);
-                if !ranges.is_empty() {
-                    let changed = ranges.iter().map(std::ops::Range::len).sum::<usize>();
-                    if prefer_full_instance_upload(ranges.len(), changed, placements.len()) {
-                        batch.mesh.upload(&gpu.queue, &placements)?;
+                changed_instance_ranges_into(&batch.instances, placements, &mut batch.changed_ranges)?;
+                if !batch.changed_ranges.is_empty() {
+                    let changed = batch.changed_ranges.iter().map(std::ops::Range::len).sum::<usize>();
+                    if prefer_full_instance_upload(batch.changed_ranges.len(), changed, placements.len()) {
+                        batch.mesh.upload(&gpu.queue, placements)?;
                         result.uploaded_instances += placements.len();
                     } else {
-                        batch.mesh.upload_ranges(&gpu.queue, &placements, &ranges)?;
+                        batch.mesh.upload_ranges(&gpu.queue, placements, &batch.changed_ranges)?;
                         result.uploaded_instances += changed;
                     }
-                    batch.instances.copy_from_slice(&placements);
+                    batch.instances.copy_from_slice(placements);
                     result.uploaded_batches += 1;
                 }
             }
@@ -255,9 +291,7 @@ impl PartitionFoliage {
 
     /// Iterate in stable asset order for camera setup and drawing.
     pub fn batches(&self) -> impl Iterator<Item = &InstancedMesh> {
-        let mut entries: Vec<_> = self.batches.iter().collect();
-        entries.sort_unstable_by_key(|(name, _)| *name);
-        entries.into_iter().map(|(_, batch)| &batch.mesh)
+        self.batches.values().map(|batch| &batch.mesh)
     }
 }
 

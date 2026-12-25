@@ -400,6 +400,8 @@ pub struct PartitionSceneMemory {
     pub scene_instance_scratch: usize,
     /// Capacity of the reusable active asset lookup set.
     pub active_asset_scratch: usize,
+    /// Capacity of reusable mesh-name lists for stale, decoding and ready assets.
+    pub mesh_name_scratch: usize,
     /// Maximum capacity retained by the reusable scene instance scratch list.
     pub scene_instance_scratch_budget_bytes: usize,
     /// Saturating sum of the tracked CPU payload categories above.
@@ -421,6 +423,9 @@ pub struct PartitionScene {
     decode_pool: Option<JobPool>,
     decode_tasks: HashMap<String, Task<Result<Mesh, &'static str>>>,
     decoded_meshes: HashMap<String, Mesh>,
+    stale_mesh_names: Vec<String>,
+    task_names_scratch: Vec<String>,
+    ready_names_scratch: Vec<String>,
     decoded_mesh_staging_budget: Option<usize>,
     mesh_upload_payload_budget: Option<usize>,
     decode_task_limit: usize,
@@ -484,6 +489,13 @@ fn upload_texture(renderer: &ForwardRenderer, source: &MaterialTexture) -> Resul
     } else {
         renderer.create_material_data_texture(source.size, &source.rgba, &sampler)
     }
+}
+
+fn reserve_scene_instance_slot(instances: &mut Vec<SceneInstance>) -> Result<(), GpuError> {
+    if instances.len() == instances.capacity() {
+        instances.try_reserve(128).map_err(|_| GpuError::Frame("unable to allocate scene instance list"))?;
+    }
+    Ok(())
 }
 
 impl CachedMesh {
@@ -1434,10 +1446,13 @@ impl PartitionScene {
         let update_lod = camera_jump || self.lod_tick.is_multiple_of(interval);
         self.lod_tick = self.lod_tick.wrapping_add(1);
         if self.terrain_frustum.is_some() {
-            let mut resident = HashSet::new();
+            if let Some((terrain, _, _)) = terrain {
+                self.terrain_bounds.retain(|id, _| terrain.region(*id).is_some());
+            } else {
+                self.terrain_bounds.clear();
+            }
             if let Some((terrain, _, _)) = terrain {
                 for (region, fingerprint) in terrain.regions_with_fingerprints() {
-                    resident.insert(region.id);
                     let entry =
                         self.terrain_bounds.entry(region.id).or_insert_with(|| (fingerprint, region.surface_bounds()));
                     if entry.0 != fingerprint {
@@ -1445,7 +1460,6 @@ impl PartitionScene {
                     }
                 }
             }
-            self.terrain_bounds.retain(|id, _| resident.contains(id));
         }
         let bounds = &self.terrain_bounds;
         let frustum = self.terrain_frustum;
@@ -1509,11 +1523,20 @@ impl PartitionScene {
             }
             hash.finish()
         });
-        let stale_meshes: Vec<String> =
-            self.cache.keys().filter(|name| stream.asset(name).is_none()).cloned().collect();
-        for name in stale_meshes {
+        self.stale_mesh_names.clear();
+        for name in self.cache.keys().filter(|name| stream.asset(name).is_none()) {
+            if self.stale_mesh_names.len() == self.stale_mesh_names.capacity() {
+                self.stale_mesh_names
+                    .try_reserve(16)
+                    .map_err(|_| GpuError::Frame("unable to allocate stale mesh list"))?;
+            }
+            self.stale_mesh_names.push(name.clone());
+        }
+        let mut stale_names = std::mem::take(&mut self.stale_mesh_names);
+        for name in stale_names.drain(..) {
             self.remove_cached_mesh(&name);
         }
+        self.stale_mesh_names = stale_names;
         self.rejected.retain(|name| stream.asset(name).is_some());
         let matrices = self.hierarchy.update(world).ok_or(GpuError::Frame("invalid ECS hierarchy"))?;
         let previous_visible = mesh_range.and(self.previous.as_ref());
@@ -1549,24 +1572,35 @@ impl PartitionScene {
             let name = if let Some(name) = self.asset_names.get(asset.0.as_str()) {
                 Arc::clone(name)
             } else {
+                self.asset_names
+                    .try_reserve(1)
+                    .map_err(|_| GpuError::Frame("unable to allocate scene asset name cache"))?;
                 let name: Arc<str> = Arc::from(asset.0.as_str());
                 self.asset_names.insert(asset.0.clone(), Arc::clone(&name));
                 name
             };
+            reserve_scene_instance_slot(&mut instances)?;
             instances.push((entity, transform, name, stream.asset(&asset.0).is_some()));
         }
         instances.sort_unstable_by_key(|(entity, _, _, _)| entity.0);
         self.clear_active_asset_scratch();
         self.active_asset_scratch
+            .try_reserve(instances.len())
+            .map_err(|_| GpuError::Frame("unable to allocate active scene asset set"))?;
+        self.active_asset_scratch
             .extend(instances.iter().filter(|(_, _, _, resident)| *resident).map(|(_, _, name, _)| Arc::clone(name)));
         self.decode_tasks.retain(|name, _| self.active_asset_scratch.contains(name.as_str()));
         self.decoded_meshes.retain(|name, _| self.active_asset_scratch.contains(name.as_str()));
-        let mut task_names: Vec<String> = self.decode_tasks.keys().cloned().collect();
-        task_names.sort_unstable();
+        self.task_names_scratch.clear();
+        self.task_names_scratch
+            .try_reserve(self.decode_tasks.len())
+            .map_err(|_| GpuError::Frame("unable to allocate mesh decode task list"))?;
+        self.task_names_scratch.extend(self.decode_tasks.keys().cloned());
+        self.task_names_scratch.sort_unstable();
         let mut decoded_staging_bytes =
             self.decoded_meshes.values().map(mesh_cpu_bytes).fold(0usize, usize::saturating_add);
         let mut decode_rejected = Vec::new();
-        for name in task_names {
+        for name in self.task_names_scratch.drain(..) {
             if self.decoded_mesh_staging_budget.is_some_and(|budget| decoded_staging_bytes >= budget)
                 && decoded_staging_bytes > 0
             {
@@ -1593,21 +1627,31 @@ impl PartitionScene {
         }
         let mut mesh_uploads = 0;
         let mut mesh_upload_payload_bytes = 0usize;
-        let mut ready_names: Vec<String> = self.decoded_meshes.keys().cloned().collect();
-        ready_names.sort_unstable();
-        for name in ready_names.into_iter().take(self.decode_upload_budget) {
-            if self.mesh_upload_payload_budget.is_some_and(|budget| mesh_upload_payload_bytes >= budget)
-                && mesh_upload_payload_bytes > 0
-            {
-                break;
+        self.ready_names_scratch.clear();
+        self.ready_names_scratch
+            .try_reserve(self.decoded_meshes.len())
+            .map_err(|_| GpuError::Frame("unable to allocate decoded mesh list"))?;
+        self.ready_names_scratch.extend(self.decoded_meshes.keys().cloned());
+        self.ready_names_scratch.sort_unstable();
+        let mut ready_names = std::mem::take(&mut self.ready_names_scratch);
+        let upload_result = (|| {
+            for name in ready_names.drain(..).take(self.decode_upload_budget) {
+                if self.mesh_upload_payload_budget.is_some_and(|budget| mesh_upload_payload_bytes >= budget)
+                    && mesh_upload_payload_bytes > 0
+                {
+                    break;
+                }
+                if let Some(mesh) = self.decoded_meshes.remove(&name) {
+                    mesh_upload_payload_bytes =
+                        mesh_upload_payload_bytes.saturating_add(estimate_mesh_upload_payload_bytes(&mesh));
+                    self.insert_cached_mesh(name, CachedMesh::upload(renderer, mesh)?);
+                    mesh_uploads += 1;
+                }
             }
-            if let Some(mesh) = self.decoded_meshes.remove(&name) {
-                mesh_upload_payload_bytes =
-                    mesh_upload_payload_bytes.saturating_add(estimate_mesh_upload_payload_bytes(&mesh));
-                self.insert_cached_mesh(name, CachedMesh::upload(renderer, mesh)?);
-                mesh_uploads += 1;
-            }
-        }
+            Ok::<(), GpuError>(())
+        })();
+        self.ready_names_scratch = ready_names;
+        upload_result?;
         if mesh_uploads > 0 {
             self.invalidate_previous();
         }
@@ -1672,15 +1716,27 @@ impl PartitionScene {
                 }
             }
         }
-        let removed: Vec<_> = self.terrain_meshes.keys().filter(|id| !strides.contains_key(id)).copied().collect();
-        for id in removed {
-            self.remove_terrain_mesh(id);
-        }
-        let live_instances: HashSet<_> = instances.iter().map(|(entity, _, _, _)| *entity).collect();
-        let removed: Vec<_> = self.instance_vertices.keys().filter(|e| !live_instances.contains(e)).copied().collect();
-        for entity in removed {
-            self.remove_instance(entity);
-        }
+        let mut released_terrain_bytes = 0usize;
+        self.terrain_meshes.retain(|id, entry| {
+            let keep = strides.contains_key(id);
+            if !keep {
+                released_terrain_bytes = released_terrain_bytes
+                    .saturating_add(entry.vertices.capacity().saturating_mul(std::mem::size_of::<MeshVertex>()))
+                    .saturating_add(entry.indices.capacity().saturating_mul(std::mem::size_of::<u32>()));
+            }
+            keep
+        });
+        self.terrain_bytes = self.terrain_bytes.saturating_sub(released_terrain_bytes);
+        let mut released_instance_bytes = 0usize;
+        self.instance_vertices.retain(|entity, entry| {
+            let keep = instances.binary_search_by_key(&entity.0, |(candidate, _, _, _)| candidate.0).is_ok();
+            if !keep {
+                released_instance_bytes = released_instance_bytes
+                    .saturating_add(entry.vertices.capacity().saturating_mul(std::mem::size_of::<MeshVertex>()));
+            }
+            keep
+        });
+        self.instance_bytes = self.instance_bytes.saturating_sub(released_instance_bytes);
         let mut rejected = decode_rejected;
         // Resolve resident asset state first so the batch buffers can reserve
         // their exact payload sizes instead of repeatedly growing per instance.
@@ -2141,6 +2197,12 @@ impl PartitionScene {
         let scene_instance_scratch =
             self.instance_scratch.capacity().saturating_mul(std::mem::size_of::<SceneInstance>());
         let active_asset_scratch = self.active_asset_scratch.capacity().saturating_mul(std::mem::size_of::<Arc<str>>());
+        let mesh_name_scratch = self
+            .stale_mesh_names
+            .capacity()
+            .saturating_add(self.task_names_scratch.capacity())
+            .saturating_add(self.ready_names_scratch.capacity())
+            .saturating_mul(std::mem::size_of::<String>());
         let total_tracked_cpu_payload = decoded_mesh_assets
             .saturating_add(decoded_meshes_waiting_upload)
             .saturating_add(transformed_instances)
@@ -2148,7 +2210,8 @@ impl PartitionScene {
             .saturating_add(scene_snapshot)
             .saturating_add(previous_scene_instances)
             .saturating_add(scene_instance_scratch)
-            .saturating_add(active_asset_scratch);
+            .saturating_add(active_asset_scratch)
+            .saturating_add(mesh_name_scratch);
         PartitionSceneMemory {
             mesh_cache_budget_bytes: self.mesh_cache_budget,
             decoded_mesh_staging_budget_bytes: self.decoded_mesh_staging_budget,
@@ -2167,6 +2230,7 @@ impl PartitionScene {
             previous_scene_instances,
             scene_instance_scratch,
             active_asset_scratch,
+            mesh_name_scratch,
             scene_instance_scratch_budget_bytes: self
                 .instance_scratch_budget
                 .unwrap_or(DEFAULT_INSTANCE_SCRATCH_BUDGET_BYTES),

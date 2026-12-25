@@ -310,17 +310,18 @@ impl PartitionEntities {
         }
         let mut removed = 0;
         for batch in self.active.values_mut() {
-            let mut records = Vec::new();
-            if records.try_reserve_exact(batch.entities.len()).is_err() {
+            if batch.records.len() != batch.entities.len() {
                 continue;
             }
-            let mut previous_records = batch.records.drain(..);
+            let entities = &batch.entities;
+            let mut index = 0;
+            batch.records.retain(|_| {
+                let alive = world.is_alive(entities[index].1);
+                index += 1;
+                alive
+            });
             batch.entities.retain(|(id, entity)| {
-                let record = previous_records.next();
                 if world.is_alive(*entity) {
-                    if let Some(record) = record {
-                        records.push(record);
-                    }
                     true
                 } else {
                     self.ids.remove(id);
@@ -328,8 +329,6 @@ impl PartitionEntities {
                     false
                 }
             });
-            drop(previous_records);
-            batch.records = records;
         }
         removed
     }
@@ -351,13 +350,11 @@ impl PartitionEntities {
         }
         let mut resident = HashSet::new();
         resident.try_reserve(stream.assets().count()).ok()?;
-        for (name, _) in stream.assets() {
-            resident.insert(try_clone_name(name)?);
-        }
+        resident.extend(stream.assets().map(|(name, _)| name));
         let mut removed = Vec::new();
         removed.try_reserve_exact(self.active.len()).ok()?;
         if !self.stream_id.is_some_and(|id| id != stream.id()) {
-            for name in self.active.keys().filter(|name| !resident.contains(*name)) {
+            for name in self.active.keys().filter(|name| !resident.contains(name.as_str())) {
                 removed.push(try_clone_name(name)?);
             }
         }
@@ -386,7 +383,7 @@ impl PartitionEntities {
                 || self
                     .active
                     .iter()
-                    .filter(|(name, _)| resident.contains(*name))
+                    .filter(|(name, _)| resident.contains(name.as_str()))
                     .flat_map(|(_, batch)| &batch.entities)
                     .any(|(_, entity)| {
                         world.get::<Transform>(*entity).is_none_or(|t| !shifted(t.translation).is_finite())
@@ -405,7 +402,7 @@ impl PartitionEntities {
                 }
             }
         }
-        self.rejected.retain(|name| resident.contains(name));
+        self.rejected.retain(|name| resident.contains(name.as_str()));
         if rebasing {
             for batch in self.active.values() {
                 for (_, entity) in &batch.entities {

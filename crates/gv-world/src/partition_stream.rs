@@ -398,9 +398,7 @@ impl PartitionStream {
 
     fn collect_retired(&mut self) {
         self.retired.retain(|(payload, _, _)| payload.strong_count() > 0);
-        if self.retired.is_empty() {
-            self.retired = Vec::new();
-        } else if self.retired.capacity() > 128 && self.retired.capacity() > self.retired.len().saturating_mul(2) {
+        if self.retired.capacity() > 128 && self.retired.capacity() > self.retired.len().saturating_mul(2) {
             self.retired.shrink_to_fit();
         }
     }

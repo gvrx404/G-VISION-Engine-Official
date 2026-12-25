@@ -64,11 +64,22 @@ pub struct PartitionWaterView {
     refraction_pixels: f32,
     surfaces: BTreeMap<String, usize>,
     cursor: Option<String>,
+    names_scratch: Vec<String>,
+    pending_scratch: Vec<String>,
 }
 
 impl PartitionWaterView {
     pub fn new(origin: DVec3, min_depth: f64, tint: [f32; 4], refraction_pixels: f32) -> Self {
-        Self { origin, min_depth, tint, refraction_pixels, surfaces: BTreeMap::new(), cursor: None }
+        Self {
+            origin,
+            min_depth,
+            tint,
+            refraction_pixels,
+            surfaces: BTreeMap::new(),
+            cursor: None,
+            names_scratch: Vec::new(),
+            pending_scratch: Vec::new(),
+        }
     }
 
     pub fn surface(&self, name: &str) -> Option<usize> {
@@ -125,8 +136,15 @@ impl PartitionWaterView {
         max_cells: usize,
     ) -> WaterViewReport {
         let mut report = WaterViewReport::default();
-        let removed: Vec<_> = self.surfaces.keys().filter(|name| water.tile(name).is_none()).cloned().collect();
-        for name in removed {
+        self.names_scratch.clear();
+        if self.names_scratch.try_reserve(self.surfaces.len()).is_err() {
+            return report;
+        }
+        self.names_scratch.extend(self.surfaces.keys().filter(|name| water.tile(name).is_none()).cloned());
+        if report.released.try_reserve_exact(self.names_scratch.len()).is_err() {
+            return report;
+        }
+        for name in self.names_scratch.drain(..) {
             let id = self.surfaces.remove(&name).expect("resident surface");
             if renderer.water_surface(id).is_some() {
                 let _ = renderer.remove_water(id);
@@ -134,30 +152,44 @@ impl PartitionWaterView {
             report.released.push(name);
         }
         // Rebuild surfaces lost when the renderer was cleared.
-        let lost: Vec<_> = self
-            .surfaces
-            .iter()
-            .filter(|(_, id)| renderer.water_surface(**id).is_none())
-            .map(|(name, _)| name.clone())
-            .collect();
-        for name in lost {
+        self.names_scratch.clear();
+        if self.names_scratch.try_reserve(self.surfaces.len()).is_err() {
+            return report;
+        }
+        self.names_scratch.extend(
+            self.surfaces.iter().filter(|(_, id)| renderer.water_surface(**id).is_none()).map(|(name, _)| name.clone()),
+        );
+        for name in self.names_scratch.drain(..) {
             self.surfaces.remove(&name);
         }
         // A view may attach after another consumer acknowledged an upload.
-        let missing: Vec<_> = water
-            .tiles()
-            .filter(|(name, _)| !self.surfaces.contains_key(*name) && water.pending_mesh_revision(name).is_none())
-            .map(|(name, _)| name.to_owned())
-            .collect();
-        for name in missing {
+        self.names_scratch.clear();
+        if self.names_scratch.try_reserve(water.tiles().count()).is_err() {
+            report.pending = water.pending_mesh_updates().count();
+            return report;
+        }
+        self.names_scratch.extend(
+            water
+                .tiles()
+                .filter(|(name, _)| !self.surfaces.contains_key(*name) && water.pending_mesh_revision(name).is_none())
+                .map(|(name, _)| name.to_owned()),
+        );
+        for name in self.names_scratch.drain(..) {
             water.request_mesh_update(&name);
         }
-        let mut pending: Vec<_> = water.pending_mesh_updates().map(str::to_owned).collect();
+        self.pending_scratch.clear();
+        let pending_count = water.pending_mesh_updates().count();
+        if self.pending_scratch.try_reserve(pending_count).is_err() {
+            report.pending = pending_count;
+            return report;
+        }
+        self.pending_scratch.extend(water.pending_mesh_updates().map(str::to_owned));
+        let mut pending = std::mem::take(&mut self.pending_scratch);
         if let Some(cursor) = &self.cursor {
             let split = pending.partition_point(|name| name <= cursor);
             pending.rotate_left(split);
         }
-        for name in pending.into_iter().take(budget) {
+        for name in pending.drain(..).take(budget) {
             let cells = water.tile(&name).and_then(|tile| {
                 let size = tile.flow.grid_size();
                 (size.x as usize).checked_mul(size.y as usize)
@@ -205,6 +237,7 @@ impl PartitionWaterView {
                 }
             }
         }
+        self.pending_scratch = pending;
         report.pending = water.pending_mesh_updates().count();
         report
     }

@@ -383,9 +383,9 @@ impl PartitionNavigation {
         self.link_adjacency = None;
     }
 
-    fn sync_links(&mut self, stream: &PartitionStream) -> NavigationChanges {
+    fn sync_links(&mut self, stream: &PartitionStream, resident: &HashSet<&str>) -> NavigationChanges {
         let mut changes = NavigationChanges::default();
-        let Some(candidate_capacity) = stream.assets().count().checked_add(self.links.len()) else { return changes };
+        let Some(candidate_capacity) = resident.len().checked_add(self.links.len()) else { return changes };
         let mut removals = Vec::new();
         let mut additions = Vec::new();
         if removals.try_reserve_exact(self.links.len()).is_err()
@@ -397,7 +397,7 @@ impl PartitionNavigation {
         {
             return changes;
         }
-        for name in self.links.keys().filter(|name| stream.asset(name).is_none()) {
+        for name in self.links.keys().filter(|name| !resident.contains(name.as_str())) {
             let Some(copy) = try_clone_name(name) else { return NavigationChanges::default() };
             removals.push(copy);
         }
@@ -447,8 +447,14 @@ impl PartitionNavigation {
     }
 
     pub fn sync(&mut self, stream: &PartitionStream, budget: usize) -> NavigationChanges {
+        let asset_count = stream.assets().count();
+        let mut resident = HashSet::new();
+        if resident.try_reserve(asset_count).is_err() {
+            return NavigationChanges::default();
+        }
+        resident.extend(stream.assets().map(|(name, _)| name));
         let Some(asset_capacity) =
-            stream.assets().count().checked_add(self.active.len()).and_then(|n| n.checked_add(self.links.len()))
+            asset_count.checked_add(self.active.len()).and_then(|n| n.checked_add(self.links.len()))
         else {
             return NavigationChanges::default();
         };
@@ -466,20 +472,20 @@ impl PartitionNavigation {
         }
         let Some(bound) = self.bind_stream(stream.id()) else { return changes };
         changes.released.extend(bound.released);
-        self.rejected.retain(|name| stream.asset(name).is_some());
-        let links = self.sync_links(stream);
+        self.rejected.retain(|name| resident.contains(name.as_str()));
+        let links = self.sync_links(stream, &resident);
         changes.activated.extend(links.activated);
         changes.released.extend(links.released);
         changes.rejected.extend(links.rejected);
         self.active.retain(|name, _| {
-            if stream.asset(name).is_some() {
+            if resident.contains(name.as_str()) {
                 true
             } else {
                 changes.released.push(name.clone());
                 false
             }
         });
-        self.rejected.retain(|name| stream.asset(name).is_some());
+        self.rejected.retain(|name| resident.contains(name.as_str()));
         let mut attempts = 0;
         for (name, bytes) in stream.assets() {
             if attempts >= budget {
@@ -598,8 +604,8 @@ impl PartitionNavigation {
             for link in self.links.values().flatten() {
                 if self.active.contains_key(&link.a) && self.active.contains_key(&link.b) {
                     for (tile, neighbor) in [(&link.a, &link.b), (&link.b, &link.a)] {
-                        let Some(tile_name) = try_clone_name(tile) else { return None };
-                        let Some(neighbor_name) = try_clone_name(neighbor) else { return None };
+                        let tile_name = try_clone_name(tile)?;
+                        let neighbor_name = try_clone_name(neighbor)?;
                         let neighbors = adjacency.entry(tile_name).or_default();
                         neighbors.try_reserve(1).ok()?;
                         neighbors.push(neighbor_name);
@@ -651,30 +657,28 @@ impl PartitionNavigation {
         }
         let points = self.route_search(start_tile, start, end_tile, end, &links, max_native_queries, stats)?;
         let capacity = self.route_cache_capacity.unwrap_or(16);
-        if capacity > 0 && points.len() <= 4096 {
-            if self.route_cache.try_reserve(1).is_ok() {
-                let copy_string = |value: &str| {
-                    let mut copy = String::new();
-                    copy.try_reserve_exact(value.len()).ok()?;
-                    copy.push_str(value);
-                    Some(copy)
-                };
-                let cache_entry = (|| {
-                    let mut cached_points = Vec::new();
-                    cached_points.try_reserve_exact(points.len()).ok()?;
-                    cached_points.extend_from_slice(&points);
-                    Some(RouteCacheEntry {
-                        start_tile: copy_string(start_tile)?,
-                        end_tile: copy_string(end_tile)?,
-                        start: start_bits,
-                        end: end_bits,
-                        points: cached_points,
-                    })
-                })();
-                if let Some(entry) = cache_entry {
-                    self.route_cache.push_front(entry);
-                    self.route_cache.truncate(capacity);
-                }
+        if capacity > 0 && points.len() <= 4096 && self.route_cache.try_reserve(1).is_ok() {
+            let copy_string = |value: &str| {
+                let mut copy = String::new();
+                copy.try_reserve_exact(value.len()).ok()?;
+                copy.push_str(value);
+                Some(copy)
+            };
+            let cache_entry = (|| {
+                let mut cached_points = Vec::new();
+                cached_points.try_reserve_exact(points.len()).ok()?;
+                cached_points.extend_from_slice(&points);
+                Some(RouteCacheEntry {
+                    start_tile: copy_string(start_tile)?,
+                    end_tile: copy_string(end_tile)?,
+                    start: start_bits,
+                    end: end_bits,
+                    points: cached_points,
+                })
+            })();
+            if let Some(entry) = cache_entry {
+                self.route_cache.push_front(entry);
+                self.route_cache.truncate(capacity);
             }
         }
         Some(points)
@@ -788,22 +792,35 @@ impl PartitionNavigation {
             pairs.insert((a.min(b), a.max(b)));
         }
         let n = nodes.len();
-        let mut by_tile: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut by_tile: HashMap<&str, (Vec<usize>, usize)> = HashMap::new();
         by_tile.try_reserve(n).ok()?;
+        for (tile, _) in &nodes {
+            let entry = by_tile.entry(tile).or_insert_with(|| (Vec::new(), 0));
+            entry.1 = entry.1.checked_add(1)?;
+        }
+        for (indices, count) in by_tile.values_mut() {
+            indices.try_reserve_exact(*count).ok()?;
+        }
         for (i, (tile, _)) in nodes.iter().enumerate() {
-            let indices = by_tile.entry(tile).or_default();
-            indices.try_reserve(1).ok()?;
-            indices.push(i);
+            by_tile.get_mut(tile.as_str())?.0.push(i);
         }
         let mut partner = Vec::new();
         partner.try_reserve_exact(n).ok()?;
         partner.resize_with(n, Vec::new);
+        let mut partner_counts = Vec::new();
+        partner_counts.try_reserve_exact(n).ok()?;
+        partner_counts.resize(n, 0usize);
+        for &(a, b) in &pairs {
+            partner_counts[a] = partner_counts[a].checked_add(1)?;
+            partner_counts[b] = partner_counts[b].checked_add(1)?;
+        }
+        for (neighbors, &count) in partner.iter_mut().zip(&partner_counts) {
+            neighbors.try_reserve_exact(count).ok()?;
+        }
         let mut endpoint_valid = Vec::new();
         endpoint_valid.try_reserve_exact(n).ok()?;
         endpoint_valid.resize(n, None);
         for (a, b) in pairs {
-            partner[a].try_reserve(1).ok()?;
-            partner[b].try_reserve(1).ok()?;
             partner[a].push(b);
             partner[b].push(a);
         }
@@ -836,7 +853,8 @@ impl PartitionNavigation {
             }
             visited[current] = true;
             stats.expanded_nodes += 1;
-            let neighbors = by_tile[nodes[current].0.as_str()].iter().copied().chain(partner[current].iter().copied());
+            let neighbors =
+                by_tile[nodes[current].0.as_str()].0.iter().copied().chain(partner[current].iter().copied());
             for next in neighbors {
                 if visited[next] || next == current {
                     continue;
@@ -857,7 +875,8 @@ impl PartitionNavigation {
                     continue;
                 }
                 let linked = partner[current].binary_search(&next).is_ok();
-                let segment = if linked {
+                let direct_segment = [nodes[current].1, nodes[next].1];
+                let segment: &[DVec3] = if linked {
                     let mut valid = true;
                     for index in [current, next] {
                         let checked = if let Some(checked) = endpoint_valid[index] {
@@ -887,21 +906,20 @@ impl PartitionNavigation {
                     if !valid {
                         continue;
                     }
-                    vec![nodes[current].1, nodes[next].1]
+                    &direct_segment
                 } else if nodes[current].0 == nodes[next].0 {
                     if stats.native_queries >= max_native_queries {
                         stats.budget_exhausted = true;
                         return None;
                     }
                     stats.native_queries += 1;
-                    let path = match self.try_path(&nodes[current].0, nodes[current].1, nodes[next].1, &mut scratch) {
+                    match self.try_path(&nodes[current].0, nodes[current].1, nodes[next].1, &mut scratch) {
                         Ok(path) => path,
                         Err(error) => {
                             stats.record_path_error(error);
                             continue;
                         }
-                    };
-                    path.to_vec()
+                    }
                 } else {
                     continue;
                 };
@@ -910,13 +928,18 @@ impl PartitionNavigation {
                     + nodes[current].1.distance(first)
                     + nodes[next].1.distance(last);
                 if distance[current] + cost < distance[next] {
+                    let mut saved = previous[next].take().map_or_else(Vec::new, |(_, segment)| segment);
+                    saved.clear();
+                    saved.try_reserve(segment.len()).ok()?;
+                    saved.extend_from_slice(segment);
                     distance[next] = distance[current] + cost;
-                    previous[next] = Some((current, segment));
+                    previous[next] = Some((current, saved));
                     queue.push(RouteEntry { cost: distance[next] + nodes[next].1.distance(end), node: next });
                 }
             }
         }
         let mut segments = Vec::new();
+        segments.try_reserve_exact(n).ok()?;
         let mut at = 1;
         while at != 0 {
             let (prev, segment) = previous[at].take()?;
@@ -924,6 +947,8 @@ impl PartitionNavigation {
             at = prev;
         }
         let mut route = Vec::new();
+        let point_count = segments.iter().try_fold(0usize, |count, segment| count.checked_add(segment.len()))?;
+        route.try_reserve_exact(point_count).ok()?;
         for segment in segments.into_iter().rev() {
             for point in segment {
                 if route.last() != Some(&point) {

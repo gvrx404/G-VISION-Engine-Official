@@ -2,7 +2,6 @@
 use super::{bind, frustum_test, BoxInstance, MeshBatch, PointLight};
 use crate::{shadow_atlas::LocalShadowAtlas, GpuContext, GpuError};
 use gv_render::shadow_atlas::{point_shadow_matrices, LocalShadowKind, ShadowAtlas, ShadowRequest, ShadowTile};
-use std::collections::BTreeSet;
 use wgpu::*;
 
 /// Atlas dimensions and filtering for selected clustered point lights.
@@ -64,7 +63,7 @@ impl PointShadows {
     ) -> Result<Self, GpuError> {
         if indices.len() > 8
             || indices.iter().any(|&i| i >= lights.len())
-            || indices.iter().copied().collect::<BTreeSet<_>>().len() != indices.len()
+            || indices.iter().enumerate().any(|(index, light)| indices[..index].contains(light))
             || (config.is_none() && !indices.is_empty())
         {
             return Err(GpuError::Frame("invalid point shadow light selection"));
@@ -85,15 +84,24 @@ impl PointShadows {
             }
         }
         let mut faces = Vec::new();
-        let mut data = vec![0u32; indices.len().max(1) * 124];
+        let face_capacity = indices.len().checked_mul(6).ok_or(GpuError::Frame("too many point shadow faces"))?;
+        faces.try_reserve_exact(face_capacity).map_err(|_| GpuError::Frame("point shadow face allocation failed"))?;
+        let record_words =
+            indices.len().max(1).checked_mul(124).ok_or(GpuError::Frame("point shadow record size overflow"))?;
+        let mut data = Vec::new();
+        data.try_reserve_exact(record_words).map_err(|_| GpuError::Frame("point shadow record allocation failed"))?;
+        data.resize(record_words, 0u32);
         if let Some(c) = config {
             let mut allocator = ShadowAtlas::new(c.atlas_size, c.tile_size, 2)
                 .map_err(|_| GpuError::Frame("invalid point shadow atlas"))?;
-            let requests: Vec<_> = indices
-                .iter()
-                .map(|&i| ShadowRequest { light_id: i as u64, kind: LocalShadowKind::Point, tile_size: c.tile_size })
-                .collect();
-            allocator.reconcile(&requests).map_err(|_| GpuError::Frame("point shadow atlas is full"))?;
+            let request = ShadowRequest { light_id: 0, kind: LocalShadowKind::Point, tile_size: c.tile_size };
+            let mut requests = [request; 8];
+            for (slot, &index) in indices.iter().enumerate() {
+                requests[slot].light_id = index as u64;
+            }
+            allocator
+                .reconcile(&requests[..indices.len()])
+                .map_err(|_| GpuError::Frame("point shadow atlas is full"))?;
             for (slot, &index) in indices.iter().enumerate() {
                 let light = lights[index];
                 let matrices = point_shadow_matrices(light.position, (light.radius * 0.01).max(0.0001), light.radius)
@@ -180,17 +188,23 @@ impl PointShadows {
         if self.config.is_none() {
             return Ok(());
         }
-        let mut matrices = Vec::new();
+        // Point shadow selection is capped at eight lights. Keep the validated
+        // matrix updates on the stack so moving lights do not allocate per frame.
+        let mut matrices = [(0usize, [glam::Mat4::IDENTITY; 6]); 8];
+        let mut matrix_count = 0;
         for (slot, &index) in self.indices.iter().enumerate() {
             let light = lights[index];
             if light.position != previous[index].position || light.radius != previous[index].radius {
                 let projections =
                     point_shadow_matrices(light.position, (light.radius * 0.01).max(0.0001), light.radius)
                         .map_err(|_| GpuError::Frame("invalid point shadow projection"))?;
-                matrices.push((slot, projections));
+                matrices[matrix_count] = (slot, projections);
+                matrix_count += 1;
             }
         }
-        for (slot, projections) in matrices {
+        let mut first_changed_slot = usize::MAX;
+        let mut last_changed_slot = 0;
+        for &(slot, projections) in &matrices[..matrix_count] {
             for (side, matrix) in projections.into_iter().enumerate() {
                 let face = &mut self.faces[slot * 6 + side];
                 face.matrix = matrix;
@@ -199,8 +213,14 @@ impl PointShadows {
                 let offset = slot * 124 + side * 20;
                 self.data[offset..offset + 16].copy_from_slice(&matrix.to_cols_array().map(f32::to_bits));
             }
+            first_changed_slot = first_changed_slot.min(slot);
+            last_changed_slot = last_changed_slot.max(slot);
         }
-        gpu.queue.write_buffer(&self.records, 0, bytemuck::cast_slice(&self.data));
+        if matrix_count != 0 {
+            let start = first_changed_slot * 124;
+            let end = (last_changed_slot + 1) * 124;
+            gpu.queue.write_buffer(&self.records, (start * 4) as u64, bytemuck::cast_slice(&self.data[start..end]));
+        }
         Ok(())
     }
 
@@ -225,22 +245,45 @@ impl PointShadows {
             if self.dirty || face.dirty {
                 let visible = frustum_test(face.matrix);
                 face.boxes.clear();
-                face.boxes.extend(instances.iter().zip(bounds).filter(|(_, b)| visible(**b)).map(|(i, _)| *i));
+                for (instance, bound) in instances.iter().zip(bounds) {
+                    if visible(*bound) {
+                        if face.boxes.len() == face.boxes.capacity() {
+                            face.boxes
+                                .try_reserve(64)
+                                .map_err(|_| GpuError::Frame("point shadow caster allocation failed"))?;
+                        }
+                        face.boxes.push(*instance);
+                    }
+                }
                 face.visible.clear();
                 if let Some(batch) = mesh {
+                    face.visible
+                        .try_reserve(batch.draws.len())
+                        .map_err(|_| GpuError::Frame("point shadow visibility allocation failed"))?;
                     face.visible.extend(batch.draws.iter().map(|d| visible(d.bounds)));
                 }
             }
-            face.start = self.scratch.len() as u64 * stride;
+            face.start = u64::try_from(self.scratch.len())
+                .ok()
+                .and_then(|count| count.checked_mul(stride))
+                .ok_or(GpuError::Frame("point shadow caster offset overflow"))?;
+            self.scratch
+                .try_reserve(face.boxes.len())
+                .map_err(|_| GpuError::Frame("point shadow caster allocation failed"))?;
             self.scratch.extend_from_slice(&face.boxes);
-            face.count = ((self.scratch.len() as u64 * stride - face.start) / stride) as u32;
+            face.count =
+                u32::try_from(face.boxes.len()).map_err(|_| GpuError::Frame("too many point shadow casters"))?;
         }
-        let bytes = self.scratch.len() as u64 * stride;
+        let bytes = u64::try_from(self.scratch.len())
+            .ok()
+            .and_then(|count| count.checked_mul(stride))
+            .ok_or(GpuError::Frame("point shadow caster buffer size overflow"))?;
         if bytes > self.capacity {
-            let capacity = bytes.next_power_of_two();
-            if capacity > gpu.device.limits().max_buffer_size {
-                return Err(GpuError::Frame("point shadow caster buffer exceeds device limit"));
-            }
+            let max_buffer_size = gpu.device.limits().max_buffer_size;
+            let capacity = bytes
+                .checked_next_power_of_two()
+                .filter(|capacity| *capacity <= max_buffer_size)
+                .ok_or(GpuError::Frame("point shadow caster buffer exceeds device limit"))?;
             self.boxes = gpu.device.create_buffer(&BufferDescriptor {
                 label: Some("point shadow boxes"),
                 size: capacity,

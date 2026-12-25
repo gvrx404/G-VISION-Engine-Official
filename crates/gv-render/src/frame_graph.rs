@@ -428,60 +428,80 @@ impl FrameGraph {
                 }
             }
         }
+        let total_reads = self
+            .passes
+            .iter()
+            .try_fold(0usize, |count, pass| count.checked_add(pass.reads.len()))
+            .ok_or(GraphError::AllocationFailed)?;
         let mut dependencies = Vec::new();
-        dependencies.try_reserve_exact(self.passes.len()).map_err(|_| GraphError::AllocationFailed)?;
+        dependencies.try_reserve_exact(total_reads).map_err(|_| GraphError::AllocationFailed)?;
+        let mut dependency_offsets = Vec::new();
+        dependency_offsets
+            .try_reserve_exact(self.passes.len().checked_add(1).ok_or(GraphError::AllocationFailed)?)
+            .map_err(|_| GraphError::AllocationFailed)?;
+        dependency_offsets.push(0usize);
+        let max_reads = self.passes.iter().map(|pass| pass.reads.len()).max().unwrap_or(0);
+        let mut dependency_scratch = Vec::new();
+        dependency_scratch.try_reserve_exact(max_reads).map_err(|_| GraphError::AllocationFailed)?;
         for pass in &self.passes {
-            let mut pass_dependencies = Vec::new();
-            pass_dependencies.try_reserve_exact(pass.reads.len()).map_err(|_| GraphError::AllocationFailed)?;
-            dependencies.push(pass_dependencies);
-        }
-        for (pass_id, pass) in self.passes.iter().enumerate() {
+            dependency_scratch.clear();
             for &resource in &pass.reads {
                 match writers[resource.0] {
-                    Some(writer) => dependencies[pass_id].push(writer),
+                    Some(writer) => dependency_scratch.push(writer),
                     None if !self.resources[resource.0].imported => return Err(GraphError::MissingWriter(resource)),
                     None => {}
                 }
             }
-        }
-        for deps in &mut dependencies {
-            deps.sort_unstable();
-            deps.dedup();
+            dependency_scratch.sort_unstable();
+            dependency_scratch.dedup();
+            dependencies.extend_from_slice(&dependency_scratch);
+            dependency_offsets.push(dependencies.len());
         }
         let mut dependent_counts = Vec::new();
         dependent_counts.try_reserve_exact(self.passes.len()).map_err(|_| GraphError::AllocationFailed)?;
         dependent_counts.resize(self.passes.len(), 0usize);
-        for deps in &dependencies {
-            for &dependency in deps {
-                dependent_counts[dependency] =
-                    dependent_counts[dependency].checked_add(1).ok_or(GraphError::AllocationFailed)?;
-            }
+        for &dependency in &dependencies {
+            dependent_counts[dependency] =
+                dependent_counts[dependency].checked_add(1).ok_or(GraphError::AllocationFailed)?;
         }
-        let mut dependents = Vec::new();
-        dependents.try_reserve_exact(self.passes.len()).map_err(|_| GraphError::AllocationFailed)?;
+        let mut dependent_offsets = Vec::new();
+        dependent_offsets
+            .try_reserve_exact(self.passes.len().checked_add(1).ok_or(GraphError::AllocationFailed)?)
+            .map_err(|_| GraphError::AllocationFailed)?;
+        dependent_offsets.push(0usize);
         for count in dependent_counts {
-            let mut entries = Vec::new();
-            entries.try_reserve_exact(count).map_err(|_| GraphError::AllocationFailed)?;
-            dependents.push(entries);
+            let next =
+                dependent_offsets.last().copied().unwrap().checked_add(count).ok_or(GraphError::AllocationFailed)?;
+            dependent_offsets.push(next);
         }
+        let dependent_count = *dependent_offsets.last().ok_or(GraphError::AllocationFailed)?;
+        let mut dependents = Vec::new();
+        dependents.try_reserve_exact(dependent_count).map_err(|_| GraphError::AllocationFailed)?;
+        dependents.resize(dependent_count, 0usize);
+        let mut dependent_cursors = Vec::new();
+        dependent_cursors.try_reserve_exact(self.passes.len()).map_err(|_| GraphError::AllocationFailed)?;
+        dependent_cursors.extend_from_slice(&dependent_offsets[..self.passes.len()]);
         let mut remaining = Vec::new();
         remaining.try_reserve_exact(self.passes.len()).map_err(|_| GraphError::AllocationFailed)?;
-        remaining.extend(dependencies.iter().map(Vec::len));
+        remaining.extend(dependency_offsets.windows(2).map(|pair| pair[1] - pair[0]));
         let mut ready = BinaryHeap::new();
         ready.try_reserve(self.passes.len()).map_err(|_| GraphError::AllocationFailed)?;
-        for (pass, deps) in dependencies.iter().enumerate() {
+        for pass in 0..self.passes.len() {
+            let deps = &dependencies[dependency_offsets[pass]..dependency_offsets[pass + 1]];
             if deps.is_empty() {
                 ready.push(Reverse(pass));
             }
             for &dependency in deps {
-                dependents[dependency].push(pass);
+                let cursor = &mut dependent_cursors[dependency];
+                dependents[*cursor] = pass;
+                *cursor += 1;
             }
         }
         let mut order = Vec::new();
         order.try_reserve_exact(self.passes.len()).map_err(|_| GraphError::AllocationFailed)?;
         while let Some(Reverse(next)) = ready.pop() {
             order.push(next);
-            for &dependent in &dependents[next] {
+            for &dependent in &dependents[dependent_offsets[next]..dependent_offsets[next + 1]] {
                 remaining[dependent] -= 1;
                 if remaining[dependent] == 0 {
                     ready.push(Reverse(dependent));

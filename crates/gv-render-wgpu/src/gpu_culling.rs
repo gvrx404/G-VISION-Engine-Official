@@ -128,6 +128,8 @@ pub enum CullingError {
     TooManyBounds,
     #[error("each box must have exactly one bound")]
     MismatchedBounds,
+    #[error("unable to allocate culling upload scratch")]
+    AllocationFailed,
 }
 
 pub struct GpuFrustumCuller {
@@ -215,6 +217,7 @@ impl GpuFrustumCuller {
         if first > self.capacity || bounds.len() > (self.capacity - first) as usize {
             return Err(CullingError::TooManyBounds);
         }
+        packed.try_reserve(bounds.len().saturating_sub(packed.len())).map_err(|_| CullingError::AllocationFailed)?;
         packed.clear();
         packed.extend(bounds.iter().map(|&(lo, hi)| {
             let valid = lo.is_finite() && hi.is_finite() && lo.cmple(hi).all();

@@ -1,6 +1,6 @@
 use super::{ActiveTile, NavMesh, NavigationTile, PartitionNavigation, PartitionStream, MAGIC};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender},
@@ -372,6 +372,12 @@ impl AsyncNavigation {
         completion_time: Option<Duration>,
     ) -> NavigationBakeUpdates {
         let mut updates = NavigationBakeUpdates::default();
+        let stream_asset_count = stream.assets().count();
+        let mut resident = HashSet::new();
+        if resident.try_reserve(stream_asset_count).is_err() {
+            return updates;
+        }
+        resident.extend(stream.assets().map(|(name, _)| name));
         let Some(release_capacity) = self
             .navigation
             .active
@@ -381,7 +387,7 @@ impl AsyncNavigation {
         else {
             return updates;
         };
-        let Some(asset_capacity) = self.terrain_sources.len().checked_add(stream.assets().count()) else {
+        let Some(asset_capacity) = self.terrain_sources.len().checked_add(stream_asset_count) else {
             return updates;
         };
         if updates.released.try_reserve_exact(release_capacity).is_err()
@@ -394,20 +400,22 @@ impl AsyncNavigation {
         updates.released.extend(released);
         updates.released.extend(std::mem::take(&mut self.released_terrain));
         self.navigation.active.retain(|name, _| {
-            if self.terrain_sources.contains_key(name) || stream.asset(name).is_some() {
+            if self.terrain_sources.contains_key(name) || resident.contains(name.as_str()) {
                 true
             } else {
                 updates.released.push(name.clone());
                 false
             }
         });
-        self.navigation.rejected.retain(|name| self.terrain_sources.contains_key(name) || stream.asset(name).is_some());
-        let links = self.navigation.sync_links(stream);
+        self.navigation
+            .rejected
+            .retain(|name| self.terrain_sources.contains_key(name) || resident.contains(name.as_str()));
+        let links = self.navigation.sync_links(stream, &resident);
         updates.activated.extend(links.activated);
         updates.released.extend(links.released);
         updates.rejected.extend(links.rejected);
         self.pending.retain(|name, (_, cancelled)| {
-            if self.terrain_sources.contains_key(name) || stream.asset(name).is_some() {
+            if self.terrain_sources.contains_key(name) || resident.contains(name.as_str()) {
                 true
             } else {
                 cancelled.store(true, Ordering::Release);
@@ -435,26 +443,42 @@ impl AsyncNavigation {
                 updates.rejected.push(done.name);
             }
         }
-        let Some(candidate_capacity) = self.terrain_sources.len().checked_add(stream.assets().count()) else {
+        let Some(candidate_capacity) = self.terrain_sources.len().checked_add(stream_asset_count) else {
             return updates;
         };
         let mut candidates = Vec::new();
         if candidates.try_reserve_exact(candidate_capacity).is_err() {
             return updates;
         }
-        candidates.extend(
-            self.terrain_sources
-                .iter()
-                .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
-                .chain(stream.assets().filter(|(name, _)| !self.terrain_sources.contains_key(*name)))
-                .filter(|(name, bytes)| {
-                    bytes.starts_with(MAGIC)
-                        && !self.navigation.active.contains_key(*name)
-                        && !self.navigation.rejected.contains(*name)
-                        && !self.pending.contains_key(*name)
-                }),
-        );
-        candidates.sort_unstable_by_key(|(name, _)| *name);
+        let mut terrain_sources =
+            self.terrain_sources.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())).peekable();
+        let mut streamed = stream.assets().peekable();
+        loop {
+            let terrain_name = terrain_sources.peek().map(|(name, _)| *name);
+            let stream_name = streamed.peek().map(|(name, _)| *name);
+            let next = match (terrain_name, stream_name) {
+                (Some(terrain_name), Some(stream_name)) if terrain_name <= stream_name => {
+                    let source = terrain_sources.next();
+                    if terrain_name == stream_name {
+                        streamed.next();
+                    }
+                    source
+                }
+                (Some(_), Some(_)) => streamed.next(),
+                (Some(_), None) => terrain_sources.next(),
+                (None, Some(_)) => streamed.next(),
+                (None, None) => break,
+            };
+            if let Some((name, bytes)) = next {
+                if bytes.starts_with(MAGIC)
+                    && !self.navigation.active.contains_key(name)
+                    && !self.navigation.rejected.contains(name)
+                    && !self.pending.contains_key(name)
+                {
+                    candidates.push((name, bytes));
+                }
+            }
+        }
         if let Some(cursor) = &self.submission_cursor {
             let start = candidates.partition_point(|(name, _)| *name <= cursor.as_str());
             candidates.rotate_left(start);

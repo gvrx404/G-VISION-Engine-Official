@@ -355,7 +355,6 @@ pub struct PartitionTerrain {
     ids: HashMap<RegionId, String>,
     fingerprints: BTreeMap<String, u64>,
     rejected: HashSet<String>,
-    resident_scratch: HashSet<String>,
 }
 
 impl PartitionTerrain {
@@ -371,7 +370,6 @@ impl PartitionTerrain {
             ids: HashMap::new(),
             fingerprints: BTreeMap::new(),
             rejected: HashSet::new(),
-            resident_scratch: HashSet::new(),
         })
     }
 
@@ -1349,21 +1347,14 @@ impl PartitionTerrain {
     /// Non-terrain assets are ignored. Invalid or conflicting payloads are
     /// suppressed until released or explicitly retried.
     pub fn sync(&mut self, stream: &PartitionStream, budget: usize) -> TerrainChanges {
-        self.resident_scratch.clear();
-        if self.resident_scratch.try_reserve(stream.assets().count()).is_err() {
-            return TerrainChanges::default();
-        }
-        for (name, _) in stream.assets() {
-            let Some(copy) = try_clone_asset_name(name) else { return TerrainChanges::default() };
-            self.resident_scratch.insert(copy);
-        }
+        let resident_count = stream.assets().count();
         let switching_stream = self.stream_id.is_some_and(|id| id != stream.id());
         let mut removed = Vec::new();
         if removed.try_reserve_exact(self.active.len()).is_err() {
             return TerrainChanges::default();
         }
         if !switching_stream {
-            for name in self.active.keys().filter(|name| !self.resident_scratch.contains(name.as_str())) {
+            for name in self.active.keys().filter(|name| stream.asset(name).is_none()) {
                 let Some(copy) = try_clone_asset_name(name) else { return TerrainChanges::default() };
                 removed.push(copy);
             }
@@ -1380,8 +1371,8 @@ impl PartitionTerrain {
                 changes.released.push(region.id);
             }
         }
-        self.rejected.retain(|name| self.resident_scratch.contains(name.as_str()));
-        let processing_capacity = budget.min(self.resident_scratch.len());
+        self.rejected.retain(|name| stream.asset(name).is_some());
+        let processing_capacity = budget.min(resident_count);
         if changes.activated.try_reserve(processing_capacity).is_err()
             || changes.rejected.try_reserve(processing_capacity).is_err()
             || self.rejected.try_reserve(processing_capacity).is_err()

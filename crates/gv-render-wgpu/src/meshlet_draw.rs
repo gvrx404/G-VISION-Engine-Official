@@ -173,6 +173,7 @@ impl MeshletDraw {
             return None;
         }
         update_cluster_bounds(positions, &self.cluster_indices, &self.cluster_ranges, &mut self.bounds_scratch)?;
+        self.position_scratch.try_reserve(positions.len().saturating_sub(self.position_scratch.len())).ok()?;
         self.position_scratch.clear();
         self.position_scratch.extend(positions.iter().map(|p| [p.x, p.y, p.z, 1.]));
         self.culler.upload_bounds_with_scratch(queue, &self.bounds_scratch, &mut self.packed_scratch).ok()?;
@@ -206,6 +207,7 @@ fn update_cluster_bounds(
     output: &mut Vec<(Vec3, Vec3)>,
 ) -> Option<()> {
     output.clear();
+    output.try_reserve_exact(ranges.len()).ok()?;
     // Validate the complete topology before changing the output.
     for &[start, triangles] in ranges {
         let end = (start as usize).checked_add((triangles as usize).checked_mul(3)?)?;

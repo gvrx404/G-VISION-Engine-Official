@@ -36,7 +36,9 @@ fn world_bounds_into(
     if !origin.is_finite() {
         return false;
     }
-    scratch.reserve(bounds.len());
+    if scratch.try_reserve(bounds.len()).is_err() {
+        return false;
+    }
     for &(min, max) in bounds {
         if !min.is_finite() || !max.is_finite() || !min.cmple(max).all() {
             scratch.clear();
@@ -67,6 +69,10 @@ fn overlaps(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> bool {
     a.0.cmple(b.1).all() && b.0.cmple(a.1).all()
 }
 
+fn reserve_query_output<T>(output: &mut Vec<T>, additional: usize) -> bool {
+    additional <= output.capacity().saturating_sub(output.len()) || output.try_reserve(additional).is_ok()
+}
+
 fn normalized_ray_direction(direction: Vec3) -> Option<Vec3> {
     if !direction.is_finite() {
         return None;
@@ -88,6 +94,11 @@ fn sphere_overlaps(center: Vec3, radius: f32, bounds: (Vec3, Vec3)) -> bool {
 }
 
 impl BoundsTree {
+    fn reserve_traversal_stack(&self, scratch: &mut BoundsQueryScratch) -> bool {
+        let depth = self.nodes.len().max(1).ilog2() as usize + 2;
+        scratch.stack.try_reserve(depth).is_ok()
+    }
+
     /// Build a median-split hierarchy. Invalid bounds reject the whole build.
     pub fn new(bounds: &[(Vec3, Vec3)]) -> Option<Self> {
         let mut owned = Vec::new();
@@ -222,13 +233,19 @@ impl BoundsTree {
     }
 
     /// Update selected bounds and refit only their ancestor nodes. Duplicate
-    /// indices use the last value. Invalid updates leave the tree unchanged.
+    /// indices use the last value. Invalid updates or scratch allocation
+    /// failures leave the tree unchanged.
     pub fn refit_changed(&mut self, updates: &[(usize, Vec3, Vec3)], scratch: &mut BoundsQueryScratch) -> bool {
         scratch.stack.clear();
         scratch.dirty.clear();
         if updates.iter().any(|&(i, min, max)| {
             i >= self.bounds.len() || !min.is_finite() || !max.is_finite() || !min.cmple(max).all()
         }) {
+            return false;
+        }
+        let depth = self.nodes.len().max(1).ilog2() as usize + 2;
+        let dirty_capacity = updates.len().saturating_mul(depth).min(self.nodes.len());
+        if scratch.stack.try_reserve(dirty_capacity).is_err() || scratch.dirty.try_reserve(dirty_capacity).is_err() {
             return false;
         }
         for &(i, min, max) in updates {
@@ -268,7 +285,8 @@ impl BoundsTree {
     }
 
     /// Collect intersecting original indices in ascending order. Touching
-    /// bounds count as intersections. Invalid queries clear the output.
+    /// bounds count as intersections. Invalid queries or allocation failures
+    /// clear the output and return false.
     pub fn overlap_into(
         &self,
         min: Vec3,
@@ -279,6 +297,9 @@ impl BoundsTree {
         output.clear();
         scratch.stack.clear();
         if !min.is_finite() || !max.is_finite() || !min.cmple(max).all() {
+            return false;
+        }
+        if !self.reserve_traversal_stack(scratch) {
             return false;
         }
         if !self.nodes.is_empty() {
@@ -292,6 +313,10 @@ impl BoundsTree {
             if let Some(children) = node.children {
                 scratch.stack.extend(children);
             } else {
+                if !reserve_query_output(output, node.range.len()) {
+                    output.clear();
+                    return false;
+                }
                 for &i in &self.indices[node.range.clone()] {
                     if overlaps(self.bounds[i], (min, max)) {
                         output.push(i);
@@ -304,7 +329,8 @@ impl BoundsTree {
     }
 
     /// Collect bounds intersecting a sphere in original index order.
-    /// A zero radius tests a point. Invalid queries clear the output.
+    /// A zero radius tests a point. Invalid queries or allocation failures
+    /// clear the output and return false.
     pub fn sphere_overlap_into(
         &self,
         center: Vec3,
@@ -315,6 +341,9 @@ impl BoundsTree {
         output.clear();
         scratch.stack.clear();
         if !center.is_finite() || !radius.is_finite() || radius < 0. {
+            return false;
+        }
+        if !self.reserve_traversal_stack(scratch) {
             return false;
         }
         if !self.nodes.is_empty() {
@@ -328,6 +357,10 @@ impl BoundsTree {
             if let Some(children) = node.children {
                 scratch.stack.extend(children);
             } else {
+                if !reserve_query_output(output, node.range.len()) {
+                    output.clear();
+                    return false;
+                }
                 for &i in &self.indices[node.range.clone()] {
                     if sphere_overlaps(center, radius, self.bounds[i]) {
                         output.push(i);
@@ -340,7 +373,8 @@ impl BoundsTree {
     }
 
     /// Collect ray intersections ordered by distance, then original index.
-    /// Distances are in world units. Invalid queries clear the output.
+    /// Distances are in world units. Invalid queries or allocation failures
+    /// clear the output and return false.
     pub fn ray_hits_into(
         &self,
         origin: Vec3,
@@ -355,6 +389,9 @@ impl BoundsTree {
             return false;
         }
         let Some(direction) = normalized_ray_direction(direction) else { return false };
+        if !self.reserve_traversal_stack(scratch) {
+            return false;
+        }
         let limit = f64::from(max_distance);
         if !self.nodes.is_empty() {
             scratch.stack.push(0);
@@ -367,6 +404,10 @@ impl BoundsTree {
             if let Some(children) = node.children {
                 scratch.stack.extend(children);
             } else {
+                if !reserve_query_output(output, node.range.len()) {
+                    output.clear();
+                    return false;
+                }
                 for &i in &self.indices[node.range.clone()] {
                     let (min, max) = self.bounds[i];
                     if let Some(distance) = ray_box(origin, direction, min, max, limit) {
@@ -390,44 +431,53 @@ impl BoundsTree {
             return None;
         }
         let mut best: Option<(usize, f64)> = None;
-        let mut stack = vec![0];
-        while let Some(index) = stack.pop() {
-            let node = &self.nodes[index];
-            let limit = best.map_or(f64::from(max_distance), |(_, d)| d);
-            if ray_box(origin, direction, node.min, node.max, limit).is_none() {
-                continue;
+        self.ray_hit_node(0, origin, direction, f64::from(max_distance), &mut best);
+        best.map(|(index, distance)| (index, distance as f32))
+    }
+
+    fn ray_hit_node(
+        &self,
+        index: usize,
+        origin: Vec3,
+        direction: Vec3,
+        max_distance: f64,
+        best: &mut Option<(usize, f64)>,
+    ) {
+        let node = &self.nodes[index];
+        let limit = best.map_or(max_distance, |(_, distance)| distance);
+        if ray_box(origin, direction, node.min, node.max, limit).is_none() {
+            return;
+        }
+        if let Some([a, b]) = node.children {
+            let hit_a = ray_box(origin, direction, self.nodes[a].min, self.nodes[a].max, limit);
+            let hit_b = ray_box(origin, direction, self.nodes[b].min, self.nodes[b].max, limit);
+            // Visit the nearer child first so the farther subtree can use a tighter limit.
+            let (first, second) = match (hit_a, hit_b) {
+                (Some(a_distance), Some(b_distance)) if a_distance <= b_distance => (Some(a), Some(b)),
+                (Some(_), Some(_)) => (Some(b), Some(a)),
+                (Some(_), None) => (Some(a), None),
+                (None, Some(_)) => (Some(b), None),
+                (None, None) => (None, None),
+            };
+            if let Some(first) = first {
+                self.ray_hit_node(first, origin, direction, max_distance, best);
             }
-            if let Some([a, b]) = node.children {
-                // Visit the nearer child first so later nodes can be pruned.
-                let hit_a = ray_box(origin, direction, self.nodes[a].min, self.nodes[a].max, limit);
-                let hit_b = ray_box(origin, direction, self.nodes[b].min, self.nodes[b].max, limit);
-                match (hit_a, hit_b) {
-                    (Some(x), Some(y)) if x <= y => {
-                        stack.push(b);
-                        stack.push(a);
-                    }
-                    (Some(_), Some(_)) => {
-                        stack.push(a);
-                        stack.push(b);
-                    }
-                    (Some(_), None) => stack.push(a),
-                    (None, Some(_)) => stack.push(b),
-                    (None, None) => {}
-                }
-            } else {
-                for &i in &self.indices[node.range.clone()] {
-                    let (min, max) = self.bounds[i];
-                    if let Some(distance) =
-                        ray_box(origin, direction, min, max, best.map_or(f64::from(max_distance), |(_, d)| d))
-                    {
-                        if best.is_none_or(|(old, d)| distance < d || (distance == d && i < old)) {
-                            best = Some((i, distance));
-                        }
+            if let Some(second) = second {
+                self.ray_hit_node(second, origin, direction, max_distance, best);
+            }
+        } else {
+            for &bound_index in &self.indices[node.range.clone()] {
+                let (min, max) = self.bounds[bound_index];
+                let limit = best.map_or(max_distance, |(_, distance)| distance);
+                if let Some(distance) = ray_box(origin, direction, min, max, limit) {
+                    if best.is_none_or(|(old, previous)| {
+                        distance < previous || (distance == previous && bound_index < old)
+                    }) {
+                        *best = Some((bound_index, distance));
                     }
                 }
             }
         }
-        best.map(|(index, distance)| (index, distance as f32))
     }
 
     /// Fill a visibility flag per original bound. The tree is immutable during queries.

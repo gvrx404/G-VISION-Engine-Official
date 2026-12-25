@@ -1008,13 +1008,25 @@ impl ForwardSpotShadow {
         gpu.queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&params));
         self.scratch.clear();
         let visible = frustum_test(matrix);
-        self.scratch.extend(instances.iter().zip(bounds).filter(|(_, b)| visible(**b)).map(|(i, _)| *i));
+        for (instance, bound) in instances.iter().zip(bounds) {
+            if visible(*bound) {
+                if self.scratch.len() == self.scratch.capacity() {
+                    self.scratch
+                        .try_reserve(64)
+                        .map_err(|_| GpuError::Frame("spot shadow caster allocation failed"))?;
+                }
+                self.scratch.push(*instance);
+            }
+        }
         self.count = self.scratch.len() as u32;
         if self.count > 0 {
             gpu.queue.write_buffer(&self.boxes, 0, bytemuck::cast_slice(&self.scratch));
         }
         self.visible.clear();
         if let Some(batch) = mesh {
+            self.visible
+                .try_reserve(batch.draws.len())
+                .map_err(|_| GpuError::Frame("spot shadow visibility allocation failed"))?;
             self.visible.extend(batch.draws.iter().map(|d| visible(d.bounds)));
         }
         self.active = true;
@@ -1464,6 +1476,9 @@ impl ForwardRenderer {
 
     fn update_gpu_box_bounds(&mut self, billboard: bool) -> Result<(), GpuError> {
         if let Some(boxes) = &self.gpu_boxes {
+            self.upload_bounds
+                .try_reserve(self.box_instances.len().saturating_sub(self.upload_bounds.len()))
+                .map_err(|_| GpuError::Frame("GPU culling bounds allocation failed"))?;
             self.upload_bounds.clear();
             self.upload_bounds.extend(self.box_instances.iter().map(|b| {
                 if billboard {
@@ -3129,6 +3144,17 @@ impl ForwardRenderer {
         if self.box_instances == instances {
             return Ok(());
         }
+        self.box_instances
+            .try_reserve(instances.len().saturating_sub(self.box_instances.len()))
+            .map_err(|_| GpuError::Frame("instance upload allocation failed"))?;
+        self.box_bounds
+            .try_reserve(instances.len().saturating_sub(self.box_bounds.len()))
+            .map_err(|_| GpuError::Frame("instance bounds allocation failed"))?;
+        if self.gpu_boxes.is_some() && self.box_lod.is_some() {
+            self.upload_bounds
+                .try_reserve(instances.len().saturating_sub(self.upload_bounds.len()))
+                .map_err(|_| GpuError::Frame("GPU culling bounds allocation failed"))?;
+        }
         self.temporal_aa.scene_changed();
         self.box_instances.clear();
         self.box_instances.extend_from_slice(instances);
@@ -3588,6 +3614,9 @@ impl ForwardRenderer {
                 batch.indices = draw.indices;
                 batch
             } else {
+                material_bindings
+                    .try_reserve(1)
+                    .map_err(|_| GpuError::Frame("mesh material binding allocation failed"))?;
                 let batch = self.material_draw(draw)?;
                 material_bindings.insert(key, batch.clone());
                 batch
@@ -3602,6 +3631,25 @@ impl ForwardRenderer {
         bounds.try_reserve_exact(draws.len()).map_err(|_| GpuError::Frame("mesh bounds allocation failed"))?;
         bounds.extend(draws.iter().map(|draw| draw.bounds));
         let bounds_tree = gv_render::bounds_tree::BoundsTree::from_owned(bounds);
+        let mut bounds_scratch = Vec::new();
+        let mut bounds_updates = Vec::new();
+        let mut camera_visible = Vec::new();
+        let mut shadow_visible = Vec::new();
+        let mut transparent_order = Vec::new();
+        bounds_scratch
+            .try_reserve_exact(draws.len())
+            .map_err(|_| GpuError::Frame("mesh visibility scratch allocation failed"))?;
+        bounds_updates
+            .try_reserve_exact(draws.len())
+            .map_err(|_| GpuError::Frame("mesh visibility scratch allocation failed"))?;
+        for visible in [&mut camera_visible, &mut shadow_visible] {
+            visible
+                .try_reserve_exact(draws.len())
+                .map_err(|_| GpuError::Frame("mesh visibility scratch allocation failed"))?;
+        }
+        transparent_order
+            .try_reserve_exact(draws.len())
+            .map_err(|_| GpuError::Frame("mesh visibility scratch allocation failed"))?;
         self.temporal_aa.scene_changed();
         // GPU skinning may have modified any vertex in the buffer. The CPU
         // snapshot's unchanged prefix no longer describes its contents.
@@ -3748,14 +3796,14 @@ impl ForwardRenderer {
             indices: index,
             draws,
             bounds_tree,
-            bounds_scratch: Vec::new(),
-            bounds_updates: Vec::new(),
+            bounds_scratch,
+            bounds_updates,
             bounds_query: Default::default(),
             camera_key: None,
             shadow_key: None,
-            camera_visible: Vec::new(),
-            shadow_visible: Vec::new(),
-            transparent_order: Vec::new(),
+            camera_visible,
+            shadow_visible,
+            transparent_order,
             skin_target: None,
             skin_pending: false,
         });
@@ -3977,6 +4025,10 @@ impl ForwardRenderer {
         if ranges.iter().all(|(_, vertices)| vertices.is_empty()) {
             return Ok(());
         }
+        batch
+            .motion_ranges
+            .try_reserve(ranges.len())
+            .map_err(|_| GpuError::Frame("mesh motion history allocation failed"))?;
         self.temporal_aa.scene_changed();
         for &(start, vertices) in ranges.iter().filter(|(_, v)| !v.is_empty()) {
             self.gpu.queue.write_buffer(
@@ -4328,6 +4380,9 @@ impl RenderBackend for Frame<'_> {
         r.clustered_lights.update(&r.gpu, camera)?;
         self.view_projection = camera.projection * camera.view;
         if r.camera_cull_key != Some(self.view_projection) {
+            r.visible_boxes
+                .try_reserve(r.box_instances.len().saturating_sub(r.visible_boxes.len()))
+                .map_err(|_| GpuError::Frame("visible instance allocation failed"))?;
             r.visible_boxes.clear();
             let visible = frustum_test(self.view_projection);
             r.visible_boxes.extend(
@@ -4403,6 +4458,9 @@ impl RenderBackend for Frame<'_> {
             });
         }
         if r.shadow_cull_key != Some(light) {
+            r.shadow_boxes
+                .try_reserve(r.box_instances.len().saturating_sub(r.shadow_boxes.len()))
+                .map_err(|_| GpuError::Frame("shadow instance allocation failed"))?;
             r.shadow_boxes.clear();
             let visible = frustum_test(light);
             r.shadow_boxes.extend(

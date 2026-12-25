@@ -36,11 +36,12 @@ pub struct AuthoredWaterView {
     origin: DVec3,
     surfaces: BTreeMap<u32, Entry>,
     cursor: Option<u32>,
+    ordered_scratch: Vec<(usize, WaterRequest)>,
 }
 
 impl AuthoredWaterView {
     pub fn new(origin: DVec3) -> Self {
-        Self { origin, surfaces: BTreeMap::new(), cursor: None }
+        Self { origin, surfaces: BTreeMap::new(), cursor: None, ordered_scratch: Vec::new() }
     }
 
     pub fn surface(&self, id: u32) -> Option<usize> {
@@ -109,11 +110,12 @@ impl AuthoredWaterView {
         seconds: f64,
         budget: usize,
     ) -> WaterSyncReport {
-        let mut ordered = Vec::new();
-        if ordered.try_reserve_exact(requests.len()).is_err() {
+        self.ordered_scratch.clear();
+        if self.ordered_scratch.try_reserve(requests.len()).is_err() {
             return WaterSyncReport { deferred: requests.len(), ..Default::default() };
         }
-        ordered.extend(requests.iter().copied().enumerate());
+        self.ordered_scratch.extend(requests.iter().copied().enumerate());
+        let mut ordered = std::mem::take(&mut self.ordered_scratch);
         ordered.sort_unstable_by_key(|(index, request)| (request.id, Reverse(*index)));
         let mut previous = None;
         ordered.retain(|(_, request)| {
@@ -132,15 +134,17 @@ impl AuthoredWaterView {
         let mut report = WaterSyncReport { deferred: ordered.len().saturating_sub(attempts), ..Default::default() };
         if report.updated.try_reserve_exact(attempts).is_err() || report.failed.try_reserve_exact(attempts).is_err() {
             report.deferred = ordered.len();
+            self.ordered_scratch = ordered;
             return report;
         }
-        for (_, request) in ordered.into_iter().take(attempts) {
+        for (_, request) in ordered.drain(..).take(attempts) {
             self.cursor = Some(request.id);
             match self.sync(renderer, scene, request.id, request.detail, seconds, request.appearance) {
                 Ok(_) => report.updated.push(request.id),
                 Err(error) => report.failed.push((request.id, error)),
             }
         }
+        self.ordered_scratch = ordered;
         report
     }
 
@@ -155,8 +159,7 @@ impl AuthoredWaterView {
     }
 
     pub fn clear(&mut self, renderer: &mut ForwardRenderer) -> Result<(), GpuError> {
-        let ids: Vec<_> = self.surfaces.keys().copied().collect();
-        for id in ids {
+        while let Some((&id, _)) = self.surfaces.first_key_value() {
             self.remove(renderer, id)?;
         }
         self.cursor = None;
