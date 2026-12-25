@@ -2355,6 +2355,11 @@
   },
   "commits": [
     {
+      "hash": "92f96ef",
+      "subject": "Bound streaming memory and reuse scene lookups",
+      "date": "2026-12-25T09:35:00+05:30"
+    },
+    {
       "hash": "c2c4dfe",
       "subject": "Bound mesh import and editor cache memory",
       "date": "2026-12-25T08:34:23+05:30"
@@ -2388,11 +2393,6 @@
       "hash": "901331e",
       "subject": "Add scene memory budget diagnostics",
       "date": "2026-12-24T16:02:12+05:30"
-    },
-    {
-      "hash": "40432f1",
-      "subject": "Improve bounded world scene synchronization",
-      "date": "2026-12-24T15:02:08+05:30"
     }
   ],
   "groups": [
@@ -7637,5 +7637,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "c2c4dfe"
+  "head": "92f96ef"
 }
