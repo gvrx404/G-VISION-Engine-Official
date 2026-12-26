@@ -986,6 +986,32 @@ impl Studio {
         Ok(name)
     }
 
+    fn repair_mesh_references(&mut self, missing: &str, replacement: &str) -> Result<usize, String> {
+        if self.playing {
+            return Err("Stop Play before repairing project assets".into());
+        }
+        if !valid_mesh_name(replacement) || !self.asset_index.meshes().iter().any(|entry| entry.name == replacement) {
+            return Err("Choose a mesh from this project's asset library".into());
+        }
+        let before = self.objects.clone();
+        let mut repaired = 0;
+        for object in &mut self.objects {
+            if object.mesh.as_deref() == Some(missing) {
+                object.mesh = Some(replacement.to_owned());
+                repaired += 1;
+            }
+        }
+        if repaired == 0 {
+            return Err("The missing reference no longer appears in the scene".into());
+        }
+        self.record_edit(before, false);
+        self.meshes.invalidate(missing);
+        self.meshes.invalidate(replacement);
+        self.meshes.refresh();
+        self.asset_validation = Some(self.asset_index.export_asset_preflight(&self.objects));
+        Ok(repaired)
+    }
+
     fn bind_project_asset_libraries(&mut self, root: std::path::PathBuf) {
         self.meshes = studio_mesh::MeshLibrary::default();
         self.meshes.set_project_root(Some(root.clone()));
@@ -3668,6 +3694,7 @@ impl eframe::App for Studio {
             });
         });
         if self.assets_open {
+            let mut repair_request = None;
             Panel::bottom("scene_assets").resizable(true).default_size(150.).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.heading("Assets");
@@ -3736,6 +3763,40 @@ impl eframe::App for Studio {
                                     });
                                 }
                             }
+                        }
+                        let missing_references = self.asset_index.missing_mesh_references(&self.objects);
+                        let replacement_names =
+                            self.asset_index.meshes().into_iter().map(|entry| entry.name.clone()).collect::<Vec<_>>();
+                        if !missing_references.is_empty() {
+                            ui.collapsing("Repair missing mesh references", |ui| {
+                                if replacement_names.is_empty() {
+                                    ui.weak("Import a valid mesh into this project before repairing references.");
+                                } else {
+                                    for missing in &missing_references {
+                                        let state_id = ui.make_persistent_id(("mesh-reference-repair", missing));
+                                        let mut replacement = ui
+                                            .data_mut(|data| data.get_temp::<String>(state_id))
+                                            .filter(|name| replacement_names.contains(name))
+                                            .unwrap_or_else(|| replacement_names[0].clone());
+                                        ui.horizontal(|ui| {
+                                            ui.label(missing);
+                                            ComboBox::from_id_salt(state_id).selected_text(&replacement).show_ui(
+                                                ui,
+                                                |ui| {
+                                                    for name in &replacement_names {
+                                                        ui.selectable_value(&mut replacement, name.clone(), name);
+                                                    }
+                                                },
+                                            );
+                                            if ui.button("Replace references").clicked() {
+                                                repair_request = Some((missing.clone(), replacement.clone()));
+                                            }
+                                        });
+                                        ui.data_mut(|data| data.insert_temp(state_id, replacement));
+                                    }
+                                    ui.small("Replacement updates every matching scene reference and can be undone.");
+                                }
+                            });
                         }
                         ui.small("Drop a supported file onto Studio or enter its path here.");
                         let mut import_path = None;
@@ -3839,6 +3900,12 @@ impl eframe::App for Studio {
                     });
                 });
             });
+            if let Some((missing, replacement)) = repair_request {
+                self.status = match self.repair_mesh_references(&missing, &replacement) {
+                    Ok(count) => format!("Repaired {count} reference(s): {missing} → {replacement}"),
+                    Err(error) => error,
+                };
+            }
         }
         if let Some(previous) = &before {
             if world_transforms(&self.objects).is_none() {
@@ -5010,6 +5077,52 @@ mod tests {
         assert_eq!(studio.asset_index.meshes().len(), 1);
         assert!(studio.meshes.error.is_none());
         assert!(!studio.meshes.vertices.is_empty());
+        std::fs::remove_dir_all(workspace).unwrap();
+    }
+
+    #[test]
+    fn missing_project_mesh_can_be_reassigned_and_undo_redo_is_safe() {
+        let workspace = std::env::temp_dir().join(format!("gv-studio-repair-{}", uuid::Uuid::new_v4()));
+        let project = workspace.join("Project");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let source = workspace.join("replacement.obj");
+        std::fs::write(&source, b"v 0 0 0\nv 1 0 0\nv 0 0 1\nf 1 2 3\n").unwrap();
+
+        let mut studio = initial_studio();
+        let mut first = object(Vec3::ZERO, None);
+        first.mesh = Some("old-name.obj".into());
+        let mut second = object(Vec3::X, None);
+        second.mesh = Some("old-name.obj".into());
+        studio.objects = vec![first, second];
+        studio.saved_scene = Some(studio.scene_document());
+        let saved_text = encode_scene_document(&studio.objects, studio.sun, studio.point, studio.spot);
+        studio_project::create(&project, &saved_text).unwrap();
+        studio.project = Some(project.clone());
+        studio.bind_project_asset_libraries(project);
+
+        assert_eq!(studio.asset_index.missing_mesh_references(&studio.objects), ["old-name.obj"]);
+        assert_eq!(studio.import_mesh_file(&source).unwrap(), "replacement.obj");
+        let unchanged = studio.objects.clone();
+        assert!(studio.repair_mesh_references("old-name.obj", "../outside.obj").is_err());
+        assert_eq!(studio.objects, unchanged);
+        assert!(studio.undo.is_empty());
+        studio.playing = true;
+        assert!(studio.repair_mesh_references("old-name.obj", "replacement.obj").is_err());
+        studio.playing = false;
+        assert_eq!(studio.objects, unchanged);
+        assert!(studio.undo.is_empty());
+
+        assert_eq!(studio.repair_mesh_references("old-name.obj", "replacement.obj").unwrap(), 2);
+        assert!(studio.scene_is_dirty());
+        assert!(studio.objects.iter().all(|object| object.mesh.as_deref() == Some("replacement.obj")));
+        assert!(studio.asset_index.export_asset_preflight(&studio.objects).is_empty());
+
+        assert!(studio.restore_edit(false));
+        assert!(studio.objects.iter().all(|object| object.mesh.as_deref() == Some("old-name.obj")));
+        assert_eq!(studio.asset_index.missing_mesh_references(&studio.objects), ["old-name.obj"]);
+        assert!(studio.restore_edit(true));
+        assert!(studio.objects.iter().all(|object| object.mesh.as_deref() == Some("replacement.obj")));
+        assert!(studio.asset_index.export_asset_preflight(&studio.objects).is_empty());
         std::fs::remove_dir_all(workspace).unwrap();
     }
 
