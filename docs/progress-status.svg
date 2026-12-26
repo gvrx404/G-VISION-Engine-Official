@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="11866" viewBox="0 0 1000 11866" role="img" aria-label="G-VISION milestone progress"><rect width="1000" height="11866" rx="14" fill="#000000"/><g font-family="Segoe UI,Arial,sans-serif">
 <text x="28" y="34" fill="#a8a8a8" font-size="12" font-weight="700" text-anchor="start">G-VISION / ENGINE PROGRESS</text>
 <text x="28" y="72" fill="#ffffff" font-size="31" font-weight="700" text-anchor="start">Development status</text>
-<text x="972" y="72" fill="#ffffff" font-size="34" font-weight="700" text-anchor="end">28.2%</text>
+<text x="972" y="72" fill="#ffffff" font-size="34" font-weight="700" text-anchor="end">28.7%</text>
 <rect x="28" y="90" width="944" height="8" rx="4" fill="#292929"/>
-<rect x="28" y="90" width="266.2" height="8" rx="4" fill="#30c96b"/>
-<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">431/1529 complete · 85 partial · 1013 planned</text>
+<rect x="28" y="90" width="270.9" height="8" rx="4" fill="#30c96b"/>
+<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">442/1540 complete · 85 partial · 1013 planned</text>
 <text x="28" y="164" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Prototype milestones</text>
 <circle cx="720" cy="159" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="730" y="164" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Done</text>
@@ -69,7 +69,7 @@
 <text x="58" y="971" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Asset records</text>
 <rect x="348" y="182" width="304" height="6912" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="362" y="205" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Rendering</text>
-<text x="362" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">35/38 complete</text>
+<text x="362" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">46/49 complete</text>
 <circle cx="366" cy="251" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="378" y="255" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Forward renderer</text>
 <circle cx="366" cy="279" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
@@ -124,61 +124,96 @@
 <text x="378" y="991" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Track and budget live water</text>
 <text x="378" y="1007" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">refraction scene memory</text>
 <circle cx="366" cy="1031" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1035" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">HDR and tone mapping</text>
-<circle cx="366" cy="1059" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1063" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Interactive Jolt character</text>
-<text x="378" y="1079" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">viewport</text>
-<circle cx="366" cy="1103" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1107" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Textured island with shared</text>
-<text x="378" y="1123" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Jolt collision mesh</text>
-<circle cx="366" cy="1147" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1151" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Animated island water surface</text>
-<circle cx="366" cy="1175" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1179" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Procedural atmosphere and</text>
-<text x="378" y="1195" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">island lighting</text>
-<circle cx="366" cy="1219" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1223" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Reusable procedural surface</text>
-<text x="378" y="1239" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">maps</text>
-<circle cx="366" cy="1263" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1267" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">GPU viewport in Studio</text>
-<circle cx="366" cy="1291" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1295" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Production PBR</text>
-<circle cx="366" cy="1319" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1323" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Mesh import</text>
-<circle cx="366" cy="1347" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1351" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Normal map decoding</text>
-<circle cx="366" cy="1375" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1379" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">glTF per-map texture</text>
-<text x="378" y="1395" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">transforms for all PBR maps</text>
-<circle cx="366" cy="1419" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1423" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Ambient occlusion inputs</text>
-<circle cx="366" cy="1447" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1451" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Material parameter blocks</text>
-<circle cx="366" cy="1475" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1479" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Mip-aware streamed mesh GPU</text>
-<text x="378" y="1495" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">upload admission estimate</text>
-<circle cx="366" cy="1519" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1523" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Cancellation-aware cooked</text>
-<text x="378" y="1539" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">mesh index validation</text>
-<circle cx="366" cy="1563" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1567" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Linear-time deterministic</text>
-<text x="378" y="1583" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">cooked texture indexing</text>
-<circle cx="366" cy="1607" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1611" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Fallible glTF material texture</text>
-<text x="378" y="1627" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">cache growth</text>
-<circle cx="366" cy="1651" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1655" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Track retained streamed mesh</text>
-<text x="378" y="1671" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">GPU texture residency</text>
-<circle cx="366" cy="1695" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1699" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">LRU budget for retained</text>
-<text x="378" y="1715" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">streamed mesh GPU textures</text>
-<circle cx="366" cy="1739" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1743" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Benchmark configuration and</text>
-<text x="378" y="1759" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">reporting for streamed</text>
-<text x="378" y="1775" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">texture cache budget</text>
-<circle cx="366" cy="1799" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
-<text x="378" y="1803" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Track retained streamed</text>
-<text x="378" y="1819" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">asset-name cache memory</text>
+<text x="378" y="1035" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Account persistent draw and</text>
+<text x="378" y="1051" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">visibility buffers in GPU totals</text>
+<circle cx="366" cy="1075" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1079" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Track virtual material pages</text>
+<text x="378" y="1095" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">and feedback GPU storage</text>
+<circle cx="366" cy="1119" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1123" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Report persistent water</text>
+<text x="378" y="1139" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">surface parameter allocations</text>
+<circle cx="366" cy="1163" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1167" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Consolidate renderer owned</text>
+<text x="378" y="1183" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">GPU memory subtotal API</text>
+<circle cx="366" cy="1207" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1211" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Report retained CPU box and</text>
+<text x="378" y="1227" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">culling workspace capacities</text>
+<circle cx="366" cy="1251" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1255" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Account retained virtual</text>
+<text x="378" y="1271" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">page-table CPU mirror</text>
+<circle cx="366" cy="1295" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1299" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Include persistent cascade</text>
+<text x="378" y="1315" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">and local shadow buffers in GPU</text>
+<text x="378" y="1331" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">totals</text>
+<circle cx="366" cy="1355" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1359" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Report retained CPU shadow</text>
+<text x="378" y="1375" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">caster preparation capacity</text>
+<circle cx="366" cy="1399" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1403" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">HDR and tone mapping</text>
+<circle cx="366" cy="1427" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1431" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Interactive Jolt character</text>
+<text x="378" y="1447" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">viewport</text>
+<circle cx="366" cy="1471" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1475" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Textured island with shared</text>
+<text x="378" y="1491" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Jolt collision mesh</text>
+<circle cx="366" cy="1515" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1519" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Animated island water surface</text>
+<circle cx="366" cy="1543" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1547" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Procedural atmosphere and</text>
+<text x="378" y="1563" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">island lighting</text>
+<circle cx="366" cy="1587" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1591" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Reusable procedural surface</text>
+<text x="378" y="1607" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">maps</text>
+<circle cx="366" cy="1631" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1635" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">GPU viewport in Studio</text>
+<circle cx="366" cy="1659" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1663" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Production PBR</text>
+<circle cx="366" cy="1687" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1691" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Mesh import</text>
+<circle cx="366" cy="1715" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1719" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Normal map decoding</text>
+<circle cx="366" cy="1743" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1747" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">glTF per-map texture</text>
+<text x="378" y="1763" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">transforms for all PBR maps</text>
+<circle cx="366" cy="1787" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1791" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Ambient occlusion inputs</text>
+<circle cx="366" cy="1815" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1819" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Material parameter blocks</text>
+<circle cx="366" cy="1843" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1847" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Mip-aware streamed mesh GPU</text>
+<text x="378" y="1863" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">upload admission estimate</text>
+<circle cx="366" cy="1887" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1891" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Cancellation-aware cooked</text>
+<text x="378" y="1907" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">mesh index validation</text>
+<circle cx="366" cy="1931" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1935" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Linear-time deterministic</text>
+<text x="378" y="1951" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">cooked texture indexing</text>
+<circle cx="366" cy="1975" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="1979" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Fallible glTF material texture</text>
+<text x="378" y="1995" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">cache growth</text>
+<circle cx="366" cy="2019" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="2023" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Track retained streamed mesh</text>
+<text x="378" y="2039" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">GPU texture residency</text>
+<circle cx="366" cy="2063" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="2067" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">LRU budget for retained</text>
+<text x="378" y="2083" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">streamed mesh GPU textures</text>
+<circle cx="366" cy="2107" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="2111" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Benchmark configuration and</text>
+<text x="378" y="2127" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">reporting for streamed</text>
+<text x="378" y="2143" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">texture cache budget</text>
+<circle cx="366" cy="2167" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="2171" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Track retained streamed</text>
+<text x="378" y="2187" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">asset-name cache memory</text>
+<circle cx="366" cy="2211" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="2215" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Track caller-owned instanced</text>
+<text x="378" y="2231" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">foliage GPU and CPU memory</text>
+<circle cx="366" cy="2255" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="2259" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Consolidate renderer owned</text>
+<text x="378" y="2275" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">CPU memory subtotal API</text>
+<circle cx="366" cy="2299" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="2303" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Verify water surface lifecycle</text>
+<text x="378" y="2319" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">against consolidated renderer</text>
+<text x="378" y="2335" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">GPU totals</text>
 <rect x="668" y="182" width="304" height="6912" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="682" y="205" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Simulation</text>
 <text x="682" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">148/155 complete</text>
@@ -1454,5 +1489,5 @@
 <circle cx="366" cy="11771" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="378" y="11775" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Procedural terrain detail</text>
 <text x="378" y="11791" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">texture in World View</text>
-<text x="28" y="11850" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision 2eb6cbf · Repository milestones</text>
+<text x="28" y="11850" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision a773bf1 · Repository milestones</text>
 </g></svg>
