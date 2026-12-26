@@ -73,6 +73,10 @@ pub(crate) struct AmbientOcclusion {
 }
 
 impl AmbientOcclusion {
+    pub(crate) fn gpu_buffer_bytes(&self) -> u64 {
+        self.params.size()
+    }
+
     pub(crate) fn new(device: &Device) -> Self {
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("horizon occlusion"),

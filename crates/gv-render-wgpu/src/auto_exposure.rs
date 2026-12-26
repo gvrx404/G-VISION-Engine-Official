@@ -59,6 +59,10 @@ pub(crate) struct AutoExposure {
 }
 
 impl AutoExposure {
+    pub(crate) fn gpu_buffer_bytes(&self) -> u64 {
+        self.state.size().saturating_add(self.histogram.size()).saturating_add(self.params.size())
+    }
+
     pub(crate) fn new(device: &Device, queue: &Queue) -> Self {
         let buffer = |label, size, usage| {
             device.create_buffer(&BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })

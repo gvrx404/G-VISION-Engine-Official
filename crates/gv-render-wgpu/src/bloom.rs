@@ -71,6 +71,14 @@ pub(crate) struct Bloom {
 }
 
 impl Bloom {
+    pub(crate) fn gpu_buffer_bytes(&self) -> u64 {
+        self.params.size()
+    }
+
+    pub(crate) fn cpu_memory_bytes(&self) -> usize {
+        self.bindings.capacity().saturating_mul(std::mem::size_of::<BindGroup>())
+    }
+
     pub(crate) fn new(device: &Device) -> Self {
         let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: Some("bloom layout"),

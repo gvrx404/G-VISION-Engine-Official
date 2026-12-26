@@ -41,6 +41,10 @@ pub(crate) struct VolumetricFog {
 }
 
 impl VolumetricFog {
+    pub(crate) fn gpu_buffer_bytes(&self) -> u64 {
+        self.params.size()
+    }
+
     pub(crate) fn new(
         gpu: &GpuContext,
         color: TextureFormat,

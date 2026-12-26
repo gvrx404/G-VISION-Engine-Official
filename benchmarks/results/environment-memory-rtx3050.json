@@ -1,9 +1,10 @@
 {
   "gpu": "NVIDIA GeForce RTX 3050",
   "default_environment_bytes": 9232,
-  "small_baked_environment_bytes": 7120,
-  "one_local_probe_bytes": 11152,
-  "after_probe_removal_bytes": 7120,
+  "one_local_probe_bytes": 2100112,
+  "after_probe_removal_bytes": 1051600,
   "passed": true,
-  "captured_at_utc": "2026-12-26T01:30:00Z"
+  "captured_at_utc": "2026-12-26T03:42:48Z",
+  "upload_staging_bound_bytes": 65536,
+  "baked_environment_bytes": 1051600
 }

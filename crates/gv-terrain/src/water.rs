@@ -162,6 +162,11 @@ impl WaterMesh {
 }
 
 impl WaterSurface {
+    /// Retained wave-definition payload owned by this surface.
+    pub fn retained_cpu_bytes(&self) -> usize {
+        self.waves.capacity().saturating_mul(std::mem::size_of::<Wave>())
+    }
+
     pub fn new(level: f64, mut waves: Vec<Wave>) -> Option<Self> {
         if !level.is_finite() || waves.len() > 8 {
             return None;

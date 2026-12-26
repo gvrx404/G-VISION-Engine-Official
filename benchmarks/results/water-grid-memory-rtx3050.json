@@ -1,0 +1,11 @@
+{
+  "adapter": "NVIDIA GeForce RTX 3050",
+  "profile": "release",
+  "benchmark": "water_grid_memory_benchmark",
+  "baseline_cpu_bytes": 34927,
+  "registered_cpu_bytes": 100339,
+  "sampled_grid_cpu_bytes": 126475,
+  "released_cpu_bytes": 34927,
+  "passed": true,
+  "captured_at_utc": "2026-12-26T03:42:48Z"
+}

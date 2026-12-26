@@ -30,7 +30,7 @@ Mesh vertex, previous-position, and index buffers keep their allocation across s
 
 Studio's CPU subtotal includes source and mip payload estimates for scene textures, decoded mesh and collision caches, retained capacities for mesh position and index snapshots, draw metadata, bounds scratch, visibility vectors, water update buffers, and clustered-light tables. It excludes bounds-tree internals and allocator metadata, so the panel labels this as tracked payload rather than process RSS.
 
-Environment lighting contributes its cube mip chain, BRDF buffer, parameters, and local reflection probe storage to the tracked GPU subtotal.
+Environment lighting contributes its cube mip chain, BRDF buffer, parameters, and local reflection probe storage to the tracked GPU subtotal. HDR cube uploads convert at most `ENVIRONMENT_UPLOAD_ROWS_PER_CHUNK` rows at a time. `environment_upload_staging_bound_bytes` reports the corresponding temporary half-float staging bound; the same path is used for global and local probe cubes.
 
 Run `cargo test --locked -p gv-render-wgpu --lib aliases_disjoint_textures -- --ignored` for GPU alias validation. Run `cargo run --locked --release -p gv-render-wgpu --example transient_textures` for the reuse benchmark. A local RTX 3050 run reused 2 slots over 10,000 prepares in 6.681 ms; this measures descriptor reuse and excludes frame rendering and driver allocation overhead ([result](../benchmarks/results/transient-textures-rtx3050.json)).
 
@@ -44,6 +44,12 @@ Instanced foliage assets are caller-owned and therefore stay outside the rendere
 
 The water target-budget benchmark also checks that creating a water surface raises the consolidated renderer GPU subtotal and removing the last surface restores the original total.
 
+Water CPU reporting includes retained renderer upload scratch, wave definitions, generated grid vertices and shoreline depth arrays, and partition mesh capacity. Run `cargo run --locked --release -p gv-render-wgpu --example water_grid_memory_benchmark` to verify allocation on registration and animated updates, then verify release on removal ([RTX 3050 result](../benchmarks/results/water-grid-memory-rtx3050.json)).
+
 Studio and the integrated-world benchmark also share `ForwardRenderer::tracked_cpu_memory_bytes` for retained renderer-owned scratch and tables. The benchmark compares this aggregate against its mesh, visibility, shadow, virtual-material, water, and clustered-light categories on every frame.
 
 Run `cargo run --locked --release -p gv-render-wgpu --features world-vegetation --example foliage_memory_benchmark` to verify foliage buffer, mip texture and CPU upload-scratch accounting, texture replacement shrinking the tracked payload, and frame-level renderer-plus-foliage totals ([RTX 3050 result](../benchmarks/results/foliage-memory-rtx3050.json)).
+
+Renderer CPU totals include retained shader source and water-grid capacities. Renderer GPU totals include persistent frame, exposure, atmosphere, and rendering-effect parameter buffers as well as the five resident one-pixel material fallbacks; externally created mesh textures remain separately accounted with scene texture residency. `MeshTexture::estimated_gpu_payload_bytes` reports each texture's RGBA8 mip-chain payload.
+
+Retained CPU totals also include the handle-vector capacities for Hi-Z pyramid levels and cascaded shadow bindings; the integrated benchmark checks the sum against the component values on each frame.

@@ -12,17 +12,54 @@ pub struct GpuMaterial {
     pub padding: [u32; 3],
 }
 
-pub const MAP_METALLIC_ROUGHNESS: u32 = 1;
-pub const MAP_NORMAL: u32 = 2;
-pub const MAP_EMISSIVE: u32 = 4;
-pub const MAP_OCCLUSION: u32 = 8;
-
 #[derive(Debug, Clone, Copy)]
 pub enum PbrMap {
     MetallicRoughness = 0,
     Normal = 1,
     Emissive = 2,
     Occlusion = 3,
+}
+
+impl PbrMap {
+    /// Return the packed material-record bit assigned to this map.
+    pub const fn flag(self) -> u32 {
+        1u32 << self as u32
+    }
+}
+
+pub const MAP_METALLIC_ROUGHNESS: u32 = PbrMap::MetallicRoughness.flag();
+pub const MAP_NORMAL: u32 = PbrMap::Normal.flag();
+pub const MAP_EMISSIVE: u32 = PbrMap::Emissive.flag();
+pub const MAP_OCCLUSION: u32 = PbrMap::Occlusion.flag();
+/// All recognized optional PBR map flags in [`GpuMaterial::padding`].
+pub const PBR_MAP_FLAGS_MASK: u32 = MAP_METALLIC_ROUGHNESS | MAP_NORMAL | MAP_EMISSIVE | MAP_OCCLUSION;
+
+impl GpuMaterial {
+    /// Construct a material parameter record with no optional PBR maps enabled.
+    pub const fn new(base_color: [f32; 4], factors: [f32; 4], texture_layer: u32) -> Self {
+        Self { base_color, factors, texture_layer, padding: [0; 3] }
+    }
+
+    /// Enable or disable one optional PBR texture map for this record.
+    pub fn set_map_enabled(&mut self, map: PbrMap, enabled: bool) {
+        let flag = map.flag();
+        if enabled {
+            self.padding[0] |= flag;
+        } else {
+            self.padding[0] &= !flag;
+        }
+    }
+
+    /// Return whether this material record requests the selected PBR map.
+    pub const fn map_enabled(&self, map: PbrMap) -> bool {
+        self.padding[0] & map.flag() != 0
+    }
+
+    /// Builder form of [`GpuMaterial::set_map_enabled`].
+    pub fn with_map_enabled(mut self, map: PbrMap, enabled: bool) -> Self {
+        self.set_map_enabled(map, enabled);
+        self
+    }
 }
 
 struct MapArray {
@@ -32,7 +69,7 @@ struct MapArray {
 
 impl Default for GpuMaterial {
     fn default() -> Self {
-        Self { base_color: [1.; 4], factors: [1., 1., 1., 0.], texture_layer: 0, padding: [0; 3] }
+        Self::new([1.; 4], [1., 1., 1., 0.], 0)
     }
 }
 
@@ -252,7 +289,7 @@ impl MaterialTable {
         if records.len() > self.capacity as usize
             || records.iter().any(|m| {
                 m.texture_layer >= self.layers
-                    || m.padding[0] & !15 != 0
+                    || m.padding[0] & !PBR_MAP_FLAGS_MASK != 0
                     || m.padding[1..] != [0, 0]
                     || (m.padding[0] != 0 && self.maps.is_none())
                     || !m.base_color.iter().chain(&m.factors).all(|v| v.is_finite())

@@ -548,7 +548,8 @@
           "paths": [
             "crates/gv-assets/Cargo.toml",
             "crates/gv-assets/src/gltf_mesh.rs",
-            "docs/GLTF_IMPORT.md"
+            "docs/GLTF_IMPORT.md",
+            "docs/PRODUCTION_ROADMAP.md"
           ]
         },
         {
@@ -662,6 +663,97 @@
             "crates/gv-render-wgpu/examples/water_target_budget_benchmark.rs",
             "benchmarks/results/water-target-budget-rtx3050.json",
             "docs/FRAME_GRAPH.md"
+          ]
+        },
+        {
+          "name": "Track retained CPU memory for water body and generated grid data",
+          "status": "done",
+          "paths": [
+            "crates/gv-terrain/src/water.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/water_grid_memory_benchmark.rs",
+            "benchmarks/results/water-grid-memory-rtx3050.json",
+            "docs/FRAME_GRAPH.md"
+          ]
+        },
+        {
+          "name": "Include resident renderer fallback mesh textures in GPU totals",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "benchmarks/results/integrated-world-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md",
+            "docs/WORLD_STREAM.md"
+          ]
+        },
+        {
+          "name": "Account retained Hi-Z and cascaded-shadow CPU handle arrays",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/depth_pyramid.rs",
+            "crates/gv-render-wgpu/src/shadow_cascades.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "benchmarks/results/integrated-world-rtx3050.json",
+            "docs/FRAME_GRAPH.md"
+          ]
+        },
+        {
+          "name": "Account retained bloom bind-group handles in renderer CPU totals",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/bloom.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "benchmarks/results/integrated-world-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/WORLD_STREAM.md"
+          ]
+        },
+        {
+          "name": "Bound HDR environment upload staging to a fixed row window",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/environment.rs",
+            "docs/FRAME_GRAPH.md",
+            "crates/gv-render-wgpu/examples/environment_memory_benchmark.rs",
+            "benchmarks/results/environment-memory-rtx3050.json",
+            "crates/gv-render-wgpu/src/lib.rs"
+          ]
+        },
+        {
+          "name": "Include persistent rendering parameter buffers in GPU memory totals",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/src/auto_exposure.rs",
+            "crates/gv-render-wgpu/src/bloom.rs",
+            "crates/gv-render-wgpu/src/color_grading.rs",
+            "crates/gv-render-wgpu/src/ambient_occlusion.rs",
+            "crates/gv-render-wgpu/src/screen_reflections.rs",
+            "crates/gv-render-wgpu/src/temporal_aa.rs",
+            "crates/gv-render-wgpu/src/sky.rs",
+            "crates/gv-render-wgpu/src/volumetric_clouds.rs",
+            "crates/gv-render-wgpu/src/volumetric_fog.rs",
+            "crates/gv-render-wgpu/src/underwater.rs",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "docs/FRAME_GRAPH.md",
+            "benchmarks/results/integrated-world-rtx3050.json"
+          ]
+        },
+        {
+          "name": "Provide typed builders for indexed PBR material map flags",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/material_table.rs",
+            "crates/gv-render-wgpu/examples/indexed_forward.rs",
+            "crates/gv-render-wgpu/examples/material_table.rs",
+            "docs/INDEXED_MATERIALS.md"
           ]
         }
       ]

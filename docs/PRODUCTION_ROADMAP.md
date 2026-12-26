@@ -980,7 +980,7 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Material graph schema
 - [ ] Material graph validation
 - [ ] Material graph compilation
-- [ ] Texture coordinate transforms
+- [x] Texture coordinate transforms
 - [ ] Triplanar sampling
 - [ ] Layered surface blending
 - [ ] Clear coat shading

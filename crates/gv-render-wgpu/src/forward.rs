@@ -318,6 +318,14 @@ pub struct MeshTexture {
     _image: Texture,
     view: TextureView,
     sampler: Sampler,
+    payload_bytes: u64,
+}
+
+impl MeshTexture {
+    /// Estimated RGBA8 texel payload across the allocated mip chain.
+    pub fn estimated_gpu_payload_bytes(&self) -> u64 {
+        self.payload_bytes
+    }
 }
 
 #[derive(Clone)]
@@ -976,8 +984,13 @@ impl ForwardCascades {
     fn cpu_memory_bytes(&self) -> usize {
         let bytes = |capacity: usize, stride: usize| capacity.saturating_mul(stride);
         bytes(self.box_counts.capacity(), std::mem::size_of::<u32>())
+            .saturating_add(self.maps.cpu_memory_bytes())
+            .saturating_add(bytes(self.frames.capacity(), std::mem::size_of::<Buffer>()))
+            .saturating_add(bytes(self.shadow_bindings.capacity(), std::mem::size_of::<BindGroup>()))
+            .saturating_add(bytes(self.mesh_bindings.capacity(), std::mem::size_of::<BindGroup>()))
             .saturating_add(bytes(self.scratch.capacity(), std::mem::size_of::<BoxInstance>()))
             .saturating_add(bytes(self.key.capacity(), std::mem::size_of::<glam::Mat4>()))
+            .saturating_add(bytes(self.mesh_visible.capacity(), std::mem::size_of::<Vec<bool>>()))
             .saturating_add(self.mesh_visible.iter().fold(0usize, |total, visible| {
                 total.saturating_add(bytes(visible.capacity(), std::mem::size_of::<bool>()))
             }))
@@ -1440,6 +1453,42 @@ struct WaterDraw {
     scene_grid: Option<SceneWaterGrid>,
     #[cfg(feature = "world-partition")]
     partition_mesh: gv_terrain::water::WaterMesh,
+}
+
+impl WaterDraw {
+    fn retained_grid_cpu_bytes(&self) -> usize {
+        let vertices_bytes = |vertices: &gv_terrain::water::WaterVertices| {
+            vertices
+                .positions
+                .capacity()
+                .saturating_mul(std::mem::size_of::<[f32; 3]>())
+                .saturating_add(vertices.normals.capacity().saturating_mul(std::mem::size_of::<[f32; 3]>()))
+        };
+        let grid_bytes = self.grid.as_ref().map_or(0, |grid| {
+            grid.body
+                .surface
+                .retained_cpu_bytes()
+                .saturating_add(vertices_bytes(&grid.vertices))
+                .saturating_add(grid.depths.capacity().saturating_mul(std::mem::size_of::<f32>()))
+                .saturating_add(
+                    grid.shoreline
+                        .as_ref()
+                        .map_or(0, |shore| shore.ground.capacity().saturating_mul(std::mem::size_of::<Option<f32>>())),
+                )
+        });
+        let scene_grid_bytes = self.scene_grid.as_ref().map_or(0, |grid| vertices_bytes(&grid.vertices));
+        #[cfg(feature = "world-partition")]
+        let partition_bytes = self
+            .partition_mesh
+            .positions
+            .capacity()
+            .saturating_mul(std::mem::size_of::<[f32; 3]>())
+            .saturating_add(self.partition_mesh.normals.capacity().saturating_mul(std::mem::size_of::<[f32; 3]>()))
+            .saturating_add(self.partition_mesh.indices.capacity().saturating_mul(std::mem::size_of::<u32>()));
+        #[cfg(not(feature = "world-partition"))]
+        let partition_bytes = 0;
+        grid_bytes.saturating_add(scene_grid_bytes).saturating_add(partition_bytes)
+    }
 }
 
 fn water_snapshot(device: &Device, [width, height]: [u32; 2]) -> Texture {
@@ -2467,6 +2516,8 @@ impl ForwardRenderer {
         ]
         .into_iter()
         .fold(0usize, usize::saturating_add)
+        .saturating_add(self.foliage_shadow_bindings.capacity().saturating_mul(std::mem::size_of::<BindGroup>()))
+        .saturating_add(self.box_occlusion.as_ref().map_or(0, |occlusion| occlusion.pyramid.cpu_memory_bytes()))
     }
 
     /// Retained CPU capacities for mesh positions, indices, draw visibility and bounds scratch vectors.
@@ -2494,7 +2545,10 @@ impl ForwardRenderer {
     /// GPU buffers and allocator overhead are excluded.
     pub fn water_cpu_update_capacity_bytes(&self) -> Result<usize, GpuError> {
         self.water.values().try_fold(0usize, |total, surface| {
-            surface.renderer.retained_cpu_update_capacity_bytes().map(|bytes| total.saturating_add(bytes))
+            surface
+                .renderer
+                .retained_cpu_update_capacity_bytes()
+                .map(|bytes| total.saturating_add(bytes).saturating_add(surface.retained_grid_cpu_bytes()))
         })
     }
 
@@ -2588,6 +2642,7 @@ impl ForwardRenderer {
             self.water_geometry_buffer_bytes(),
             self.water_parameter_buffer_bytes(),
             self.indexed_material_storage_bytes(),
+            self.fallback_mesh_texture_bytes(),
             self.shadow_texture_bytes(),
             self.shadow_buffer_bytes(),
             clustered,
@@ -2595,9 +2650,30 @@ impl ForwardRenderer {
             self.environment_memory_bytes(),
             self.virtual_material_memory_bytes(),
             self.attachment_pool_bytes()?,
+            self.renderer_parameter_buffer_bytes(),
         ]
         .into_iter()
         .fold(0u64, u64::saturating_add))
+    }
+
+    /// Persistent frame, exposure, and rendering-effect parameter buffers.
+    pub fn renderer_parameter_buffer_bytes(&self) -> u64 {
+        [
+            self.camera.size(),
+            self.exposure.size(),
+            self.auto_exposure.gpu_buffer_bytes(),
+            self.bloom.gpu_buffer_bytes(),
+            self.color_grading.gpu_buffer_bytes(),
+            self.ambient_occlusion.gpu_buffer_bytes(),
+            self.screen_reflections.gpu_buffer_bytes(),
+            self.temporal_aa.gpu_buffer_bytes(),
+            self.sky.gpu_buffer_bytes(),
+            self.fog.gpu_buffer_bytes(),
+            self.underwater.gpu_buffer_bytes(),
+            self.clouds.gpu_buffer_bytes(),
+        ]
+        .into_iter()
+        .fold(0u64, u64::saturating_add)
     }
 
     /// Consolidated retained CPU payload owned by the forward renderer.
@@ -2610,10 +2686,22 @@ impl ForwardRenderer {
             self.shadow_cpu_buffer_bytes(),
             self.virtual_material_cpu_memory_bytes(),
             self.water_cpu_update_capacity_bytes()?,
+            self.scene_source.capacity(),
+            self.bloom.cpu_memory_bytes(),
             usize::try_from(clustered).unwrap_or(usize::MAX),
         ]
         .into_iter()
         .fold(0usize, usize::saturating_add))
+    }
+
+    /// Retained CPU bytes for the renderer's source used to rebuild mesh pipelines.
+    pub fn renderer_shader_source_bytes(&self) -> usize {
+        self.scene_source.capacity()
+    }
+
+    /// Retained bind-group handle capacity used by bloom.
+    pub fn bloom_cpu_memory_bytes(&self) -> usize {
+        self.bloom.cpu_memory_bytes()
     }
 
     /// Configured limit for screen-sized renderer attachment storage.
@@ -3961,6 +4049,13 @@ impl ForwardRenderer {
         self.indexed_materials.as_ref().map_or(0, |(table, _, _, _)| table.estimated_gpu_storage_bytes())
     }
 
+    /// Five renderer-owned fallback material texture payloads.
+    pub fn fallback_mesh_texture_bytes(&self) -> u64 {
+        [&self.white_texture, &self.neutral_mr_texture, &self.emissive_texture, &self.normal_texture, &self.ao_texture]
+            .into_iter()
+            .fold(0u64, |total, texture| total.saturating_add(texture.estimated_gpu_payload_bytes()))
+    }
+
     /// Update records and invalidate cached alpha-tested shadows.
     pub fn upload_indexed_records(&mut self, records: &[crate::material_table::GpuMaterial]) -> Result<(), GpuError> {
         self.temporal_aa.scene_changed();
@@ -4712,7 +4807,12 @@ fn image_texture(
     mipmaps.generate(gpu, &image, levels, srgb);
     let view = image.create_view(&Default::default());
     let sampler = gpu.device.create_sampler(sampler);
-    Ok(MeshTexture { identity: std::sync::Arc::new(()), _image: image, view, sampler })
+    let payload_bytes = (0..levels).fold(0u64, |total, level| {
+        let mip_width = u64::from((width >> level).max(1));
+        let mip_height = u64::from((height >> level).max(1));
+        total.saturating_add(mip_width.saturating_mul(mip_height).saturating_mul(4))
+    });
+    Ok(MeshTexture { identity: std::sync::Arc::new(()), _image: image, view, sampler, payload_bytes })
 }
 
 pub struct Frame<'a> {

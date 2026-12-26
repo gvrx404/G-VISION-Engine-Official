@@ -106,6 +106,10 @@ fn jitter_camera(mut camera: Camera, jitter: Vec3) -> Result<(Camera, Mat4), Gpu
 }
 
 impl TemporalAA {
+    pub(crate) fn gpu_buffer_bytes(&self) -> u64 {
+        self.params.size()
+    }
+
     pub(crate) fn enabled(&self) -> bool {
         self.config.is_some()
     }

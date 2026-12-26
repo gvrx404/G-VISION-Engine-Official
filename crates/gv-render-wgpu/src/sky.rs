@@ -25,6 +25,10 @@ pub(crate) struct Sky {
 }
 
 impl Sky {
+    pub(crate) fn gpu_buffer_bytes(&self) -> u64 {
+        self.inverse_vp.size()
+    }
+
     /// Inputs shared by water reflections and the visible sky.
     pub(crate) fn reflection_inputs(&self) -> Option<(TextureView, Buffer)> {
         if !self.enabled {

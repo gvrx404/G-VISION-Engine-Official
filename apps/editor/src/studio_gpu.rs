@@ -55,6 +55,8 @@ pub struct ViewportStats {
     pub water_parameter_buffer_bytes: u64,
     /// Estimated record and texture-array payload for indexed materials.
     pub indexed_material_bytes: u64,
+    /// Renderer-owned fallback material texture payload.
+    pub fallback_mesh_texture_bytes: u64,
     /// Logical depth texture bytes across the dedicated sun, cascade, spot, and point shadows.
     pub shadow_texture_bytes: u64,
     /// Persistent box caster and matrix buffers for directional and local shadows.
@@ -75,8 +77,14 @@ pub struct ViewportStats {
     pub virtual_material_cpu_memory_bytes: usize,
     /// Consolidated renderer owned GPU payload, excluding viewport and external scene textures.
     pub renderer_gpu_memory_bytes: Option<u64>,
+    /// Persistent frame and rendering-effect parameter buffers.
+    pub renderer_parameter_buffer_bytes: u64,
     /// Consolidated retained renderer-owned CPU payload estimate.
     pub renderer_cpu_memory_bytes: Option<usize>,
+    /// Retained CPU bind-group handle capacity used by bloom.
+    pub bloom_cpu_memory_bytes: usize,
+    /// Retained renderer mesh-shader source capacity.
+    pub renderer_shader_source_bytes: usize,
     /// Retained CPU water geometry mirrors and update scratch capacity.
     pub water_cpu_update_bytes: Option<usize>,
     /// Estimated logical bytes across persistent screen-sized renderer targets.
@@ -213,6 +221,7 @@ impl GpuViewport {
             water_geometry_buffer_bytes: self.renderer.water_geometry_buffer_bytes(),
             water_parameter_buffer_bytes: self.renderer.water_parameter_buffer_bytes(),
             indexed_material_bytes: self.renderer.indexed_material_storage_bytes(),
+            fallback_mesh_texture_bytes: self.renderer.fallback_mesh_texture_bytes(),
             shadow_texture_bytes: self.renderer.shadow_texture_bytes(),
             shadow_buffer_bytes: self.renderer.shadow_buffer_bytes(),
             shadow_cpu_buffer_bytes: self.renderer.shadow_cpu_buffer_bytes(),
@@ -223,7 +232,10 @@ impl GpuViewport {
             virtual_material_memory_bytes: self.renderer.virtual_material_memory_bytes(),
             virtual_material_cpu_memory_bytes: self.renderer.virtual_material_cpu_memory_bytes(),
             renderer_gpu_memory_bytes: self.renderer.tracked_gpu_memory_bytes().ok(),
+            renderer_parameter_buffer_bytes: self.renderer.renderer_parameter_buffer_bytes(),
             renderer_cpu_memory_bytes: self.renderer.tracked_cpu_memory_bytes().ok(),
+            bloom_cpu_memory_bytes: self.renderer.bloom_cpu_memory_bytes(),
+            renderer_shader_source_bytes: self.renderer.renderer_shader_source_bytes(),
             water_cpu_update_bytes: self.renderer.water_cpu_update_capacity_bytes().ok(),
             screen_attachment_memory: self.renderer.screen_attachment_memory().ok(),
             screen_attachment_budget_bytes: self.renderer.attachment_budget(),

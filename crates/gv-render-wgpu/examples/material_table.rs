@@ -10,7 +10,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let gpu = GpuContext::headless()?;
     eprintln!("Adapter: {}", gpu.adapter_name());
     let table = MaterialTable::new(&gpu.device, 2, 2, 2, 2)?;
-    let material = |layer| GpuMaterial { base_color: [1.; 4], factors: [0.; 4], texture_layer: layer, padding: [0; 3] };
+    let material = |layer| GpuMaterial::new([1.; 4], [0.; 4], layer);
     table.upload_records(&gpu.queue, &[material(0), material(1)])?;
     table.upload_layer(&gpu.queue, 0, &[255, 0, 0, 255].repeat(4))?;
     table.upload_layer(&gpu.queue, 1, &[0, 255, 0, 255].repeat(4))?;

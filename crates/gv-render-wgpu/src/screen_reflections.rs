@@ -81,6 +81,10 @@ pub(crate) struct ScreenReflections {
 }
 
 impl ScreenReflections {
+    pub(crate) fn gpu_buffer_bytes(&self) -> u64 {
+        self.params.size()
+    }
+
     pub(crate) fn enabled(&self) -> bool {
         self.config.is_some_and(|c| c.strength > 0.)
     }

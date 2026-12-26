@@ -102,6 +102,11 @@ impl DepthPyramid {
             total.saturating_add(u64::from(level.size[0]).saturating_mul(u64::from(level.size[1])).saturating_mul(4))
         })
     }
+
+    /// CPU capacity retained for level texture and bind-group handles.
+    pub(crate) fn cpu_memory_bytes(&self) -> usize {
+        self.levels.capacity().saturating_mul(std::mem::size_of::<Level>())
+    }
 }
 
 #[cfg(test)]

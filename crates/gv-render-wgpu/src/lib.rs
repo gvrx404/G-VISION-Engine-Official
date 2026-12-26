@@ -42,7 +42,9 @@ mod temporal_aa;
 pub use temporal_aa::TemporalConfig;
 pub mod depth_pyramid;
 mod environment;
-pub use environment::{ReflectionProbe, MAX_REFLECTION_PROBES};
+pub use environment::{
+    environment_upload_staging_bound_bytes, ReflectionProbe, ENVIRONMENT_UPLOAD_ROWS_PER_CHUNK, MAX_REFLECTION_PROBES,
+};
 #[cfg(feature = "asset-skinning")]
 pub mod asset_skinning;
 pub mod authored_water_view;

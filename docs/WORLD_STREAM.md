@@ -187,12 +187,12 @@ capacity, cached streamed material texture residency and the combined tracked
 GPU estimate. The stream estimate includes manifest and retained evictions.
 
 The [local RTX 3050 release result](../benchmarks/results/integrated-world-rtx3050.json)
-was refreshed on 2026-12-26. The 80-frame default-settings run recorded wall p95 0.943 ms,
+was refreshed on 2026-12-26. The 80-frame default-settings run recorded wall p95 0.965 ms,
 79 collision hits, and 16 streamed instances of an embedded-texture glTF mesh.
 Tracked scene CPU payload peaked at 2,973,474 bytes. Terrain cache and upload
 snapshot peaks were 1,723,392 and 1,298,528 bytes respectively; category peaks
 are sampled independently and are not additive. The shared renderer accounting APIs reported
-22,162,224 GPU bytes and 333,394 retained CPU bytes. The GPU total includes 1,310,720 mesh-buffer bytes, 1,048,576 fixed draw and
+22,165,284 GPU bytes and 367,821 retained CPU bytes (including 33,867 bytes of retained renderer shader source and 24 bytes of cached bloom bind-group handles). The GPU total includes 1,310,720 mesh-buffer bytes and 20 fallback material texture bytes, 1,048,576 fixed draw and
 visibility-buffer bytes, 1,835,076 screen-attachment bytes, 17,039,392
 shadow-texture bytes, 919,016 shadow-buffer bytes, 9,232 environment/probe
 bytes, 140 clustered-light bytes, 8 disabled-sky bytes, and 64 cached
@@ -204,7 +204,7 @@ estimates are 55.4 MiB with those effects disabled and 118.7 MiB with all four
 enabled. Cloud history adds 31.6 MiB at 1080p while clouds are enabled; off, it
 uses only 16 bytes. The all-effects benchmark also verified budget rejection rollback and
 cycled effect targets off and on before rendering. The tracked GPU subtotal in
-that run was 24,259,332 bytes. Sampled process memory peaked at 134,713,344 bytes; this working-set sample excludes GPU VRAM.
+that run was 24,262,392 bytes. Sampled process memory peaked at 135,176,192 bytes; this working-set sample excludes GPU VRAM.
 Studio's resolution menu now previews this screen-target estimate for each preset
 and marks choices above the configured screen-target cap before they are selected.
 A 512-byte cache budget evicted the 776-byte mesh after upload, leaving zero

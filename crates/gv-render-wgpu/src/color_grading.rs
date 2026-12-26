@@ -61,6 +61,10 @@ pub(crate) struct ColorGrading {
 }
 
 impl ColorGrading {
+    pub(crate) fn gpu_buffer_bytes(&self) -> u64 {
+        self.params.size()
+    }
+
     pub(crate) fn new(device: &Device, queue: &Queue) -> Self {
         let params = device.create_buffer(&BufferDescriptor {
             label: Some("color grading"),

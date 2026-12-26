@@ -126,6 +126,14 @@ pub struct CascadeShadowMap {
 }
 
 impl CascadeShadowMap {
+    pub(crate) fn cpu_memory_bytes(&self) -> usize {
+        self.layers
+            .capacity()
+            .saturating_mul(std::mem::size_of::<TextureView>())
+            .saturating_add(self.matrices.capacity().saturating_mul(std::mem::size_of::<Buffer>()))
+            .saturating_add(self.bindings.capacity().saturating_mul(std::mem::size_of::<BindGroup>()))
+    }
+
     pub fn matrix_buffer_bytes(&self) -> u64 {
         self.matrices.iter().fold(0u64, |total, buffer| total.saturating_add(buffer.size()))
     }

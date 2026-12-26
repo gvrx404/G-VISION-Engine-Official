@@ -2471,6 +2471,10 @@ impl eframe::App for Studio {
                         viewport.indexed_material_bytes as f64 / 1_048_576.
                     ));
                     ui.label(format!(
+                        "Fallback mesh textures: {:.2} MiB",
+                        viewport.fallback_mesh_texture_bytes as f64 / 1_048_576.
+                    ));
+                    ui.label(format!(
                         "Shadow depth textures: {:.1} MiB",
                         viewport.shadow_texture_bytes as f64 / 1_048_576.
                     ));
@@ -2525,6 +2529,14 @@ impl eframe::App for Studio {
                         viewport.virtual_material_cpu_memory_bytes as f64 / 1_048_576.
                     ));
                     ui.small("Logical retained payload; excludes bounds-tree storage and allocator metadata.");
+                    ui.small(format!(
+                        "Renderer shader source: {:.2} MiB",
+                        viewport.renderer_shader_source_bytes as f64 / 1_048_576.
+                    ));
+                    ui.small(format!(
+                        "Bloom bind-group handles: {:.2} MiB",
+                        viewport.bloom_cpu_memory_bytes as f64 / 1_048_576.
+                    ));
                     if let Some(memory) = viewport.screen_attachment_memory {
                         ui.label(format!("Screen attachments: {:.1} MiB", memory.total as f64 / 1_048_576.));
                         if let Some(budget) = viewport.screen_attachment_budget_bytes {
@@ -2568,6 +2580,10 @@ impl eframe::App for Studio {
                         ui.small(format!(
                             "Shadow caster and matrix buffers: {:.2} MiB",
                             viewport.shadow_buffer_bytes as f64 / 1_048_576.
+                        ));
+                        ui.small(format!(
+                            "Frame and effect parameter buffers: {:.2} MiB",
+                            viewport.renderer_parameter_buffer_bytes as f64 / 1_048_576.
                         ));
                         ui.small(format!(
                             "Shadow caster CPU scratch: {:.2} MiB",

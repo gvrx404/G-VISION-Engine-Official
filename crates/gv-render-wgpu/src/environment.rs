@@ -4,6 +4,16 @@ use gv_render::environment::EnvironmentBake;
 use std::sync::OnceLock;
 use wgpu::*;
 
+/// Maximum number of cubemap rows converted in one upload operation.
+pub const ENVIRONMENT_UPLOAD_ROWS_PER_CHUNK: u32 = 64;
+
+/// Upper bound for temporary half-float upload staging for a cube face chunk.
+pub const fn environment_upload_staging_bound_bytes(face_width: u32, face_height: u32) -> u64 {
+    let rows =
+        if face_height < ENVIRONMENT_UPLOAD_ROWS_PER_CHUNK { face_height } else { ENVIRONMENT_UPLOAD_ROWS_PER_CHUNK };
+    (face_width as u64) * (rows as u64) * 8
+}
+
 fn cube_texture_bytes(size: u32, levels: u32, layers: u32) -> u64 {
     (0..levels).fold(0u64, |total, level| {
         let side = u64::from((size >> level).max(1));
@@ -11,12 +21,64 @@ fn cube_texture_bytes(size: u32, levels: u32, layers: u32) -> u64 {
     })
 }
 
-fn pack_environment_pixels(pixels: &[[f32; 4]]) -> Result<Vec<u16>, GpuError> {
-    let count = pixels.len().checked_mul(4).ok_or(GpuError::Frame("environment upload size overflow"))?;
+fn write_environment_cube_mip(
+    gpu: &GpuContext,
+    texture: &Texture,
+    mip_level: u32,
+    first_layer: u32,
+    side: u32,
+    pixels: &[[f32; 4]],
+) -> Result<(), GpuError> {
+    // A fixed row window bounds half-float conversion staging independently of cube size.
+    let expected_pixels = usize::try_from(side)
+        .ok()
+        .and_then(|side| side.checked_mul(side))
+        .and_then(|face| face.checked_mul(6))
+        .ok_or(GpuError::Frame("environment upload size overflow"))?;
+    if pixels.len() != expected_pixels {
+        return Err(GpuError::Frame("environment mip does not contain six complete faces"));
+    }
+    let rows = side.min(ENVIRONMENT_UPLOAD_ROWS_PER_CHUNK) as usize;
+    let count = usize::try_from(side)
+        .ok()
+        .and_then(|side| side.checked_mul(rows))
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or(GpuError::Frame("environment upload chunk size overflow"))?;
     let mut packed = Vec::new();
     packed.try_reserve_exact(count).map_err(|_| GpuError::Frame("unable to allocate environment upload data"))?;
-    packed.extend(pixels.iter().flatten().map(|&value| half::f16::from_f32(value).to_bits()));
-    Ok(packed)
+    let face_pixels = usize::try_from(side)
+        .ok()
+        .and_then(|side| side.checked_mul(side))
+        .ok_or(GpuError::Frame("environment face size overflow"))?;
+    for face in 0..6usize {
+        for first_row in (0..side).step_by(ENVIRONMENT_UPLOAD_ROWS_PER_CHUNK as usize) {
+            let row_count = (side - first_row).min(ENVIRONMENT_UPLOAD_ROWS_PER_CHUNK);
+            let first_pixel = face
+                .checked_mul(face_pixels)
+                .and_then(|offset| offset.checked_add(first_row as usize * side as usize))
+                .ok_or(GpuError::Frame("environment upload offset overflow"))?;
+            let end_pixel = first_pixel
+                .checked_add(row_count as usize * side as usize)
+                .ok_or(GpuError::Frame("environment upload range overflow"))?;
+            let chunk_pixels = pixels
+                .get(first_pixel..end_pixel)
+                .ok_or(GpuError::Frame("environment upload chunk exceeds mip data"))?;
+            packed.clear();
+            packed.extend(chunk_pixels.iter().flatten().map(|&value| half::f16::from_f32(value).to_bits()));
+            gpu.queue.write_texture(
+                TexelCopyTextureInfo {
+                    texture,
+                    mip_level,
+                    origin: Origin3d { x: 0, y: first_row, z: first_layer + face as u32 },
+                    aspect: TextureAspect::All,
+                },
+                bytemuck::cast_slice(&packed),
+                TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(side * 8), rows_per_image: Some(row_count) },
+                Extent3d { width: side, height: row_count, depth_or_array_layers: 1 },
+            );
+        }
+    }
+    Ok(())
 }
 
 pub(crate) struct EnvironmentLighting {
@@ -54,18 +116,7 @@ impl EnvironmentLighting {
         if let Some(b) = bake {
             for (level, pixels) in b.mips().iter().enumerate() {
                 let side = size >> level;
-                let packed = pack_environment_pixels(pixels)?;
-                gpu.queue.write_texture(
-                    TexelCopyTextureInfo {
-                        texture: &cube,
-                        mip_level: level as u32,
-                        origin: Origin3d::ZERO,
-                        aspect: TextureAspect::All,
-                    },
-                    bytemuck::cast_slice(&packed),
-                    TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(side * 8), rows_per_image: Some(side) },
-                    Extent3d { width: side, height: side, depth_or_array_layers: 6 },
-                );
+                write_environment_cube_mip(gpu, &cube, level as u32, 0, side, pixels)?;
             }
         }
         static DEFAULT_BRDF: OnceLock<Vec<[f32; 2]>> = OnceLock::new();
@@ -182,18 +233,7 @@ impl LocalProbes {
         for (index, probe) in probes.iter().enumerate() {
             for (level, pixels) in probe.bake.mips().iter().enumerate() {
                 let side = size >> level;
-                let packed = pack_environment_pixels(pixels)?;
-                gpu.queue.write_texture(
-                    TexelCopyTextureInfo {
-                        texture: &cube,
-                        mip_level: level as u32,
-                        origin: Origin3d { x: 0, y: 0, z: index as u32 * 6 },
-                        aspect: TextureAspect::All,
-                    },
-                    bytemuck::cast_slice(&packed),
-                    TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(side * 8), rows_per_image: Some(side) },
-                    Extent3d { width: side, height: side, depth_or_array_layers: 6 },
-                );
+                write_environment_cube_mip(gpu, &cube, level as u32, index as u32 * 6, side, pixels)?;
             }
             let base = index * 48;
             for (i, c) in probe.bake.diffuse_sh().iter().enumerate() {

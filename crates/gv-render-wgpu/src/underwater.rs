@@ -84,6 +84,10 @@ pub(crate) struct Underwater {
 }
 
 impl Underwater {
+    pub(crate) fn gpu_buffer_bytes(&self) -> u64 {
+        self.params.size()
+    }
+
     pub(crate) fn new(gpu: &GpuContext, format: TextureFormat, depth: &TextureView) -> Result<Self, GpuError> {
         let shader = gpu.shader("underwater", include_str!("underwater.wgsl"))?;
         let layout = gpu.device.create_bind_group_layout(&BindGroupLayoutDescriptor {

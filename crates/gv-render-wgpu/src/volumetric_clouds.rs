@@ -57,6 +57,10 @@ pub(crate) struct VolumetricClouds {
     quality: VolumeQuality,
 }
 impl VolumetricClouds {
+    pub(crate) fn gpu_buffer_bytes(&self) -> u64 {
+        self.params.size()
+    }
+
     pub(crate) fn new(
         gpu: &GpuContext,
         color: TextureFormat,

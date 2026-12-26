@@ -8,7 +8,7 @@ Create a `MaterialTable` with a record capacity, texture dimensions and layer co
 
 `estimated_gpu_storage_bytes` reports record-buffer bytes and the payload estimate for every allocated mipmapped array. Driver metadata, row alignment and implementation-specific padding are excluded.
 
-Each record uses `texture_layer` for all arrays. Set word zero of `padding` to the bitwise combination of `MAP_METALLIC_ROUGHNESS`, `MAP_NORMAL`, `MAP_EMISSIVE` and `MAP_OCCLUSION`. Leave the remaining words zero. A missing flag keeps the existing per-draw input. Metallic-roughness, emissive and occlusion maps multiply the corresponding per-draw inputs. The indexed normal map replaces the per-draw normal map. Vertex map factors control normal strength and occlusion strength.
+Each record uses `texture_layer` for all arrays. Construct records with `GpuMaterial::new` and select optional maps with `with_map_enabled` or `set_map_enabled`; `map_enabled` reads back a flag. The packed record remains 48 bytes and keeps its shader ABI. A missing flag keeps the existing per-draw input. Metallic-roughness, emissive and occlusion maps multiply the corresponding per-draw inputs. The indexed normal map replaces the per-draw normal map. Vertex map factors control normal strength and occlusion strength.
 
 Use `upload_indexed_layer` and `upload_indexed_map` for updates after attaching the table. These methods generate mipmaps. For uploads before attaching, use `MaterialMipGenerator` with `generate_mips` or `generate_pbr_mips`. Initialize every layer enabled by a record before rendering.
 

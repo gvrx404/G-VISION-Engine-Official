@@ -31,18 +31,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     table.upload_records(
         &gpu.queue,
         &[
-            GpuMaterial {
-                base_color: [1., 0.2, 0.1, 1.],
-                factors: [1., 1., 1., 0.],
-                texture_layer: 0,
-                padding: [if pbr_maps { 15 } else { 0 }, 0, 0],
-            },
-            GpuMaterial {
-                base_color: [0.1, 1., 0.2, 1.],
-                factors: [1., 1., 1., 0.],
-                texture_layer: 1,
-                padding: [if pbr_maps { 15 } else { 0 }, 0, 0],
-            },
+            GpuMaterial::new([1., 0.2, 0.1, 1.], [1., 1., 1., 0.], 0)
+                .with_map_enabled(PbrMap::MetallicRoughness, pbr_maps)
+                .with_map_enabled(PbrMap::Normal, pbr_maps)
+                .with_map_enabled(PbrMap::Emissive, pbr_maps)
+                .with_map_enabled(PbrMap::Occlusion, pbr_maps),
+            GpuMaterial::new([0.1, 1., 0.2, 1.], [1., 1., 1., 0.], 1)
+                .with_map_enabled(PbrMap::MetallicRoughness, pbr_maps)
+                .with_map_enabled(PbrMap::Normal, pbr_maps)
+                .with_map_enabled(PbrMap::Emissive, pbr_maps)
+                .with_map_enabled(PbrMap::Occlusion, pbr_maps),
         ],
     )?;
     for layer in 0..2 {
