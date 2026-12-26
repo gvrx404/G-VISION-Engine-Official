@@ -1,6 +1,6 @@
 # Development handover
 
-Checkpoint: 2026-12-26 20:10 UTC
+Checkpoint: 2026-12-26 20:15 UTC
 
 ## Active release milestone
 
@@ -8,10 +8,10 @@ Phase 5, shared runtime. Studio has shared scene object, camera, and script-prog
 
 ## Repository state
 
-- `main` is at `837bef95` (`Update engine progress panel [skip ci]`).
+- `main` is at `0c0cefd7` (`Update engine progress panel [skip ci]`).
 - PR #5, missing project mesh repair, merged at `b273e609`.
-- PR #6, safe GVPJ1-to-GVPJ2 project descriptor migration, is open at `65659dd8` on `dev/runtime-export-validation`. Its Linux job passed; macOS and Windows jobs are still running. The branch was synced with current main and retested locally.
-- PR #7, shared scene runtime data and object records, is open at `10488c77` on `dev/shared-scene-runtime`. Current hosted platform jobs are still running. It includes PR #5 and latest main progress publication.
+- PR #6, safe GVPJ1-to-GVPJ2 project descriptor migration, merged at `1a85c720`. One full macOS/Linux/Windows CI run passed; a duplicate macOS run was canceled.
+- PR #7, shared scene runtime data and object records, is open on `dev/shared-scene-runtime` at `177f5b2d` before syncing PR #6. Its hosted platform checks are running.
 - The original `Desktop/G-VISION` worktree remains untouched and has user changes/untracked scene and camera files. Continue in the isolated PR worktrees.
 
 ## Verified locally on Windows
@@ -32,8 +32,8 @@ GPU-dependent tests were not exercised because this environment has no GPU adapt
 
 ## Next steps
 
-1. Wait for PR #6's current macOS and Windows CI and merge only after every required check passes.
-2. Sync PR #7 with the resulting main, resolve documentation/tracker conflicts by preserving both migration and mesh-repair evidence, rerun validation, and merge only after its current CI passes.
+1. Finish syncing PR #7 with merged descriptor migration and the latest main; preserve migration, mesh-repair, and shared-scene evidence together.
+2. Rerun the integrated workspace validation and refresh PR #7 CI; merge only after its current checks pass.
 3. Continue Phase 5 by extracting the outer scene document and persistence/runtime boundary from Studio into shared runtime-facing services; retain Studio hierarchy checks at the host boundary.
 4. Add an independent Windows player and compare its scene execution with Studio before claiming export readiness.
 
