@@ -181,7 +181,7 @@
           "id": "dependencies",
           "name": "Find missing dependencies, repair their paths and validate the project before export",
           "status": "partial",
-          "verification": "asset_validation_reports_unique_missing_and_invalid_mesh_references; export_preflight_reports_missing_and_unsafe_gltf_dependencies; export_asset_preflight_decodes_only_referenced_project_assets. Studio preflight checks unique referenced mesh decode, glTF sidecars and project-root containment. General dependency repair UI, broader scene dependencies and packaged export remain.",
+            "verification": "missing_project_mesh_can_be_reassigned_and_undo_redo_is_safe; asset_validation_reports_unique_missing_and_invalid_mesh_references; export_preflight_reports_missing_and_unsafe_gltf_dependencies; export_asset_preflight_decodes_only_referenced_project_assets. Studio preflight checks unique referenced mesh decode, glTF sidecars and project-root containment. Authors can map each missing scene mesh filename to an existing project asset; all matching object references update as one undoable edit and preflight reruns. Broader scene dependency types and packaged export remain.",
           "paths": [
             "apps/editor/src/studio_mesh.rs",
             "apps/editor/src/bin/gv-studio.rs",
