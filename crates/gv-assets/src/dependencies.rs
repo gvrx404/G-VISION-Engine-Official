@@ -539,7 +539,13 @@ mod tests {
         assert_eq!(loaded.load_order(id(1)).unwrap(), vec![id(2), id(1)]);
         assert_eq!(loaded.manifest_json().unwrap(), json);
         graph.insert(id(2), vec![id(3)]);
-        assert!(DependencyGraph::from_manifest_json(&graph.manifest_json().unwrap()).is_err());
+        assert!(graph.manifest_json().is_err());
+        let missing_dependency = serde_json::to_string(&Manifest {
+            version: 1,
+            entries: vec![ManifestEntry { id: id(2), dependencies: vec![id(3)] }],
+        })
+        .unwrap();
+        assert!(DependencyGraph::from_manifest_json(&missing_dependency).is_err());
         assert!(DependencyGraph::from_manifest_json(r#"{"version":2,"entries":[]}"#).is_err());
     }
 

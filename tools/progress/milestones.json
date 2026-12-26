@@ -237,6 +237,16 @@
           ]
         },
         {
+          "name": "Studio screen-target budget, resolution memory preview, and Full HD ceiling",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md"
+          ]
+        },
+        {
           "name": "HDR and tone mapping",
           "status": "done",
           "paths": [
@@ -790,6 +800,18 @@
             "crates/gv-render-wgpu/src/forward.rs",
             "apps/editor/src/studio_gpu.rs",
             "apps/editor/src/bin/gv-studio.rs"
+          ]
+        },
+        {
+          "name": "Explicit water capacity trim with measured GPU and CPU release",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/water_surface.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "crates/gv-render-wgpu/examples/water_capacity_benchmark.rs",
+            "benchmarks/results/water-capacity-rtx3050.json"
           ]
         },
         {

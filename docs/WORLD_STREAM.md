@@ -200,6 +200,8 @@ estimates are 55.4 MiB with those effects disabled and 118.7 MiB with all four
 enabled. The all-effects benchmark also verified budget rejection rollback and
 cycled effect targets off and on before rendering. Sampled process memory
 peaked at 134,488,064 bytes; this working-set sample excludes GPU VRAM.
+Studio's resolution menu now previews this screen-target estimate for each preset
+and marks choices above the configured screen-target cap before they are selected.
 A 512-byte cache budget evicted the 776-byte mesh after upload, leaving zero
 decoded mesh-cache bytes, 20 LRU evictions and 20 uploads across 21 scene
 rebuilds. Background decoding peaked at one pending mesh, deferred none and uploaded

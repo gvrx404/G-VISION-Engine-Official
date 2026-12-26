@@ -2278,6 +2278,18 @@ impl ForwardRenderer {
     /// Return a per-group estimate for the current viewport resolution.
     pub fn screen_attachment_memory(&self) -> Result<ScreenAttachmentMemory, GpuError> {
         let [width, height] = self.targets.size;
+        self.screen_attachment_memory_for_resolution(width, height)
+    }
+
+    /// Estimate persistent screen-target storage with current effects at another resolution without allocating it.
+    pub fn screen_attachment_memory_for_resolution(
+        &self,
+        width: u32,
+        height: u32,
+    ) -> Result<ScreenAttachmentMemory, GpuError> {
+        if width == 0 || height == 0 {
+            return Err(GpuError::Frame("screen attachment dimensions must be nonzero"));
+        }
         attachment_memory(width, height, self.attachment_effects()).ok_or(GpuError::Frame("attachment size overflow"))
     }
 
@@ -2356,6 +2368,19 @@ impl ForwardRenderer {
     /// and driver allocation overhead.
     pub fn water_geometry_buffer_bytes(&self) -> u64 {
         self.water.values().fold(0u64, |total, surface| total.saturating_add(surface.renderer.geometry_buffer_bytes()))
+    }
+
+    /// Release excess retained water index buffers and CPU diff scratch after a scene or footprint shrinks.
+    /// Returns logical GPU and CPU bytes released across all water surfaces.
+    pub fn trim_water_geometry_capacity(&mut self) -> Result<(u64, usize), GpuError> {
+        let mut gpu_released = 0u64;
+        let mut cpu_released = 0usize;
+        for surface in self.water.values_mut() {
+            let (gpu, cpu) = surface.renderer.trim_geometry_capacity(&self.gpu)?;
+            gpu_released = gpu_released.saturating_add(gpu);
+            cpu_released = cpu_released.saturating_add(cpu);
+        }
+        Ok((gpu_released, cpu_released))
     }
 
     /// Allocated GPU buffers and retained CPU arrays for clustered point lighting.

@@ -621,6 +621,33 @@ impl WaterRenderer {
             .saturating_add(self.indices.size())
     }
 
+    /// Release excess index-buffer and CPU diff-scratch capacity after a footprint shrinks.
+    /// Returns the logical GPU and CPU bytes released. Call explicitly after editing or streaming changes.
+    pub fn trim_geometry_capacity(&mut self, gpu: &GpuContext) -> Result<(u64, usize), GpuError> {
+        let gpu_before = self.geometry_buffer_bytes();
+        let cpu_before = self.retained_cpu_update_capacity_bytes()?;
+        let required_indices = self.index_shadow.len().max(1);
+        if required_indices < self.index_capacity {
+            let initial_indices = if self.index_shadow.is_empty() { &[0u32][..] } else { &self.index_shadow };
+            self.indices = gpu.device.create_buffer_init(&util::BufferInitDescriptor {
+                label: Some("trimmed water indices"),
+                contents: bytemuck::cast_slice(initial_indices),
+                usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
+            });
+            self.index_capacity = required_indices;
+        }
+        self.upload_vertices.lock().map_err(|_| GpuError::Frame("water upload buffer poisoned"))?.shrink_to_fit();
+        self.upload_vertex_ranges.lock().map_err(|_| GpuError::Frame("water range scratch poisoned"))?.shrink_to_fit();
+        self.upload_opacity.lock().map_err(|_| GpuError::Frame("water opacity buffer poisoned"))?.shrink_to_fit();
+        self.upload_opacity_ranges.lock().map_err(|_| GpuError::Frame("water range scratch poisoned"))?.shrink_to_fit();
+        self.shore_foam_scratch.lock().map_err(|_| GpuError::Frame("water foam scratch poisoned"))?.shrink_to_fit();
+        self.index_shadow.shrink_to_fit();
+        self.index_range_scratch.shrink_to_fit();
+        let gpu_released = gpu_before.saturating_sub(self.geometry_buffer_bytes());
+        let cpu_released = cpu_before.saturating_sub(self.retained_cpu_update_capacity_bytes()?);
+        Ok((gpu_released, cpu_released))
+    }
+
     /// Bind a single-sampled, filterable opaque scene snapshot matching the output size.
     /// The snapshot must be distinct from the active color attachment.
     pub fn set_refraction_scene(&mut self, device: &Device, scene: &TextureView) {

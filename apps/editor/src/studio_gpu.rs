@@ -92,9 +92,9 @@ fn attachments(renderer: &ForwardRenderer, size: [u32; 2]) -> wgpu::Texture {
 }
 
 impl GpuViewport {
-    /// Set an explicit offscreen render resolution for the Studio viewport.
+    /// Set an offscreen Studio resolution up to the supported 1920 × 1080 maximum.
     pub fn set_render_resolution(&mut self, size: [u32; 2]) {
-        if size.iter().all(|v| *v > 0 && *v <= 4096) {
+        if size[0] > 0 && size[0] <= 1920 && size[1] > 0 && size[1] <= 1080 {
             if self.rejected_size == Some(size) {
                 return;
             }
@@ -122,6 +122,19 @@ impl GpuViewport {
         self.renderer.set_attachment_budget(budget).map_err(|error| error.to_string())?;
         self.rejected_size = None;
         Ok(())
+    }
+
+    /// Estimate persistent screen targets for a preset without resizing the viewport.
+    pub fn screen_attachment_memory_for_resolution(
+        &self,
+        size: [u32; 2],
+    ) -> Result<gv_render_wgpu::ScreenAttachmentMemory, String> {
+        self.renderer.screen_attachment_memory_for_resolution(size[0], size[1]).map_err(|error| error.to_string())
+    }
+
+    /// Release retained water buffer and diff-scratch capacity after a large edit.
+    pub fn trim_water_geometry_capacity(&mut self) -> Result<(u64, usize), String> {
+        self.renderer.trim_water_geometry_capacity().map_err(|error| error.to_string())
     }
 
     pub fn upload_skin(
@@ -331,7 +344,10 @@ impl GpuViewport {
             if let Err(error) = self.renderer.resize(width, height) {
                 self.requested_size = None;
                 self.rejected_size = Some(size);
-                self.last_resolution_error = Some(format!("Render resolution was rejected: {error}"));
+                self.last_resolution_error = Some(format!(
+                    "Render resolution {}x{} was rejected; keeping {}x{}: {error}",
+                    size[0], size[1], self.size[0], self.size[1]
+                ));
                 return Ok(self.texture);
             }
             self.target = attachments(&self.renderer, size);

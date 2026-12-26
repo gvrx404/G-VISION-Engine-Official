@@ -130,19 +130,15 @@ mod command_tests {
 enum RenderResolution {
     Hd,
     FullHd,
-    Qhd,
-    Uhd,
 }
 
 impl RenderResolution {
-    const ALL: [Self; 4] = [Self::Hd, Self::FullHd, Self::Qhd, Self::Uhd];
+    const ALL: [Self; 2] = [Self::Hd, Self::FullHd];
 
     fn label(self) -> &'static str {
         match self {
             Self::Hd => "1280 x 720 (HD)",
             Self::FullHd => "1920 x 1080 (Full HD)",
-            Self::Qhd => "2560 x 1440 (QHD)",
-            Self::Uhd => "3840 x 2160 (4K UHD)",
         }
     }
 
@@ -150,8 +146,6 @@ impl RenderResolution {
         match self {
             Self::Hd => [1280, 720],
             Self::FullHd => [1920, 1080],
-            Self::Qhd => [2560, 1440],
-            Self::Uhd => [3840, 2160],
         }
     }
 
@@ -2128,7 +2122,26 @@ impl eframe::App for Studio {
                 ui.menu_button("Settings", |ui| {
                     ui.label("Viewport render resolution");
                     for preset in RenderResolution::ALL {
-                        if ui.selectable_value(&mut self.render_resolution, preset, preset.label()).changed() {
+                        let memory = self
+                            .gpu
+                            .as_ref()
+                            .and_then(|gpu| gpu.screen_attachment_memory_for_resolution(preset.size()).ok());
+                        let over_budget = memory.is_some_and(|memory| {
+                            self.screen_attachment_budget.bytes().is_some_and(|budget| memory.total > budget)
+                        });
+                        let label = memory.map_or_else(
+                            || preset.label().to_owned(),
+                            |memory| {
+                                format!(
+                                    "{} · {:.1} MiB{}",
+                                    preset.label(),
+                                    memory.total as f64 / 1_048_576.,
+                                    if over_budget { " · over budget" } else { "" }
+                                )
+                            },
+                        );
+                        if ui.selectable_label(self.render_resolution == preset, label).clicked() {
+                            self.render_resolution = preset;
                             self.status = match preset.save() {
                                 Ok(()) => format!("Render resolution set to {}", preset.label()),
                                 Err(error) => format!("Resolution applied, preferences could not be saved: {error}"),
@@ -2426,7 +2439,7 @@ impl eframe::App for Studio {
         Panel::left("outliner").default_size(180.).show(ui, |ui| {
             ui.heading("Scene");
             ui.small("Ctrl/⌘+click to multi-select");
-            if let Some(gpu) = &self.gpu {
+            if let Some(gpu) = &mut self.gpu {
                 let viewport = gpu.viewport_stats();
                 ui.collapsing("Tracked viewport resources", |ui| {
                     ui.label(format!("Render size: {} x {}", viewport.size[0], viewport.size[1]));
@@ -2463,6 +2476,23 @@ impl eframe::App for Studio {
                     if let Some(bytes) = viewport.water_cpu_update_bytes {
                         ui.label(format!("Water update storage: {:.1} MiB", bytes as f64 / 1_048_576.));
                     }
+                    if ui
+                        .add_enabled(
+                            viewport.water_geometry_buffer_bytes > 0,
+                            Button::new("Trim retained water buffers"),
+                        )
+                        .clicked()
+                    {
+                        self.status = match gpu.trim_water_geometry_capacity() {
+                            Ok((gpu_bytes, cpu_bytes)) => format!(
+                                "Released {:.1} MiB GPU and {:.1} MiB CPU water capacity",
+                                gpu_bytes as f64 / 1_048_576.,
+                                cpu_bytes as f64 / 1_048_576.
+                            ),
+                            Err(error) => format!("Water capacity trim failed: {error}"),
+                        };
+                    }
+                    ui.small("Releases retained capacity after large water footprint changes.");
                     let tracked_cpu_bytes = decoded_mesh_bytes
                         .saturating_add(collision_bytes)
                         .saturating_add(scene_scratch_bytes)

@@ -1,0 +1,12 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3050",
+  "initial_grid_side": 128,
+  "retained_gpu_bytes_before_trim": 1304600,
+  "retained_gpu_bytes_after_trim": 917516,
+  "gpu_bytes_released": 387084,
+  "retained_cpu_bytes_before_trim": 978504,
+  "retained_cpu_bytes_after_trim": 524300,
+  "cpu_bytes_released": 454204,
+  "passed": true,
+  "captured_at_utc": "2026-12-26T00:47:19Z"
+}
