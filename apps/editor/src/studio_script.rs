@@ -16,6 +16,7 @@ pub fn encode(script: &Script, data: &mut String) {
         data.push_str(match link.event {
             Event::Start => "start,",
             Event::SpacePressed => "space,",
+            Event::Contact => "contact,",
             Event::FixedUpdate => "fixed,",
         });
         match link.action {
@@ -41,6 +42,7 @@ pub fn decode(text: &str) -> Option<Script> {
         let event = match fields.next()? {
             "start" => Event::Start,
             "space" => Event::SpacePressed,
+            "contact" => Event::Contact,
             "fixed" => Event::FixedUpdate,
             _ => return None,
         };
@@ -72,6 +74,7 @@ pub struct Playback {
     ticks: u64,
     elapsed: Duration,
     space: bool,
+    contacts: Vec<usize>,
 }
 
 fn impulse_supported(object: &Object) -> bool {
@@ -82,7 +85,14 @@ fn conflict(object: &Object) -> bool {
     !impulse_supported(object) && object.script.links().iter().any(|link| matches!(link.action, Action::Impulse(_)))
 }
 
+pub fn is_action_press(event: &egui::Event, binding: egui::Key) -> bool {
+    matches!(event, egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. }
+        if *key == binding && modifiers.is_none())
+}
+
 const IMPULSE_HINT: &str = "Apply impulse needs a dynamic primitive in the default physics backend.";
+const CONTACT_HINT: &str =
+    "Contact events need the default box physics backend; native contact callbacks are not integrated yet.";
 
 impl Playback {
     pub fn prepare(objects: &[Object]) -> Result<Self, String> {
@@ -90,6 +100,9 @@ impl Playback {
         for (index, object) in objects.iter().enumerate() {
             if conflict(object) {
                 return Err(format!("{} · {IMPULSE_HINT}", object.name));
+            }
+            if cfg!(feature = "native") && object.script.links().iter().any(|link| link.event == Event::Contact) {
+                return Err(format!("{} · {CONTACT_HINT}", object.name));
             }
             if !object.script.links().is_empty() {
                 playback.targets.push(Target { index, hits: [0; MAX_ACTIONS] });
@@ -102,6 +115,26 @@ impl Playback {
         self.space = true;
     }
 
+    /// Queue both participants from the latest fixed physics step. Contact
+    /// events are consumed by the next script tick and delivered per object.
+    #[cfg(not(feature = "native"))]
+    pub fn queue_contacts(&mut self, pairs: &[(usize, usize)]) -> bool {
+        let Some(additional) = pairs.len().checked_mul(2) else {
+            return false;
+        };
+        if self.contacts.try_reserve(additional).is_err() {
+            self.contacts.clear();
+            return false;
+        }
+        for &(left, right) in pairs {
+            self.contacts.push(left);
+            self.contacts.push(right);
+        }
+        self.contacts.sort_unstable();
+        self.contacts.dedup();
+        true
+    }
+
     pub fn tick(
         &mut self,
         objects: &mut [Object],
@@ -112,11 +145,17 @@ impl Playback {
         self.ticks = self.ticks.saturating_add(1);
         self.elapsed = self.elapsed.saturating_add(delta);
         let space = std::mem::take(&mut self.space);
+        let contacts = &self.contacts;
         for target in &mut self.targets {
             let object = &mut objects[target.index];
-            for event in [start.then_some(Event::Start), space.then_some(Event::SpacePressed), Some(Event::FixedUpdate)]
-                .into_iter()
-                .flatten()
+            for event in [
+                start.then_some(Event::Start),
+                space.then_some(Event::SpacePressed),
+                contacts.binary_search(&target.index).is_ok().then_some(Event::Contact),
+                Some(Event::FixedUpdate),
+            ]
+            .into_iter()
+            .flatten()
             {
                 for (index, effect) in object.script.dispatch(event, self.elapsed) {
                     match effect {
@@ -132,6 +171,7 @@ impl Playback {
                 }
             }
         }
+        self.contacts.clear();
         true
     }
 }
@@ -139,7 +179,8 @@ impl Playback {
 fn event_label(event: Event) -> &'static str {
     match event {
         Event::Start => "On Play",
-        Event::SpacePressed => "Space pressed",
+        Event::SpacePressed => "Interact pressed",
+        Event::Contact => "On contact",
         Event::FixedUpdate => "Fixed update",
     }
 }
@@ -159,7 +200,7 @@ fn draw_link(ui: &mut Ui, link: &mut Link, allow_impulse: bool) {
             .show(ui, |ui| {
                 ui.colored_label(Color32::from_rgb(125, 189, 255), "EVENT");
                 ComboBox::from_id_salt("event").width(116.).selected_text(event_label(link.event)).show_ui(ui, |ui| {
-                    for event in [Event::Start, Event::SpacePressed, Event::FixedUpdate] {
+                    for event in [Event::Start, Event::SpacePressed, Event::Contact, Event::FixedUpdate] {
                         let valid = Link { event, ..*link }.valid();
                         ui.add_enabled_ui(valid, |ui| ui.selectable_value(&mut link.event, event, event_label(event)));
                     }
@@ -242,6 +283,9 @@ pub fn editor(ctx: &Context, open: &mut bool, object: &mut Object, runtime: Opti
                 if conflict(object) { Color32::YELLOW } else { ui.visuals().weak_text_color() },
                 IMPULSE_HINT,
             );
+        }
+        if cfg!(feature = "native") && object.script.links().iter().any(|link| link.event == Event::Contact) {
+            ui.colored_label(Color32::YELLOW, CONTACT_HINT);
         }
         ui.separator();
         let mut links = object.script.links().to_vec();
@@ -337,7 +381,7 @@ mod tests {
         click(&ctx, &mut cube, "+ Connect event to action", None);
         assert_eq!(cube.script.links().len(), 1);
         click(&ctx, &mut cube, "On Play", None);
-        click(&ctx, &mut cube, "Space pressed", None);
+        click(&ctx, &mut cube, "Interact pressed", None);
         assert_eq!(cube.script.links()[0].event, Event::SpacePressed);
         click(&ctx, &mut cube, "Set tint", None);
         click(&ctx, &mut cube, "Pulse emission", None);
@@ -354,5 +398,76 @@ mod tests {
         output.drop_without_applying_deltas();
         click(&ctx, &mut cube, "Remove", None);
         assert!(cube.script.links().is_empty());
+    }
+
+    #[cfg(not(feature = "native"))]
+    #[test]
+    fn contact_pairs_are_queued_once_for_each_participating_object() {
+        let mut left = super::super::starter_scene_objects().pop().unwrap();
+        left.dynamic_body = false;
+        left.name = "Wall".into();
+        left.position = Vec3::ZERO;
+        let mut touching = left.clone();
+        touching.id = uuid::Uuid::new_v4();
+        touching.dynamic_body = true;
+        touching.name = "Touching".into();
+        touching.script = decode("contact,tint,1,0,0").unwrap();
+        let mut separate = touching.clone();
+        separate.id = uuid::Uuid::new_v4();
+        separate.position = Vec3::X * 4.;
+        separate.name = "Separate".into();
+        separate.script = decode("contact,tint,0,1,0").unwrap();
+        let separate_material = separate.material;
+        let mut objects = vec![left, touching, separate];
+        let mut playback = Playback::prepare(&objects).unwrap();
+
+        assert!(playback.queue_contacts(&[(0, 1), (1, 0)]));
+        assert!(playback.tick(&mut objects, Duration::from_millis(8), |_, _| false));
+        assert_eq!(&objects[1].material[..3], &[1., 0., 0.]);
+        assert_eq!(objects[2].material, separate_material);
+        assert_eq!(playback.targets[0].hits[0], 1);
+        assert!(playback.tick(&mut objects, Duration::from_millis(8), |_, _| false));
+        assert_eq!(&objects[1].material[..3], &[1., 0., 0.]);
+        assert_eq!(objects[2].material, separate_material);
+        assert_eq!(playback.targets[0].hits[0], 1);
+    }
+
+    #[cfg(feature = "native")]
+    #[test]
+    fn native_backend_rejects_unwired_contact_events_before_play() {
+        let mut cube = super::super::starter_scene_objects().pop().unwrap();
+        cube.script = decode("contact,tint,1,0,0").unwrap();
+        let error = match Playback::prepare(&[cube]) {
+            Err(error) => error,
+            Ok(_) => panic!("native Play accepted a contact script without contact callbacks"),
+        };
+        assert!(error.contains("native contact callbacks are not integrated"));
+    }
+
+    #[test]
+    fn project_interact_binding_survives_reload_and_filters_key_repeats() {
+        let root = std::env::temp_dir().join(format!("gv-input-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let mut studio = super::super::initial_studio();
+        studio.project = Some(root.clone());
+        studio.set_interact_key(egui::Key::E);
+        assert_eq!(std::fs::read_to_string(root.join(".gvision-input")).unwrap(), "Interact E\n");
+        let restored = std::fs::read_to_string(root.join(".gvision-input")).unwrap();
+        assert_eq!(super::super::parse_interact_key(restored.trim()), Some(egui::Key::E));
+        assert_eq!(super::super::load_project_interact_key(&root), egui::Key::E);
+        assert_eq!(super::super::load_project_interact_key(&root.join("missing")), egui::Key::Space);
+
+        let key_event = |key, repeat, modifiers| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat,
+            modifiers,
+        };
+        assert!(is_action_press(&key_event(egui::Key::E, false, egui::Modifiers::NONE), egui::Key::E));
+        assert!(!is_action_press(&key_event(egui::Key::E, true, egui::Modifiers::NONE), egui::Key::E));
+        assert!(!is_action_press(&key_event(egui::Key::Space, false, egui::Modifiers::NONE), egui::Key::E));
+        assert!(!is_action_press(&key_event(egui::Key::E, false, egui::Modifiers::SHIFT), egui::Key::E));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -2,7 +2,7 @@
   "series": "studio-integration-1",
   "roadmap": {
     "total": 36,
-    "done": 6,
+    "done": 9,
     "partial": 1
   },
   "groups": [
@@ -32,7 +32,13 @@
         {
           "id": "recovery",
           "name": "Recover unsaved edits after an interrupted Studio session",
-          "status": "planned"
+          "status": "done",
+          "verification": "project_recovery_restores_unsaved_work_and_keeps_checkpoint_until_save; studio_recovery checkpoint fallback and retention tests",
+          "paths": [
+            "apps/editor/src/bin/gv-studio.rs",
+            "apps/editor/src/studio_recovery.rs",
+            "docs/STUDIO_PHASES.md"
+          ]
         },
         {
           "id": "migration",
@@ -94,7 +100,13 @@
         {
           "id": "input",
           "name": "Bind named actions in Studio and retain them across project reloads",
-          "status": "planned"
+          "status": "done",
+          "verification": "project_interact_binding_survives_reload_and_filters_key_repeats plus successful Studio --project --smoke launch",
+          "paths": [
+            "apps/editor/src/bin/gv-studio.rs",
+            "apps/editor/src/studio_script.rs",
+            "docs/STUDIO_PHASES.md"
+          ]
         },
         {
           "id": "camera",
@@ -109,7 +121,15 @@
         {
           "id": "contacts",
           "name": "Dispatch contact events to the correct objects across fixed steps and scene reloads",
-          "status": "planned"
+          "status": "done",
+          "verification": "cargo test --locked -p gv-physics box_world::tests::fixed_step_reports_unique_ordered_dynamic_contacts; cargo test --locked -p gv-editor --bin gv-studio",
+          "paths": [
+            "crates/gv-core/src/visual_script.rs",
+            "crates/gv-physics/src/box_world.rs",
+            "apps/editor/src/studio_script.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/STUDIO_PHASES.md"
+          ]
         }
       ]
     },
@@ -277,5 +297,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "de36e0f"
+  "head": "3bf07473"
 }

@@ -8,6 +8,7 @@ pub const MAX_ACTIONS: usize = 16;
 pub enum Event {
     Start,
     SpacePressed,
+    Contact,
     FixedUpdate,
 }
 

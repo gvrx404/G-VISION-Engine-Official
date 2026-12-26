@@ -14,6 +14,8 @@ mod studio_gpu;
 mod studio_mesh;
 #[path = "../studio_project.rs"]
 mod studio_project;
+#[path = "../studio_recovery.rs"]
+mod studio_recovery;
 #[path = "../studio_script.rs"]
 mod studio_script;
 #[path = "../studio_terrain.rs"]
@@ -429,6 +431,7 @@ impl SpotSettings {
     }
 }
 
+#[derive(Clone)]
 struct SceneDocument {
     objects: Vec<Object>,
     sun: SunSettings,
@@ -572,6 +575,30 @@ enum PendingSceneChange {
     New,
 }
 
+fn parse_interact_key(input: &str) -> Option<Key> {
+    match input.strip_prefix("Interact ")? {
+        "Space" => Some(Key::Space),
+        "E" => Some(Key::E),
+        "F" => Some(Key::F),
+        "Q" => Some(Key::Q),
+        "R" => Some(Key::R),
+        _ => None,
+    }
+}
+
+fn load_project_interact_key(root: &std::path::Path) -> Key {
+    std::fs::read_to_string(root.join(".gvision-input"))
+        .ok()
+        .and_then(|value| parse_interact_key(value.trim()))
+        .unwrap_or(Key::Space)
+}
+
+fn load_project_recovery(root: &std::path::Path) -> Option<SceneDocument> {
+    let directory = studio_recovery::directory(Some(root)).ok()?;
+    let text = studio_recovery::latest(&directory, |text| decode_scene_document(text).is_ok())?;
+    decode_scene_document(&text).ok()
+}
+
 fn normalize_project_path(input: &str) -> &str {
     input.trim().trim_matches('"').trim()
 }
@@ -581,6 +608,8 @@ struct Studio {
     project_dialog: Option<ProjectDialog>,
     pending_scene_change: Option<PendingSceneChange>,
     saved_scene: Option<SceneDocument>,
+    pending_recovery: Option<SceneDocument>,
+    last_recovery_checkpoint: std::time::Instant,
     cached_scene_dirty: bool,
     last_scene_dirty_check: std::time::Instant,
     palette_open: bool,
@@ -641,6 +670,9 @@ struct Studio {
     smoke: bool,
     script_open: bool,
     scripts: studio_script::Playback,
+    #[cfg(not(feature = "native"))]
+    contact_pairs: Vec<(usize, usize)>,
+    interact_key: Key,
     playing: bool,
     snapshot: Option<PlaySnapshot>,
     paused: bool,
@@ -841,9 +873,12 @@ impl Studio {
                         .scripts
                         .tick(&mut self.objects, frame.fixed_delta, |index, value| physics.apply_impulse(index, value))
                         || !physics.step(frame.fixed_delta.as_secs_f32())
+                        || !physics.contact_pairs(&mut self.contact_pairs)
+                        || !self.scripts.queue_contacts(&self.contact_pairs)
                     {
                         self.paused = true;
-                        self.status = "Script or physics step failed. Stop to restore the authored scene.".into();
+                        self.status =
+                            "Script, physics, or contact processing failed. Stop to restore the authored scene.".into();
                         break;
                     }
                 }
@@ -875,6 +910,25 @@ impl Studio {
             && !self.palette_open
     }
 
+    fn project_input_path(&self) -> std::path::PathBuf {
+        self.project.as_deref().map_or_else(|| ".gvision-input".into(), |root| root.join(".gvision-input"))
+    }
+
+    fn set_interact_key(&mut self, key: Key) {
+        self.interact_key = key;
+        let value = match key {
+            Key::E => "E",
+            Key::F => "F",
+            Key::Q => "Q",
+            Key::R => "R",
+            _ => "Space",
+        };
+        self.status = match std::fs::write(self.project_input_path(), format!("Interact {value}\n")) {
+            Ok(()) => format!("Interact bound to {value}"),
+            Err(error) => format!("Binding changed for this session, could not save it: {error}"),
+        };
+    }
+
     fn scene_document(&self) -> SceneDocument {
         SceneDocument { objects: self.objects.clone(), sun: self.sun, point: self.point, spot: self.spot }
     }
@@ -896,12 +950,18 @@ impl Studio {
     fn load_scene_from(&mut self, path: &std::path::Path) {
         match load_scene_at(path) {
             Ok(scene) => {
+                let checkpoint_cleanup = if path == self.project_scene_path() {
+                    studio_recovery::clear(&self.recovery_directory()).err()
+                } else {
+                    None
+                };
                 self.objects = scene.objects;
                 self.sun = scene.sun;
                 self.point = scene.point;
                 self.spot = scene.spot;
                 if path == self.project_scene_path() {
                     self.saved_scene = Some(self.scene_document());
+                    self.pending_recovery = None;
                 }
                 self.selected = 0;
                 self.extra_selection.clear();
@@ -920,7 +980,10 @@ impl Studio {
                     self.terrain_route = None;
                     self.route_endpoints = [glam::UVec2::splat(2), glam::UVec2::splat(29)];
                 }
-                self.status = format!("Loaded {}", path.display());
+                self.status = checkpoint_cleanup.map_or_else(
+                    || format!("Loaded {}", path.display()),
+                    |error| format!("Loaded {}; could not clear recovery checkpoint: {error}", path.display()),
+                );
             }
             Err(error) => self.status = format!("Could not load scene: {error}"),
         }
@@ -1011,13 +1074,17 @@ impl Studio {
     }
 
     fn activate_project(&mut self, root: std::path::PathBuf, scene: SceneDocument) -> Result<(), String> {
+        let recovered = load_project_recovery(&root);
         std::env::set_current_dir(&root).map_err(|error| error.to_string())?;
         self.project = Some(root);
+        self.interact_key = load_project_interact_key(self.project.as_deref().expect("project just assigned"));
         self.objects = scene.objects;
         self.sun = scene.sun;
         self.point = scene.point;
         self.spot = scene.spot;
         self.saved_scene = Some(self.scene_document());
+        self.pending_recovery = recovered;
+        self.last_recovery_checkpoint = std::time::Instant::now();
         self.cached_scene_dirty = false;
         self.selected = 0;
         self.extra_selection.clear();
@@ -1055,8 +1122,74 @@ impl Studio {
         self.uploaded_mesh_revision = None;
         self.frame_selection = true;
         self.frame_all = true;
-        self.status = "Project opened".into();
+        self.status = if self.pending_recovery.is_some() {
+            "A valid recovery checkpoint is available".into()
+        } else {
+            "Project opened".into()
+        };
         Ok(())
+    }
+
+    fn recovery_directory(&self) -> std::path::PathBuf {
+        studio_recovery::directory(self.project.as_deref()).unwrap_or_else(|_| ".gvision/recovery".into())
+    }
+
+    fn checkpoint_recovery(&mut self, now: std::time::Instant) {
+        if self.project.is_none()
+            || self.playing
+            || !self.scene_is_dirty()
+            || now.duration_since(self.last_recovery_checkpoint).as_secs() < 5
+        {
+            return;
+        }
+        let data = encode_scene_document(&self.objects, self.sun, self.point, self.spot);
+        self.status = match studio_recovery::save(&self.recovery_directory(), &data) {
+            Ok(()) => "Recovery checkpoint saved".into(),
+            Err(error) => format!("Could not save recovery checkpoint: {error}"),
+        };
+        self.last_recovery_checkpoint = now;
+    }
+
+    fn apply_recovery(&mut self, scene: SceneDocument) {
+        self.objects = scene.objects;
+        self.sun = scene.sun;
+        self.point = scene.point;
+        self.spot = scene.spot;
+        self.selected = 0;
+        self.extra_selection.clear();
+        self.undo.clear();
+        self.redo.clear();
+        self.meshes.refresh();
+        self.uploaded_mesh_revision = None;
+        self.frame_selection = true;
+        self.frame_all = true;
+        self.cached_scene_dirty = true;
+        self.pending_recovery = None;
+        self.status = "Recovered scene as unsaved work".into();
+    }
+
+    fn recovery_dialog(&mut self, ctx: &Context) {
+        let Some(scene) = self.pending_recovery.take() else { return };
+        let mut recover = false;
+        let mut discard = false;
+        Window::new("Recover unsaved scene").collapsible(false).resizable(false).show(ctx, |ui| {
+            ui.label("A valid scene checkpoint was found from an earlier Studio session.");
+            ui.label("Recover it as unsaved work, or discard the checkpoint and open the saved scene.");
+            ui.horizontal(|ui| {
+                recover = ui.button("Recover changes").clicked();
+                discard = ui.button("Discard recovery").clicked();
+            });
+        });
+        if recover {
+            self.apply_recovery(scene);
+        } else if discard {
+            self.status = match studio_recovery::clear(&self.recovery_directory()) {
+                Ok(()) => "Recovery checkpoint discarded".into(),
+                Err(error) => format!("Could not discard recovery checkpoint: {error}"),
+            };
+        } else {
+            self.pending_recovery = Some(scene);
+        }
     }
 
     fn project_dialog(&mut self, ctx: &Context) {
@@ -2300,6 +2433,7 @@ impl eframe::App for Studio {
             self.cached_scene_dirty = self.scene_is_dirty();
             self.last_scene_dirty_check = now;
         }
+        self.checkpoint_recovery(now);
         for name in self.asset_index.poll_changed_meshes(now) {
             self.meshes.invalidate(&name);
         }
@@ -2328,9 +2462,13 @@ impl eframe::App for Studio {
                 }
             }
         }
-        if self.playing && !self.paused && self.shortcuts_available(&ctx) && ctx.input(|input| {
-            input.events.iter().any(|event| matches!(event, Event::Key { key: Key::Space, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none()))
-        }) {
+        if self.playing
+            && !self.paused
+            && self.shortcuts_available(&ctx)
+            && ctx.input(|input| {
+                input.events.iter().any(|event| studio_script::is_action_press(event, self.interact_key))
+            })
+        {
             self.scripts.queue_space();
         }
         self.advance_play(dt);
@@ -2384,6 +2522,7 @@ impl eframe::App for Studio {
         self.command_palette(&ctx);
         self.project_dialog(&ctx);
         self.scene_load_dialog(&ctx);
+        self.recovery_dialog(&ctx);
         if !self.playing
             && self.shortcuts_available(&ctx)
             && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::F))
@@ -2513,7 +2652,14 @@ impl eframe::App for Studio {
                                 self.saved_scene = Some(self.scene_document());
                                 self.cached_scene_dirty = false;
                                 self.pending_scene_change = None;
-                                format!("Saved {}", self.project_scene_path().display())
+                                self.pending_recovery = None;
+                                match studio_recovery::clear(&self.recovery_directory()) {
+                                    Ok(()) => format!("Saved {}", self.project_scene_path().display()),
+                                    Err(error) => format!(
+                                        "Saved {}, but could not clear recovery checkpoints: {error}",
+                                        self.project_scene_path().display()
+                                    ),
+                                }
                             }
                             Err(e) => e.to_string(),
                         };
@@ -2932,6 +3078,19 @@ impl eframe::App for Studio {
                     {
                         self.attach_play_camera();
                     }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Interact");
+                    let selected = format!("{:?}", self.interact_key);
+                    ComboBox::from_id_salt("project-interact-key").selected_text(&selected).show_ui(ui, |ui| {
+                        for (key, label) in
+                            [(Key::Space, "Space"), (Key::E, "E"), (Key::F, "F"), (Key::Q, "Q"), (Key::R, "R")]
+                        {
+                            if ui.selectable_label(self.interact_key == key, label).clicked() {
+                                self.set_interact_key(key);
+                            }
+                        }
+                    });
                 });
                 let count = self.objects[self.selected].script.links().len();
                 if ui.button(format!("Visual scripting ({count})")).clicked() {
@@ -3865,6 +4024,8 @@ fn initial_studio() -> Studio {
         project_dialog: None,
         pending_scene_change: None,
         saved_scene: None,
+        pending_recovery: None,
+        last_recovery_checkpoint: std::time::Instant::now(),
         cached_scene_dirty: false,
         last_scene_dirty_check: std::time::Instant::now(),
         palette_open: false,
@@ -3942,6 +4103,9 @@ fn initial_studio() -> Studio {
         smoke: std::env::args().any(|s| s == "--smoke"),
         script_open: false,
         scripts: Default::default(),
+        #[cfg(not(feature = "native"))]
+        contact_pairs: Vec::new(),
+        interact_key: Key::Space,
         playing: false,
         snapshot: None,
         paused: false,
@@ -4163,6 +4327,40 @@ mod tests {
 
     #[cfg(not(feature = "native"))]
     #[test]
+    fn play_dispatches_contacts_from_physics_after_scene_reload() {
+        let mut wall = object(Vec3::new(0., 2., 0.), None);
+        wall.name = "Wall".into();
+        wall.dynamic_body = false;
+        let mut touching = object(Vec3::new(0.75, 2., 0.), None);
+        touching.name = "Touching".into();
+        touching.script = studio_script::decode("contact,tint,1,0,0").unwrap();
+        let mut separate = object(Vec3::new(4., 2., 0.), None);
+        separate.name = "Separate".into();
+        separate.script = studio_script::decode("contact,tint,0,1,0").unwrap();
+        let untouched = separate.material;
+
+        let mut studio = initial_studio();
+        studio.objects = vec![wall, touching, separate];
+        studio.saved_scene = Some(studio.scene_document());
+        let saved = encode_scene_document(&studio.objects, studio.sun, studio.point, studio.spot);
+        let loaded = decode_scene_document(&saved).unwrap();
+        assert_eq!(loaded.objects, studio.objects);
+        let authored = loaded.objects.clone();
+        studio.objects = loaded.objects;
+
+        studio.toggle_play();
+        assert!(studio.playing);
+        studio.advance_play(1. / 128.);
+        assert_eq!(&studio.objects[1].material[..3], &DEFAULT_MATERIAL[..3]);
+        studio.advance_play(1. / 128.);
+        assert_eq!(&studio.objects[1].material[..3], &[1., 0., 0.]);
+        assert_eq!(studio.objects[2].material, untouched);
+        studio.toggle_play();
+        assert_eq!(studio.objects, authored);
+    }
+
+    #[cfg(not(feature = "native"))]
+    #[test]
     fn play_camera_persists_follows_and_restores_the_edit_view() {
         let mut studio = initial_studio();
         studio.objects = starter_scene_objects();
@@ -4229,6 +4427,41 @@ mod tests {
         }
         assert!(studio_script::decode(&["start,emit,1"; 17].join(";")).is_none());
         assert!(StudioCommand::VisualScript.matches("visual script"));
+    }
+
+    #[test]
+    fn project_recovery_restores_unsaved_work_and_keeps_checkpoint_until_save() {
+        let root = std::env::temp_dir().join(format!("gv-studio-recovery-{}", uuid::Uuid::new_v4()));
+        let mut studio = initial_studio();
+        studio.objects = starter_scene_objects();
+        studio.saved_scene = Some(studio.scene_document());
+        let saved = studio.scene_document();
+        let saved_text = encode_scene_document(&saved.objects, saved.sun, saved.point, saved.spot);
+        studio_project::create(&root, &saved_text).unwrap();
+        studio.project = Some(root.clone());
+        let mut recovered = saved.clone();
+        recovered.objects[1].position.x += 3.0;
+        let directory = studio_recovery::directory(Some(&root)).unwrap();
+        studio_recovery::save(
+            &directory,
+            &encode_scene_document(&recovered.objects, recovered.sun, recovered.point, recovered.spot),
+        )
+        .unwrap();
+
+        let checkpoint = load_project_recovery(&root).expect("valid recovery scene is found");
+        studio.pending_recovery = Some(checkpoint.clone());
+        studio.apply_recovery(checkpoint);
+        assert_eq!(studio.objects, recovered.objects);
+        assert!(studio.scene_is_dirty());
+
+        let now = std::time::Instant::now();
+        studio.last_recovery_checkpoint = now - std::time::Duration::from_secs(5);
+        studio.checkpoint_recovery(now);
+        assert_eq!(load_project_recovery(&root).unwrap().objects, recovered.objects);
+        assert!(directory.exists());
+        assert_eq!(load_scene_at(&studio_project::scene_path(&root)).unwrap().objects, saved.objects);
+        let _ = studio_recovery::clear(&directory);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

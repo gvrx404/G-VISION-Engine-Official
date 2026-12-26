@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1278" viewBox="0 0 1000 1278" role="img" aria-label="G-VISION production integration"><rect width="1000" height="1278" rx="14" fill="#000000"/><g font-family="Segoe UI,Arial,sans-serif">
 <text x="28" y="34" fill="#a8a8a8" font-size="12" font-weight="700" text-anchor="start">G-VISION / ENGINE PROGRESS</text>
 <text x="28" y="72" fill="#ffffff" font-size="31" font-weight="700" text-anchor="start">Development status</text>
-<text x="972" y="72" fill="#ffffff" font-size="34" font-weight="700" text-anchor="end">16.7%</text>
+<text x="972" y="72" fill="#ffffff" font-size="34" font-weight="700" text-anchor="end">25.0%</text>
 <rect x="28" y="90" width="944" height="8" rx="4" fill="#292929"/>
-<rect x="28" y="90" width="157.6" height="8" rx="4" fill="#30c96b"/>
-<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">6/36 complete · 1 partial · 29 planned</text>
+<rect x="28" y="90" width="236.0" height="8" rx="4" fill="#30c96b"/>
+<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">9/36 complete · 1 partial · 26 planned</text>
 <text x="28" y="164" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Integrated workflows</text>
 <circle cx="720" cy="159" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="730" y="164" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Done</text>
@@ -14,7 +14,7 @@
 <text x="900" y="164" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Planned</text>
 <rect x="28" y="182" width="304" height="348" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="42" y="205" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Project editing</text>
-<text x="42" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">2/4 complete</text>
+<text x="42" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">3/4 complete</text>
 <circle cx="46" cy="251" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="58" y="255" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Undo and redo a visual script</text>
 <text x="58" y="271" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">edit with correct unsaved</text>
@@ -23,7 +23,7 @@
 <text x="58" y="315" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Save and reopen a scripted</text>
 <text x="58" y="331" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">project with matching object</text>
 <text x="58" y="347" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">IDs, physics and connections</text>
-<circle cx="46" cy="371" r="4" fill="#555d68" stroke="#666666" stroke-width="1"/>
+<circle cx="46" cy="371" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="58" y="375" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Recover unsaved edits after</text>
 <text x="58" y="391" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">an interrupted Studio session</text>
 <circle cx="46" cy="415" r="4" fill="#555d68" stroke="#666666" stroke-width="1"/>
@@ -51,13 +51,13 @@
 <text x="378" y="467" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">without losing state</text>
 <rect x="668" y="182" width="304" height="348" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="682" y="205" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Simulation</text>
-<text x="682" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">2/4 complete</text>
+<text x="682" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">4/4 complete</text>
 <circle cx="686" cy="251" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="698" y="255" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Run scripts and physics</text>
 <text x="698" y="271" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">together, pause, single-step</text>
 <text x="698" y="287" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">and stop twice with exact</text>
 <text x="698" y="303" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">scene restoration</text>
-<circle cx="686" cy="327" r="4" fill="#555d68" stroke="#666666" stroke-width="1"/>
+<circle cx="686" cy="327" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="698" y="331" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Bind named actions in Studio</text>
 <text x="698" y="347" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">and retain them across</text>
 <text x="698" y="363" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">project reloads</text>
@@ -66,7 +66,7 @@
 <text x="698" y="407" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">resize the viewport and</text>
 <text x="698" y="423" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">restore the editing camera on</text>
 <text x="698" y="439" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Stop</text>
-<circle cx="686" cy="463" r="4" fill="#555d68" stroke="#666666" stroke-width="1"/>
+<circle cx="686" cy="463" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="698" y="467" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Dispatch contact events to</text>
 <text x="698" y="483" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">the correct objects across</text>
 <text x="698" y="499" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">fixed steps and scene reloads</text>
@@ -187,5 +187,5 @@
 <text x="698" y="1163" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Publish a versioned build with</text>
 <text x="698" y="1179" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">compatibility notes and</text>
 <text x="698" y="1195" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">verified recovery instructions</text>
-<text x="28" y="1262" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision de36e0f · Production integration checks</text>
+<text x="28" y="1262" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision 3bf07473 · Production integration checks</text>
 </g></svg>

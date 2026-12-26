@@ -4,10 +4,10 @@
 
 1. Create a new project or scene. Select the dynamic cube. Open **Inspector → Visual scripting** or search for **Visual scripting** with Ctrl+P.
 2. Choose **Connect event to action**. The first connection changes the selected object's tint on Play. Add another connection and choose **Pulse emission**. Studio routes the pulse to **Fixed update**. Adjust its frequency.
-3. On the default physics backend, add **Apply impulse**, choose **Space pressed**, and leave the Y impulse at 5. An impulse requires a dynamic primitive. Incompatible connections block Play and identify the object.
-4. Save, reopen the project and press **Play**. Tap Space with the viewport active. Inspect the per-connection counts, then **Pause**, **Step** and **Stop**. Stop restores authored materials, poses and the editing view.
+3. On the default physics backend, add **Apply impulse**, choose **Interact pressed**, and leave the Y impulse at 5. An impulse requires a dynamic primitive. Incompatible connections block Play and identify the object.
+4. Save, reopen the project and press **Play**. Tap the project's Interact key with the viewport active. Inspect the per-connection counts, then **Pause**, **Step** and **Stop**. Stop restores authored materials, poses and the editing view.
 
-The first scripting editor supports up to 16 ordered connections per object. Every simulation tick runs start on the first tick only, then any pending Space press, then fixed-update actions. Repeated key events are ignored. Presses before the next tick coalesce. Later writes to the same property win. The simulation runs at 128 Hz. Scripts are read-only during Play. Variables, branching, breakpoints and configurable bindings remain open.
+The first scripting editor supports up to 16 ordered connections per object. Every simulation tick runs start on the first tick only, then any pending Interact press, contact events queued by the previous physics step, then fixed-update actions. Contact is delivered to both objects in each reported pair and consumed once by the next script tick. Repeated key events are ignored. Presses before the next tick coalesce. Later writes to the same property win. The simulation runs at 128 Hz. Scripts are read-only during Play. Variables, branching and breakpoints remain open.
 
 ## Follow an object in Play
 
@@ -17,6 +17,18 @@ The perspective camera follows translation and keeps its own orientation. During
 
 GVSC19 adds two tab-separated fields per object for the script and optional camera. A dash represents an empty field. Saving a scene without either feature still writes GVSC18. Older Studio builds cannot load GVSC19. Keep a separate copy before opening a project in multiple versions.
 
+## Project input action
+
+In the Inspector, change **Interact** to Space, E, F, Q or R. Visual script nodes listen for **Interact pressed**. The selected key is saved in the active project’s `.gvision-input` settings file and restored when the project opens. Modifier shortcuts and OS key-repeat events do not trigger the action. Project input settings are independent of the scene file and apply to the whole project.
+
+## Project recovery
+
+After a project scene becomes dirty, Studio writes a validated recovery checkpoint every five seconds. Checkpoints live under the project’s `.gvision/recovery` folder; at most three published snapshots are retained. On project open, Studio searches newest to oldest and ignores incomplete, oversized or invalid snapshots. If it finds one, choose **Recover changes** to restore it as unsaved work, or **Discard recovery** to remove the checkpoints and keep the saved scene. Normal **Save** writes the project scene and clears recovery files. Loose scenes do not create recovery checkpoints yet.
+
+## Physics contact event
+
+In **Visual scripting**, connect **On contact** to a typed action. The default box-physics Play backend reports unique overlapping body pairs after each fixed step. Studio delivers the event to each participant on the next script tick; it is consumed once for that tick. Scene object indices are the physics body identities, so a loaded scene routes contacts back to its owning objects. Contact detection is bounded to 16,384 reported pairs; if a step exceeds that limit or cannot reserve memory, Studio pauses with a processing error. The native Jolt backend does not expose integrated contact callbacks yet; Play blocks scripts that use **On contact** in native builds.
+
 ## Implemented
 
 - Studio shell, scene outliner and numeric transform inspector.
@@ -24,6 +36,8 @@ GVSC19 adds two tab-separated fields per object for the script and optional came
 - Play/Stop with native Jolt boxes and static mesh colliders.
 - Authored static or dynamic primitive rigid bodies persist in GVSC18 scenes. The default Play path uses box collision and the native path uses Jolt.
 - Play, Pause, Resume, Step and Stop operate on the simulation clock. Stop restores authored objects, selection and the editor camera from the start of the session.
+- Dirty project scenes get bounded, validated recovery snapshots. Opening the project offers explicit recovery or discard; recovered edits remain unsaved, and normal Save clears the snapshots without replacing the project scene during checkpoint writes. Loose scenes are not checkpointed.
+- Visual scripts can react to fixed-step contacts in the default box-physics Play backend. Pair reporting is bounded, ordered and deduplicated; both participants receive the event on the next script tick. Native Jolt contact callbacks remain unintegrated and are rejected explicitly.
 - New Project creates a versioned project descriptor, a static ground and dynamic cube, and asset directories. Open Project loads the saved scene and switches the active asset library. Enter a folder path in the project dialog; Enter submits and Escape cancels.
 - New scene resets the active scene to a static ground and dynamic cube. Unsaved edits require explicit discard confirmation before reset.
 - Studio shows unsaved scene changes and requires a save before switching projects. Loading another scene asks before discarding edits and clears scene undo history. Switching projects clears the previous project's asset, terrain, animation, and GPU state. Play restores authored lighting along with objects and the editor view.

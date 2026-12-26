@@ -21,7 +21,8 @@ The [acceptance checklist](../tools/progress/integration.json) is the source for
 
 - The project test exercises scripted scene save and reopen, undo and redo, a physics impulse, fixed animation of emission, Pause, Step, Stop and a second Play session. The scripting window test clicks through connection creation, event routing and execution counts.
 - The follow camera test verifies persistence and movement with a scripted body. The GPU viewport test switches from orthographic to perspective, changes aspect ratio and returns to the editor projection.
-- Next, replace the fixed Space mapping with named project actions. Verify rebinding, keyboard focus, held-key repeat suppression and save/reopen before exposing those actions on event nodes. Then connect contact events to the same dispatcher.
+- Project Interact bindings persist across reopen and ignore modifier and repeat events. Contact pairs from the default box physics backend dispatch to both objects on the next fixed script tick; native Jolt builds reject contact scripts until callbacks are integrated.
+- Project recovery writes bounded scene checkpoints, offers an explicit recover-or-discard choice on open and leaves recovered work unsaved. The next content-pipeline check is importing an asset into a project, moving that project and reopening it without broken references.
 
 ## Current boundary
 

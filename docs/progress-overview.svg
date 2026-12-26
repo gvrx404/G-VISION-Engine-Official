@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="630" viewBox="0 0 1000 630" role="img" aria-label="G-VISION engine status map"><rect width="1000" height="630" fill="#000000"/><g font-family="Segoe UI,Arial,sans-serif"><text x="24.00" y="34.00" font-size="15" fill="#ffffff">G-VISION / PRODUCTION INTEGRATION</text>
-<text x="24.00" y="65.00" font-size="23" fill="#ffffff">16.7% complete · 6/36 tracked</text>
+<text x="24.00" y="65.00" font-size="23" fill="#ffffff">25.0% complete · 9/36 tracked</text>
 <rect x="610.00" y="43.00" width="12.00" height="12.00" fill="#30c96b" stroke="#555555" stroke-width="0.7"/>
 <text x="628.00" y="54.00" font-size="12" fill="#dddddd">Complete</text>
 <rect x="730.00" y="43.00" width="12.00" height="12.00" fill="#e9bd42" stroke="#555555" stroke-width="0.7"/>
@@ -8,15 +8,15 @@
 <text x="878.00" y="54.00" font-size="12" fill="#dddddd">Remaining</text>
 <rect x="22.00" y="84.00" width="316.00" height="166.00" fill="#080808" stroke="#383838" stroke-width="0.7"/>
 <text x="36.00" y="111.00" font-size="17" fill="#eeeeee">Project editing</text>
-<text x="283.00" y="111.00" font-size="14" fill="#aaaaaa">2/4</text>
+<text x="283.00" y="111.00" font-size="14" fill="#aaaaaa">3/4</text>
 <g><title>Undo and redo a visual script edit with correct unsaved status · done</title>
 <rect x="36.00" y="126.00" width="66.00" height="66.00" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
 <g><title>Save and reopen a scripted project with matching object IDs, physics and connections · done</title>
 <rect x="108.00" y="126.00" width="66.00" height="66.00" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
-<g><title>Recover unsaved edits after an interrupted Studio session · planned</title>
-<rect x="180.00" y="126.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
+<g><title>Recover unsaved edits after an interrupted Studio session · done</title>
+<rect x="180.00" y="126.00" width="66.00" height="66.00" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
 <g><title>Upgrade and back up an older project through Studio with rollback on failure · planned</title>
 <rect x="252.00" y="126.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
@@ -38,18 +38,18 @@
 </g>
 <rect x="662.00" y="84.00" width="316.00" height="166.00" fill="#080808" stroke="#383838" stroke-width="0.7"/>
 <text x="676.00" y="111.00" font-size="17" fill="#eeeeee">Simulation</text>
-<text x="923.00" y="111.00" font-size="14" fill="#aaaaaa">2/4</text>
+<text x="923.00" y="111.00" font-size="14" fill="#aaaaaa">4/4</text>
 <g><title>Run scripts and physics together, pause, single-step and stop twice with exact scene restoration · done</title>
 <rect x="676.00" y="126.00" width="66.00" height="66.00" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
-<g><title>Bind named actions in Studio and retain them across project reloads · planned</title>
-<rect x="748.00" y="126.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
+<g><title>Bind named actions in Studio and retain them across project reloads · done</title>
+<rect x="748.00" y="126.00" width="66.00" height="66.00" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
 <g><title>Select a scene camera for Play, resize the viewport and restore the editing camera on Stop · done</title>
 <rect x="820.00" y="126.00" width="66.00" height="66.00" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
-<g><title>Dispatch contact events to the correct objects across fixed steps and scene reloads · planned</title>
-<rect x="892.00" y="126.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
+<g><title>Dispatch contact events to the correct objects across fixed steps and scene reloads · done</title>
+<rect x="892.00" y="126.00" width="66.00" height="66.00" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
 <rect x="22.00" y="254.00" width="316.00" height="166.00" fill="#080808" stroke="#383838" stroke-width="0.7"/>
 <text x="36.00" y="281.00" font-size="17" fill="#eeeeee">Content pipeline</text>
@@ -141,4 +141,4 @@
 <g><title>Publish a versioned build with compatibility notes and verified recovery instructions · planned</title>
 <rect x="892.00" y="466.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
 </g>
-<text x="24.00" y="615.00" font-size="11" fill="#aaaaaa">Each square is one integration check · Source de36e0f</text></g></svg>
+<text x="24.00" y="615.00" font-size="11" fill="#aaaaaa">Each square is one integration check · Source 3bf07473</text></g></svg>

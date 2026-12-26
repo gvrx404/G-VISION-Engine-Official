@@ -43,6 +43,9 @@ pub struct BoxWorld {
     pub restitution: f32,
 }
 
+/// Maximum number of pair contacts reported by one fixed step.
+pub const MAX_REPORTED_CONTACTS: usize = 16_384;
+
 fn contact_impulse(relative: Vec3, normal: Vec3, inverse_mass: f32, friction: f32, restitution: f32) -> Vec3 {
     let speed = relative.dot(normal);
     if speed >= 0. {
@@ -233,6 +236,45 @@ impl BoxWorld {
 
     pub fn bodies(&self) -> &[BoxBody] {
         &self.bodies
+    }
+
+    /// Report overlapping body pairs from the last successful simulation step.
+    /// Results are unique, ordered by body index, and exclude static-static pairs.
+    /// Returns false rather than growing without bound for a pathological dense scene.
+    pub fn contact_pairs(&self, output: &mut Vec<(usize, usize)>) -> bool {
+        output.clear();
+        if self.bodies.len() < 2 {
+            return true;
+        }
+        if output.try_reserve(self.bodies.len().min(MAX_REPORTED_CONTACTS)).is_err() {
+            return false;
+        }
+        for (position, &(_, max_x, first)) in self.intervals.iter().enumerate() {
+            for &(min_x, _, second) in &self.intervals[position + 1..] {
+                if min_x > max_x {
+                    break;
+                }
+                let (a, b) = (first.min(second), first.max(second));
+                let Some(left) = self.bodies.get(a) else { return false };
+                let Some(right) = self.bodies.get(b) else { return false };
+                if left.inverse_mass == 0. && right.inverse_mass == 0. {
+                    continue;
+                }
+                if (left.position - right.position).abs().cmple(left.half + right.half).all() {
+                    if output.len() == MAX_REPORTED_CONTACTS {
+                        output.clear();
+                        return false;
+                    }
+                    if output.try_reserve(1).is_err() {
+                        output.clear();
+                        return false;
+                    }
+                    output.push((a, b));
+                }
+            }
+        }
+        output.sort_unstable();
+        true
     }
 
     /// Visit bodies whose bounds intersect a query AABB, in body-index order.
@@ -598,6 +640,19 @@ mod tests {
         assert_eq!(hits, [0, 1]);
         assert_eq!(world.query_bounds(bounds, |_, _| false), 1);
         assert_eq!(world.query_bounds(crate::Bounds { half: Vec3::NAN, ..bounds }, |_, _| true), 0);
+    }
+
+    #[test]
+    fn fixed_step_reports_unique_ordered_dynamic_contacts() {
+        let static_body = BoxBody { inverse_mass: 0., ..body(0., 1.) };
+        let mut world = BoxWorld::new(vec![static_body, body(0.9, 1.), body(0.9, 1.)], None).unwrap();
+        world.gravity = Vec3::ZERO;
+        assert!(world.step(1. / 128.));
+        let mut pairs = Vec::new();
+        assert!(world.contact_pairs(&mut pairs));
+        assert_eq!(pairs, [(0, 1), (0, 2), (1, 2)]);
+        assert!(world.contact_pairs(&mut pairs));
+        assert_eq!(pairs, [(0, 1), (0, 2), (1, 2)]);
     }
 
     #[test]
