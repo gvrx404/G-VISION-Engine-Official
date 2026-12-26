@@ -33,6 +33,7 @@ struct BenchmarkOptions {
     mesh_variants: usize,
     background_decode: bool,
     all_screen_effects: bool,
+    renderer_payload_budget_bytes: Option<u64>,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -45,6 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut mesh_variants = 1usize;
     let mut background_decode = false;
     let mut all_screen_effects = false;
+    let mut renderer_payload_budget_bytes = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--mesh-cache-budget" => {
@@ -72,8 +74,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--background-decode" => background_decode = true,
             "--all-screen-effects" => all_screen_effects = true,
+            "--renderer-payload-budget" => {
+                let bytes = args.next().ok_or("--renderer-payload-budget requires BYTES")?;
+                renderer_payload_budget_bytes = Some(bytes.parse::<u64>()?);
+            }
             _ => {
-                return Err("usage: integrated_world_benchmark [--mesh-cache-budget BYTES] [--mesh-gpu-texture-cache-budget BYTES] [--decode-staging-budget BYTES] [--mesh-upload-byte-budget BYTES] [--instance-scratch-budget BYTES] [--mesh-variants COUNT] [--background-decode] [--all-screen-effects]".into())
+                return Err("usage: integrated_world_benchmark [--mesh-cache-budget BYTES] [--mesh-gpu-texture-cache-budget BYTES] [--decode-staging-budget BYTES] [--mesh-upload-byte-budget BYTES] [--instance-scratch-budget BYTES] [--mesh-variants COUNT] [--background-decode] [--all-screen-effects] [--renderer-payload-budget BYTES]".into())
             }
         }
     }
@@ -92,6 +98,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mesh_variants,
         background_decode,
         all_screen_effects,
+        renderer_payload_budget_bytes,
     };
     let result = run(&path, options);
     let _ = std::fs::remove_file(path);
@@ -108,6 +115,7 @@ fn run(path: &std::path::Path, options: BenchmarkOptions) -> Result<(), Box<dyn 
         mesh_variants,
         background_decode,
         all_screen_effects,
+        renderer_payload_budget_bytes,
     } = options;
     let mesh_bytes = include_bytes!("../../../assets/meshes/CheckerPanel.gltf").to_vec();
     let mut entries = BTreeMap::new();
@@ -177,6 +185,9 @@ fn run(path: &std::path::Path, options: BenchmarkOptions) -> Result<(), Box<dyn 
         renderer.set_ambient_occlusion(Some(AmbientOcclusionConfig::default()))?;
         renderer.set_screen_reflections(Some(ReflectionConfig::default()))?;
         renderer.set_temporal_aa(Some(TemporalConfig::default()))?;
+    }
+    if let Some(budget) = renderer_payload_budget_bytes {
+        renderer.set_tracked_gpu_payload_budget(Some(budget))?;
     }
     let mut scene = PartitionScene::default();
     if let Some(budget) = mesh_cache_budget {
@@ -477,12 +488,13 @@ fn run(path: &std::path::Path, options: BenchmarkOptions) -> Result<(), Box<dyn 
     let scene_p95 = p95(&mut scene_samples);
     let render_p95 = p95(&mut render_samples);
     println!(
-        "{{\"frames\":80,\"measured_frames\":{},\"mesh_instances\":{mesh_instances},\"mesh_variants\":{mesh_variants},\"mesh_uploads\":{mesh_uploads},\"mesh_cache_evictions\":{mesh_cache_evictions},\"instance_cache_evictions\":{instance_cache_evictions},\"terrain_cache_evictions\":{terrain_cache_evictions},\"mesh_cache_budget_bytes\":{},\"mesh_gpu_texture_cache_budget_bytes\":{},\"decoded_mesh_staging_budget_bytes\":{},\"mesh_upload_payload_budget_bytes\":{},\"peak_mesh_upload_payload_bytes_per_sync\":{peak_mesh_upload_payload_bytes},\"instance_cache_budget_bytes\":{instance_cache_budget_bytes},\"terrain_cache_budget_bytes\":{terrain_cache_budget_bytes},\"scene_snapshot_budget_bytes\":{scene_snapshot_budget_bytes},\"scene_instance_scratch_budget_bytes\":{scene_instance_scratch_budget_bytes},\"background_decode\":{background_decode},\"all_screen_effects\":{all_screen_effects},\"screen_effect_toggle_smoke\":{all_screen_effects},\"effect_budget_rejection_smoke\":{all_screen_effects},\"peak_pending_mesh_decodes\":{peak_pending_mesh_decodes},\"peak_deferred_mesh_decodes\":{peak_deferred_mesh_decodes},\"peak_decoded_mesh_staging_bytes\":{peak_decoded_mesh_staging_bytes},\"peak_mesh_gpu_buffer_bytes\":{peak_mesh_gpu_buffer_bytes},\"peak_fallback_mesh_texture_bytes\":{peak_fallback_mesh_texture_bytes},\"peak_visibility_gpu_bytes\":{peak_visibility_gpu_bytes},\"peak_visibility_cpu_bytes\":{peak_visibility_cpu_bytes},\"peak_virtual_material_gpu_bytes\":{peak_virtual_material_gpu_bytes},\"peak_virtual_material_cpu_bytes\":{peak_virtual_material_cpu_bytes},\"peak_cached_mesh_gpu_texture_bytes\":{peak_cached_mesh_gpu_texture_bytes},\"peak_screen_attachment_bytes\":{peak_screen_attachment_bytes},\"peak_sky_texture_bytes\":{peak_sky_texture_bytes},\"peak_shadow_texture_bytes\":{peak_shadow_texture_bytes},\"peak_shadow_buffer_bytes\":{peak_shadow_buffer_bytes},\"peak_shadow_cpu_buffer_bytes\":{peak_shadow_cpu_buffer_bytes},\"peak_bloom_cpu_bytes\":{peak_bloom_cpu_bytes},\"peak_water_geometry_buffer_bytes\":{peak_water_geometry_buffer_bytes},\"peak_water_parameter_buffer_bytes\":{peak_water_parameter_buffer_bytes},\"peak_clustered_light_gpu_bytes\":{peak_clustered_light_gpu_bytes},\"peak_environment_gpu_bytes\":{peak_environment_gpu_bytes},\"peak_renderer_parameter_buffer_bytes\":{peak_renderer_parameter_buffer_bytes},\"peak_renderer_gpu_bytes\":{peak_renderer_gpu_bytes},\"peak_renderer_cpu_bytes\":{peak_renderer_cpu_bytes},\"peak_renderer_shader_source_bytes\":{peak_renderer_shader_source_bytes},\"peak_tracked_gpu_bytes\":{peak_tracked_gpu_bytes},\"peak_previous_scene_instances_bytes\":{peak_previous_scene_instances_bytes},\"peak_scene_instance_scratch_bytes\":{peak_scene_instance_scratch_bytes},\"peak_active_asset_scratch_bytes\":{peak_active_asset_scratch_bytes},\"peak_asset_name_cache_bytes\":{peak_asset_name_cache_bytes},\"collision_hits\":{hits},\"collider_installs\":{installs},\"scene_rebuilds\":{scene_rebuilds},\"scene_full_uploads\":{scene_full_uploads},\"scene_full_upload_bytes\":{scene_full_upload_bytes},\"scene_partial_upload_bytes\":{scene_partial_upload_bytes},\"scene_vertex_updates\":{scene_vertex_updates},\"scene_index_updates\":{scene_index_updates},\"scene_unchanged_frames\":{scene_unchanged},\"peak_stream_bytes\":{peak_stream_bytes},\"peak_stream_capacity_bytes\":{peak_stream_capacity_bytes},\"peak_stream_retained_evicted_bytes\":{peak_stream_retained_evicted_bytes},\"peak_stream_retained_evicted_capacity_bytes\":{peak_stream_retained_evicted_capacity_bytes},\"peak_stream_retired_metadata_capacity_bytes\":{peak_stream_retired_metadata_capacity_bytes},\"peak_stream_manifest_bytes\":{peak_stream_manifest_bytes},\"peak_stream_accounted_bytes\":{peak_stream_accounted_bytes},\"peak_terrain_cache_bytes\":{peak_terrain_cache_bytes},\"peak_snapshot_bytes\":{peak_snapshot_bytes},\"peak_scene_cpu_bytes\":{peak_scene_cpu_bytes},\"peak_mesh_cache_bytes\":{peak_mesh_cache_bytes},\"peak_instance_cache_bytes\":{peak_instance_cache_bytes},\"peak_process_rss_bytes\":{},\"wall_p95_ms\":{wall_p95:.3},\"stream_p95_ms\":{stream_p95:.3},\"physics_p95_ms\":{physics_p95:.3},\"scene_p95_ms\":{scene_p95:.3},\"render_p95_ms\":{render_p95:.3},\"wall_max_ms\":{:.3}}}",
+        "{{\"frames\":80,\"measured_frames\":{},\"mesh_instances\":{mesh_instances},\"mesh_variants\":{mesh_variants},\"mesh_uploads\":{mesh_uploads},\"mesh_cache_evictions\":{mesh_cache_evictions},\"instance_cache_evictions\":{instance_cache_evictions},\"terrain_cache_evictions\":{terrain_cache_evictions},\"mesh_cache_budget_bytes\":{},\"mesh_gpu_texture_cache_budget_bytes\":{},\"decoded_mesh_staging_budget_bytes\":{},\"mesh_upload_payload_budget_bytes\":{},\"peak_mesh_upload_payload_bytes_per_sync\":{peak_mesh_upload_payload_bytes},\"instance_cache_budget_bytes\":{instance_cache_budget_bytes},\"terrain_cache_budget_bytes\":{terrain_cache_budget_bytes},\"scene_snapshot_budget_bytes\":{scene_snapshot_budget_bytes},\"scene_instance_scratch_budget_bytes\":{scene_instance_scratch_budget_bytes},\"background_decode\":{background_decode},\"all_screen_effects\":{all_screen_effects},\"renderer_payload_budget_bytes\":{},\"screen_effect_toggle_smoke\":{all_screen_effects},\"effect_budget_rejection_smoke\":{all_screen_effects},\"peak_pending_mesh_decodes\":{peak_pending_mesh_decodes},\"peak_deferred_mesh_decodes\":{peak_deferred_mesh_decodes},\"peak_decoded_mesh_staging_bytes\":{peak_decoded_mesh_staging_bytes},\"peak_mesh_gpu_buffer_bytes\":{peak_mesh_gpu_buffer_bytes},\"peak_fallback_mesh_texture_bytes\":{peak_fallback_mesh_texture_bytes},\"peak_visibility_gpu_bytes\":{peak_visibility_gpu_bytes},\"peak_visibility_cpu_bytes\":{peak_visibility_cpu_bytes},\"peak_virtual_material_gpu_bytes\":{peak_virtual_material_gpu_bytes},\"peak_virtual_material_cpu_bytes\":{peak_virtual_material_cpu_bytes},\"peak_cached_mesh_gpu_texture_bytes\":{peak_cached_mesh_gpu_texture_bytes},\"peak_screen_attachment_bytes\":{peak_screen_attachment_bytes},\"peak_sky_texture_bytes\":{peak_sky_texture_bytes},\"peak_shadow_texture_bytes\":{peak_shadow_texture_bytes},\"peak_shadow_buffer_bytes\":{peak_shadow_buffer_bytes},\"peak_shadow_cpu_buffer_bytes\":{peak_shadow_cpu_buffer_bytes},\"peak_bloom_cpu_bytes\":{peak_bloom_cpu_bytes},\"peak_water_geometry_buffer_bytes\":{peak_water_geometry_buffer_bytes},\"peak_water_parameter_buffer_bytes\":{peak_water_parameter_buffer_bytes},\"peak_clustered_light_gpu_bytes\":{peak_clustered_light_gpu_bytes},\"peak_environment_gpu_bytes\":{peak_environment_gpu_bytes},\"peak_renderer_parameter_buffer_bytes\":{peak_renderer_parameter_buffer_bytes},\"peak_renderer_gpu_bytes\":{peak_renderer_gpu_bytes},\"peak_renderer_cpu_bytes\":{peak_renderer_cpu_bytes},\"peak_renderer_shader_source_bytes\":{peak_renderer_shader_source_bytes},\"peak_tracked_gpu_bytes\":{peak_tracked_gpu_bytes},\"peak_previous_scene_instances_bytes\":{peak_previous_scene_instances_bytes},\"peak_scene_instance_scratch_bytes\":{peak_scene_instance_scratch_bytes},\"peak_active_asset_scratch_bytes\":{peak_active_asset_scratch_bytes},\"peak_asset_name_cache_bytes\":{peak_asset_name_cache_bytes},\"collision_hits\":{hits},\"collider_installs\":{installs},\"scene_rebuilds\":{scene_rebuilds},\"scene_full_uploads\":{scene_full_uploads},\"scene_full_upload_bytes\":{scene_full_upload_bytes},\"scene_partial_upload_bytes\":{scene_partial_upload_bytes},\"scene_vertex_updates\":{scene_vertex_updates},\"scene_index_updates\":{scene_index_updates},\"scene_unchanged_frames\":{scene_unchanged},\"peak_stream_bytes\":{peak_stream_bytes},\"peak_stream_capacity_bytes\":{peak_stream_capacity_bytes},\"peak_stream_retained_evicted_bytes\":{peak_stream_retained_evicted_bytes},\"peak_stream_retained_evicted_capacity_bytes\":{peak_stream_retained_evicted_capacity_bytes},\"peak_stream_retired_metadata_capacity_bytes\":{peak_stream_retired_metadata_capacity_bytes},\"peak_stream_manifest_bytes\":{peak_stream_manifest_bytes},\"peak_stream_accounted_bytes\":{peak_stream_accounted_bytes},\"peak_terrain_cache_bytes\":{peak_terrain_cache_bytes},\"peak_snapshot_bytes\":{peak_snapshot_bytes},\"peak_scene_cpu_bytes\":{peak_scene_cpu_bytes},\"peak_mesh_cache_bytes\":{peak_mesh_cache_bytes},\"peak_instance_cache_bytes\":{peak_instance_cache_bytes},\"peak_process_rss_bytes\":{},\"wall_p95_ms\":{wall_p95:.3},\"stream_p95_ms\":{stream_p95:.3},\"physics_p95_ms\":{physics_p95:.3},\"scene_p95_ms\":{scene_p95:.3},\"render_p95_ms\":{render_p95:.3},\"wall_max_ms\":{:.3}}}",
         samples.len(),
         mesh_cache_budget.map_or("null".to_owned(), |n| n.to_string()),
         mesh_gpu_texture_cache_budget_bytes.map_or("null".to_owned(), |n| n.to_string()),
         decoded_mesh_staging_budget_bytes.map_or("null".to_owned(), |n| n.to_string()),
         mesh_upload_payload_budget_bytes.map_or("null".to_owned(), |n| n.to_string()),
+        renderer_payload_budget_bytes.map_or("null".to_owned(), |n| n.to_string()),
         peak_rss.map_or("null".to_owned(), |n| n.to_string()),
         samples.last().unwrap()
     );

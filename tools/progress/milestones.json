@@ -791,11 +791,13 @@
           ]
         },
         {
-          "name": "Admit screen-target changes against consolidated renderer GPU payload budget",
+          "name": "Admit screen, mesh, and water growth against renderer GPU payload budget",
           "status": "partial",
           "paths": [
             "crates/gv-render-wgpu/src/forward.rs",
             "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/ENGINEERING_EXECUTION_QUEUE.md",
             "docs/FRAME_GRAPH.md",
             "docs/PRODUCTION_ROADMAP.md",
             "tools/progress/backlog.txt"

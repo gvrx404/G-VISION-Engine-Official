@@ -675,10 +675,6 @@ impl CachedMesh {
         Ok(Self { mesh, textures, gpu_texture_bytes, last_used: 0 })
     }
 
-    fn load(renderer: &ForwardRenderer, name: &str, bytes: &[u8]) -> Result<Self, GpuError> {
-        Self::upload(renderer, Self::decode(name, bytes, || false).map_err(GpuError::Frame)?)
-    }
-
     fn texture(&self, source: &Option<Arc<MaterialTexture>>) -> Option<MeshTexture> {
         source.as_ref().and_then(|s| self.textures.get(&(Arc::as_ptr(s) as usize))).cloned()
     }
@@ -691,9 +687,12 @@ fn estimate_mesh_upload_payload_bytes(mesh: &Mesh) -> usize {
         .len()
         .saturating_mul(bytes_per_vertex)
         .saturating_add(mesh.indices.len().saturating_mul(std::mem::size_of::<u32>()));
+    geometry_bytes.saturating_add(estimate_mesh_gpu_texture_payload_bytes(mesh))
+}
+
+fn estimate_mesh_gpu_texture_payload_bytes(mesh: &Mesh) -> usize {
     let mut textures = HashSet::new();
-    let texture_bytes = mesh
-        .sections
+    mesh.sections
         .iter()
         .flat_map(|section| {
             [
@@ -707,8 +706,14 @@ fn estimate_mesh_upload_payload_bytes(mesh: &Mesh) -> usize {
         .flatten()
         .filter(|texture| textures.insert(Arc::as_ptr(texture) as usize))
         .map(|texture| estimate_texture_resident_bytes(texture))
-        .fold(0usize, usize::saturating_add);
-    geometry_bytes.saturating_add(texture_bytes)
+        .fold(0usize, usize::saturating_add)
+}
+
+fn projected_cached_texture_bytes(current: usize, replaced: usize, incoming: usize) -> Result<usize, GpuError> {
+    current
+        .checked_sub(replaced)
+        .and_then(|retained| retained.checked_add(incoming))
+        .ok_or(GpuError::Frame("streamed mesh texture payload size overflow"))
 }
 
 fn estimate_texture_resident_bytes(texture: &MaterialTexture) -> usize {
@@ -841,6 +846,19 @@ pub fn build_partition_terrain_mesh(
 }
 
 impl PartitionScene {
+    fn admit_mesh_texture_upload(
+        &self,
+        renderer: &mut ForwardRenderer,
+        name: &str,
+        mesh: &Mesh,
+    ) -> Result<usize, GpuError> {
+        let replaced = self.cache.get(name).map_or(0, |cached| cached.gpu_texture_bytes);
+        let incoming = estimate_mesh_gpu_texture_payload_bytes(mesh);
+        let projected = projected_cached_texture_bytes(self.cached_mesh_gpu_texture_bytes, replaced, incoming)?;
+        renderer.set_external_gpu_payload_bytes(u64::try_from(projected).unwrap_or(u64::MAX))?;
+        Ok(self.cached_mesh_gpu_texture_bytes)
+    }
+
     fn retain_instance_scratch(&mut self, mut candidate: Vec<SceneInstance>) {
         let bytes = candidate.capacity().saturating_mul(std::mem::size_of::<SceneInstance>());
         let budget = self.instance_scratch_budget.unwrap_or(DEFAULT_INSTANCE_SCRATCH_BUDGET_BYTES);
@@ -1851,9 +1869,21 @@ impl PartitionScene {
                     break;
                 }
                 if let Some(mesh) = self.decoded_meshes.remove(&name) {
+                    let previous_external = self.admit_mesh_texture_upload(renderer, &name, &mesh)?;
                     mesh_upload_payload_bytes =
                         mesh_upload_payload_bytes.saturating_add(estimate_mesh_upload_payload_bytes(&mesh));
-                    self.insert_cached_mesh(name, CachedMesh::upload(renderer, mesh)?)?;
+                    match CachedMesh::upload(renderer, mesh) {
+                        Ok(cached) => {
+                            if let Err(error) = self.insert_cached_mesh(name, cached) {
+                                renderer.set_external_gpu_payload_bytes(previous_external as u64)?;
+                                return Err(error);
+                            }
+                        }
+                        Err(error) => {
+                            renderer.set_external_gpu_payload_bytes(previous_external as u64)?;
+                            return Err(error);
+                        }
+                    }
                     mesh_uploads += 1;
                 }
             }
@@ -1990,12 +2020,29 @@ impl PartitionScene {
                 }
                 continue;
             }
-            match CachedMesh::load(renderer, key, bytes) {
+            let decoded = match CachedMesh::decode(key, bytes, || false) {
+                Ok(mesh) => mesh,
+                Err(_) => {
+                    self.rejected
+                        .try_reserve(1)
+                        .map_err(|_| GpuError::Frame("unable to allocate rejected mesh set"))?;
+                    rejected.try_reserve(1).map_err(|_| GpuError::Frame("unable to allocate rejected mesh report"))?;
+                    self.rejected.insert(key.to_owned());
+                    rejected.push(key.to_owned());
+                    continue;
+                }
+            };
+            let previous_external = self.admit_mesh_texture_upload(renderer, key, &decoded)?;
+            match CachedMesh::upload(renderer, decoded) {
                 Ok(mesh) => {
-                    self.insert_cached_mesh(key.to_owned(), mesh)?;
+                    if let Err(error) = self.insert_cached_mesh(key.to_owned(), mesh) {
+                        renderer.set_external_gpu_payload_bytes(previous_external as u64)?;
+                        return Err(error);
+                    }
                     mesh_uploads += 1;
                 }
                 Err(_) => {
+                    renderer.set_external_gpu_payload_bytes(previous_external as u64)?;
                     self.rejected
                         .try_reserve(1)
                         .map_err(|_| GpuError::Frame("unable to allocate rejected mesh set"))?;
@@ -2361,6 +2408,7 @@ impl PartitionScene {
         if self.mesh_cache_budget.is_some() || self.mesh_cache_gpu_texture_budget.is_some() {
             self.trim_mesh_cache(self.mesh_cache_budget.unwrap_or(usize::MAX));
         }
+        renderer.set_external_gpu_payload_bytes(self.cached_mesh_gpu_texture_bytes as u64)?;
         Ok(SceneUpdate {
             rebuilt: true,
             full_upload,
@@ -2665,6 +2713,7 @@ impl PartitionScene {
     /// Release the batch and cached GPU textures before changing renderers.
     pub fn clear(&mut self, renderer: &mut ForwardRenderer) -> Result<(), GpuError> {
         renderer.upload_mesh(&[], &[])?;
+        renderer.set_external_gpu_payload_bytes(0)?;
         *self = Self::default();
         Ok(())
     }
@@ -2682,6 +2731,13 @@ mod tests {
         collections::BTreeMap,
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
+
+    #[test]
+    fn projected_streamed_texture_cache_bytes_replace_without_overflow() {
+        assert_eq!(projected_cached_texture_bytes(100, 30, 50).unwrap(), 120);
+        assert!(projected_cached_texture_bytes(20, 30, 1).is_err());
+        assert!(projected_cached_texture_bytes(usize::MAX, 0, 1).is_err());
+    }
 
     #[test]
     fn switching_streams_invalidates_asset_dependent_scene_state() {

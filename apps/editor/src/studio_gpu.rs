@@ -85,6 +85,10 @@ pub struct ViewportStats {
     pub virtual_material_cpu_memory_bytes: usize,
     /// Consolidated renderer owned GPU payload, excluding viewport and external scene textures.
     pub renderer_gpu_memory_bytes: Option<u64>,
+    /// Configured logical renderer payload cap; admission guards screen targets, renderer meshes, and water growth.
+    pub renderer_gpu_payload_budget_bytes: Option<u64>,
+    /// Remaining logical renderer payload headroom under the configured cap.
+    pub renderer_gpu_payload_budget_remaining_bytes: Option<u64>,
     /// Persistent frame and rendering-effect parameter buffers.
     pub renderer_parameter_buffer_bytes: u64,
     /// Consolidated retained renderer-owned CPU payload estimate.
@@ -259,6 +263,11 @@ impl GpuViewport {
         Ok(())
     }
 
+    /// Configure the renderer logical payload cap. Admission covers screen targets, renderer meshes, and water growth.
+    pub fn set_renderer_gpu_payload_budget(&mut self, budget: Option<u64>) -> Result<(), String> {
+        self.renderer.set_tracked_gpu_payload_budget(budget).map_err(|error| error.to_string())
+    }
+
     /// Estimate persistent screen targets for a preset without resizing the viewport.
     pub fn screen_attachment_memory_for_resolution(
         &self,
@@ -337,6 +346,12 @@ impl GpuViewport {
             virtual_material_memory_bytes: self.renderer.virtual_material_memory_bytes(),
             virtual_material_cpu_memory_bytes: self.renderer.virtual_material_cpu_memory_bytes(),
             renderer_gpu_memory_bytes: self.renderer.tracked_gpu_memory_bytes().ok(),
+            renderer_gpu_payload_budget_bytes: self.renderer.tracked_gpu_payload_budget(),
+            renderer_gpu_payload_budget_remaining_bytes: self
+                .renderer
+                .tracked_gpu_payload_budget_remaining()
+                .ok()
+                .flatten(),
             renderer_parameter_buffer_bytes: self.renderer.renderer_parameter_buffer_bytes(),
             renderer_cpu_memory_bytes: self.renderer.tracked_cpu_memory_bytes().ok(),
             bloom_cpu_memory_bytes: self.renderer.bloom_cpu_memory_bytes(),
@@ -769,6 +784,35 @@ mod tests {
         ))
         .unwrap();
         let mut viewport = GpuViewport::new(&state).unwrap();
+        let renderer_budget = 4 * 1024 * 1_048_576;
+        viewport.set_renderer_gpu_payload_budget(Some(renderer_budget)).unwrap();
+        let budget_stats = viewport.viewport_stats();
+        assert_eq!(budget_stats.renderer_gpu_payload_budget_bytes, Some(renderer_budget));
+        assert!(budget_stats.renderer_gpu_payload_budget_remaining_bytes.is_some());
+        let vertex = MeshVertex {
+            position: [0., 0., 0.],
+            normal: [0., 1., 0.],
+            material: [0.7, 0.7, 0.7, 0.],
+            uv: [0., 0.],
+            alpha: [1., 0.],
+            double_sided: 0,
+            emissive: [0.; 3],
+            pbr: [0., 1.],
+            uv_mr: [0.; 2],
+            uv_emissive: [0.; 2],
+            uv_normal: [0.; 2],
+            uv_occlusion: [0.; 2],
+            map_factors: [0.; 2],
+        };
+        viewport.upload_mesh(&[vertex; 3], &[0, 1, 2], &[]).unwrap();
+        let mesh_bytes_before_rejection = viewport.viewport_stats().mesh_buffer_bytes;
+        let exact_payload = viewport.viewport_stats().renderer_gpu_memory_bytes.unwrap();
+        viewport.set_renderer_gpu_payload_budget(Some(exact_payload)).unwrap();
+        let grown_vertices = vec![vertex; 300];
+        let grown_indices = (0..300).collect::<Vec<_>>();
+        assert!(viewport.upload_mesh(&grown_vertices, &grown_indices, &[]).is_err());
+        assert_eq!(viewport.viewport_stats().mesh_buffer_bytes, mesh_bytes_before_rejection);
+        viewport.set_renderer_gpu_payload_budget(None).unwrap();
         let eye = Vec3::new(4., 3., 6.);
         let view = Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y);
         let boxes = [BoxInstance {

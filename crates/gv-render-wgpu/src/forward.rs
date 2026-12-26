@@ -763,6 +763,35 @@ fn replace_payload_total(current: u64, replaced: u64, incoming: u64) -> Option<u
     current.checked_sub(replaced)?.checked_add(incoming)
 }
 
+fn check_payload_replacement_budget(
+    budget: Option<u64>,
+    current_total: u64,
+    replaced_bytes: u64,
+    next_bytes: u64,
+) -> Result<(), GpuError> {
+    let Some(budget) = budget else { return Ok(()) };
+    let next_total = replace_payload_total(current_total, replaced_bytes, next_bytes)
+        .ok_or(GpuError::Frame("renderer GPU payload size overflow"))?;
+    if next_total > budget {
+        return Err(GpuError::Frame("renderer GPU payload budget exceeded by resource growth"));
+    }
+    Ok(())
+}
+
+fn check_external_payload_budget(
+    budget: Option<u64>,
+    renderer_bytes: u64,
+    external_bytes: u64,
+) -> Result<(), GpuError> {
+    let Some(budget) = budget else { return Ok(()) };
+    let combined =
+        renderer_bytes.checked_add(external_bytes).ok_or(GpuError::Frame("renderer GPU payload size overflow"))?;
+    if combined > budget {
+        return Err(GpuError::Frame("renderer GPU payload budget exceeded by external resource growth"));
+    }
+    Ok(())
+}
+
 impl Attachments {
     fn new(
         device: &Device,
@@ -1591,6 +1620,7 @@ pub struct ForwardRenderer {
     targets: Attachments,
     attachment_budget: Option<u64>,
     tracked_gpu_payload_budget: Option<u64>,
+    tracked_external_gpu_payload_bytes: u64,
     water: std::collections::BTreeMap<usize, WaterDraw>,
     next_water_id: usize,
     water_scene: Option<Texture>,
@@ -1996,6 +2026,7 @@ impl ForwardRenderer {
             targets,
             attachment_budget: None,
             tracked_gpu_payload_budget: None,
+            tracked_external_gpu_payload_bytes: 0,
             water: Default::default(),
             next_water_id: 0,
             water_scene: None,
@@ -2017,12 +2048,15 @@ impl ForwardRenderer {
         {
             return Err(GpuError::Frame("invalid water settings"));
         }
+        let [width, height] = self.targets.size;
+        let mut effects = self.attachment_effects();
         if self.water_scene.is_none() {
-            let [width, height] = self.targets.size;
-            let mut effects = self.attachment_effects();
             effects.water_refraction = true;
             Self::check_attachment_budget(width, height, self.attachment_budget, effects)?;
-            self.check_tracked_gpu_payload_budget_for_attachments(width, height, effects)?;
+        }
+        if self.tracked_gpu_payload_budget.is_some() {
+            let water_payload = crate::water_surface::WaterRenderer::estimated_initial_gpu_payload_bytes(mesh)?;
+            self.check_tracked_gpu_payload_budget_for_attachments_with_extra(width, height, effects, water_payload)?;
         }
         let mut renderer = crate::water_surface::WaterRenderer::new(&self.gpu, mesh, HDR, DEPTH)?;
         let scene = self.water_scene.get_or_insert_with(|| water_snapshot(&self.gpu.device, self.targets.size));
@@ -2079,12 +2113,32 @@ impl ForwardRenderer {
     /// Update a manually submitted water mesh with a fixed vertex count.
     /// Its triangle footprint may grow or shrink as cells become wet or dry.
     pub fn update_water_mesh(&mut self, id: usize, mesh: &gv_terrain::water::WaterMesh) -> Result<(), GpuError> {
+        self.check_water_mesh_payload(id, mesh)?;
         let water = self.water.get_mut(&id).ok_or(GpuError::Frame("unknown water surface"))?;
+        water.renderer.update_mesh(&self.gpu, mesh)?;
+        water.scene_grid = None;
+        Ok(())
+    }
+
+    fn check_water_mesh_payload(&self, id: usize, mesh: &gv_terrain::water::WaterMesh) -> Result<(), GpuError> {
+        let water = self.water.get(&id).ok_or(GpuError::Frame("unknown water surface"))?;
         if water.grid.is_some() {
             return Err(GpuError::Frame("water body requires grid updates"));
         }
-        water.renderer.update_mesh(&self.gpu, mesh)?;
-        water.scene_grid = None;
+        if self.tracked_gpu_payload_budget.is_some() {
+            let current_total = self
+                .tracked_gpu_memory_bytes()?
+                .checked_add(self.tracked_external_gpu_payload_bytes)
+                .ok_or(GpuError::Frame("renderer GPU payload size overflow"))?;
+            let previous_bytes = water.renderer.geometry_buffer_bytes();
+            let projected_bytes = water.renderer.projected_geometry_buffer_bytes_for_update(mesh)?;
+            check_payload_replacement_budget(
+                self.tracked_gpu_payload_budget,
+                current_total,
+                previous_bytes,
+                projected_bytes,
+            )?;
+        }
         Ok(())
     }
 
@@ -2197,6 +2251,16 @@ impl ForwardRenderer {
         min_depth: f64,
     ) -> Result<crate::water_surface::WaterUploadStats, GpuError> {
         let revision = water.pending_mesh_revision(name);
+        let budget = self.tracked_gpu_payload_budget;
+        let current_total = if budget.is_some() {
+            Some(
+                self.tracked_gpu_memory_bytes()?
+                    .checked_add(self.tracked_external_gpu_payload_bytes)
+                    .ok_or(GpuError::Frame("renderer GPU payload size overflow"))?,
+            )
+        } else {
+            None
+        };
         let draw = self.water.get_mut(&id).ok_or(GpuError::Frame("unknown water surface"))?;
         if draw.grid.is_some() {
             return Err(GpuError::Frame("water body requires grid updates"));
@@ -2204,6 +2268,11 @@ impl ForwardRenderer {
         water
             .mesh_into(name, origin, min_depth, &mut draw.partition_mesh)
             .ok_or(GpuError::Frame("invalid partition water tile"))?;
+        if let Some(current_total) = current_total {
+            let previous_bytes = draw.renderer.geometry_buffer_bytes();
+            let projected_bytes = draw.renderer.projected_geometry_buffer_bytes_for_update(&draw.partition_mesh)?;
+            check_payload_replacement_budget(budget, current_total, previous_bytes, projected_bytes)?;
+        }
         let stats = draw.renderer.update_mesh_with_stats(&self.gpu, &draw.partition_mesh)?;
         draw.scene_grid = None;
         if let Some(revision) = revision {
@@ -2742,7 +2811,7 @@ impl ForwardRenderer {
     }
 
     /// Configured cap for the tracked renderer-owned GPU payload estimate.
-    /// The current implementation applies admission checks to screen-target changes.
+    /// Admission checks cover screen targets, mesh buffers, water-surface registration and retained water-index growth.
     pub fn tracked_gpu_payload_budget(&self) -> Option<u64> {
         self.tracked_gpu_payload_budget
     }
@@ -2750,15 +2819,48 @@ impl ForwardRenderer {
     /// Remaining tracked renderer-owned GPU payload headroom under the configured cap.
     pub fn tracked_gpu_payload_budget_remaining(&self) -> Result<Option<u64>, GpuError> {
         let Some(budget) = self.tracked_gpu_payload_budget else { return Ok(None) };
-        let used = self.tracked_gpu_memory_bytes()?;
+        let used = self.tracked_gpu_memory_bytes()?.saturating_add(self.tracked_external_gpu_payload_bytes);
         Ok(Some(budget.saturating_sub(used)))
     }
 
+    /// Admit an external renderer-associated payload such as streamed scene textures.
+    /// The caller owns and reports the external bytes; this check only combines
+    /// them with this renderer's tracked subtotal under the configured cap.
+    pub fn check_external_gpu_payload_bytes(&self, external_bytes: u64) -> Result<(), GpuError> {
+        if self.tracked_gpu_payload_budget.is_none() {
+            return Ok(());
+        }
+        let renderer_bytes = self.tracked_gpu_memory_bytes()?;
+        check_external_payload_budget(self.tracked_gpu_payload_budget, renderer_bytes, external_bytes)
+    }
+
+    /// Publish the current external payload that must participate in later renderer admission checks.
+    pub fn set_external_gpu_payload_bytes(&mut self, external_bytes: u64) -> Result<(), GpuError> {
+        check_external_payload_budget(
+            self.tracked_gpu_payload_budget,
+            self.tracked_gpu_memory_bytes()?,
+            external_bytes,
+        )?;
+        self.tracked_external_gpu_payload_bytes = external_bytes;
+        Ok(())
+    }
+
+    fn check_tracked_gpu_payload_replacement(&self, replaced_bytes: u64, next_bytes: u64) -> Result<(), GpuError> {
+        let total = self
+            .tracked_gpu_memory_bytes()?
+            .checked_add(self.tracked_external_gpu_payload_bytes)
+            .ok_or(GpuError::Frame("renderer GPU payload size overflow"))?;
+        check_payload_replacement_budget(self.tracked_gpu_payload_budget, total, replaced_bytes, next_bytes)
+    }
+
     /// Configure a renderer-wide logical GPU payload cap.
-    /// Screen-target replacement is admitted against this total; unrelated cache growth still uses its own budgets.
+    /// Screen-target, mesh-buffer, and water-surface growth are admitted against this total; unrelated cache growth still uses its own budgets.
     pub fn set_tracked_gpu_payload_budget(&mut self, budget: Option<u64>) -> Result<(), GpuError> {
         if let Some(limit) = budget {
-            let used = self.tracked_gpu_memory_bytes()?;
+            let used = self
+                .tracked_gpu_memory_bytes()?
+                .checked_add(self.tracked_external_gpu_payload_bytes)
+                .ok_or(GpuError::Frame("renderer GPU payload size overflow"))?;
             if used > limit {
                 return Err(GpuError::Frame("current renderer GPU payload exceeds requested budget"));
             }
@@ -2773,15 +2875,29 @@ impl ForwardRenderer {
         height: u32,
         effects: AttachmentEffects,
     ) -> Result<(), GpuError> {
+        self.check_tracked_gpu_payload_budget_for_attachments_with_extra(width, height, effects, 0)
+    }
+
+    fn check_tracked_gpu_payload_budget_for_attachments_with_extra(
+        &self,
+        width: u32,
+        height: u32,
+        effects: AttachmentEffects,
+        extra_bytes: u64,
+    ) -> Result<(), GpuError> {
         let Some(budget) = self.tracked_gpu_payload_budget else { return Ok(()) };
-        let total = self.tracked_gpu_memory_bytes()?;
+        let total = self
+            .tracked_gpu_memory_bytes()?
+            .checked_add(self.tracked_external_gpu_payload_bytes)
+            .ok_or(GpuError::Frame("renderer GPU payload size overflow"))?;
         let current_attachments = self.attachment_pool_bytes()?;
         let next_attachments =
             attachment_bytes(width, height, effects).ok_or(GpuError::Frame("attachment size overflow"))?;
         let next_total = replace_payload_total(total, current_attachments, next_attachments)
+            .and_then(|total| total.checked_add(extra_bytes))
             .ok_or(GpuError::Frame("renderer GPU payload size overflow"))?;
         if next_total > budget {
-            return Err(GpuError::Frame("renderer GPU payload budget exceeded by screen-target change"));
+            return Err(GpuError::Frame("renderer GPU payload budget exceeded by screen-target or water growth"));
         }
         Ok(())
     }
@@ -4214,6 +4330,12 @@ impl ForwardRenderer {
             return Err(GpuError::Frame("invalid mesh batch"));
         }
         self.validate_mesh_buffer_sizes(vertices.len(), indices.len())?;
+        if self.tracked_gpu_payload_budget.is_some() {
+            self.check_tracked_gpu_payload_replacement(
+                self.mesh_buffer_bytes(),
+                self.mesh_buffer_payload_for_counts(vertices.len(), indices.len())?,
+            )?;
+        }
         let count = indices.len() as u32;
         if draws.is_empty() {
             draws.push(MeshDraw {
@@ -4513,6 +4635,35 @@ impl ForwardRenderer {
             return Err(GpuError::Frame("mesh batch exceeds GPU buffer limits"));
         }
         Ok(())
+    }
+
+    fn mesh_buffer_payload_for_counts(&self, vertex_count: usize, index_count: usize) -> Result<u64, GpuError> {
+        let sizes = [
+            vertex_count.checked_mul(std::mem::size_of::<MeshVertex>()),
+            vertex_count.checked_mul(std::mem::size_of::<[f32; 3]>()),
+            index_count.checked_mul(std::mem::size_of::<u32>()),
+        ];
+        let max_buffer_size = self.gpu.device.limits().max_buffer_size;
+        let current = self
+            .mesh_buffers
+            .as_ref()
+            .map(|batch| [batch.vertices.size(), batch.previous_positions.size(), batch.indices.size()]);
+        sizes.into_iter().enumerate().try_fold(0u64, |total, (index, size)| {
+            let required = u64::try_from(size.ok_or(GpuError::Frame("mesh buffer size overflow"))?)
+                .map_err(|_| GpuError::Frame("mesh buffer size overflow"))?;
+            let retained_limit = required.saturating_mul(2).max(4);
+            let capacity = current
+                .and_then(|sizes| sizes.get(index).copied())
+                .filter(|&size| size >= required && size <= retained_limit)
+                .unwrap_or(
+                    required
+                        .max(4)
+                        .checked_next_power_of_two()
+                        .ok_or(GpuError::Frame("mesh buffer capacity overflow"))?
+                        .min(max_buffer_size),
+                );
+            total.checked_add(capacity).ok_or(GpuError::Frame("mesh buffer size overflow"))
+        })
     }
 
     /// Supply world-space positions from the previous rendered frame for a deforming mesh.
@@ -5743,6 +5894,14 @@ mod frustum_tests {
     }
 
     #[test]
+    fn external_payload_budget_combines_renderer_and_cache_bytes() {
+        assert!(check_external_payload_budget(Some(100), 70, 30).is_ok());
+        assert!(check_external_payload_budget(Some(100), 70, 31).is_err());
+        assert!(check_external_payload_budget(Some(u64::MAX), u64::MAX, 1).is_err());
+        assert!(check_external_payload_budget(None, u64::MAX, u64::MAX).is_ok());
+    }
+
+    #[test]
     #[ignore = "requires a GPU adapter"]
     fn resize_preserves_targets_on_same_size_or_budget_failure() {
         let mut renderer =
@@ -5768,12 +5927,15 @@ mod frustum_tests {
         let original = renderer.targets.hdr_texture.clone();
         assert!(renderer.set_tracked_gpu_payload_budget(Some(current - 1)).is_err());
         assert_eq!(renderer.tracked_gpu_payload_budget(), None);
-        renderer.set_tracked_gpu_payload_budget(Some(current)).unwrap();
+        renderer.set_tracked_gpu_payload_budget(Some(current + 16)).unwrap();
+        renderer.set_external_gpu_payload_bytes(16).unwrap();
         assert_eq!(renderer.tracked_gpu_payload_budget_remaining().unwrap(), Some(0));
+        assert!(renderer.set_external_gpu_payload_bytes(17).is_err());
         assert!(renderer.resize(128, 128).is_err());
         assert!(renderer.set_bloom(Some(BloomConfig::default())).is_err());
         assert_eq!(renderer.targets.hdr_texture, original);
         assert_eq!(renderer.targets.size, [64, 64]);
+        renderer.set_external_gpu_payload_bytes(0).unwrap();
         renderer.set_tracked_gpu_payload_budget(None).unwrap();
         renderer.resize(128, 128).unwrap();
     }
@@ -7165,6 +7327,16 @@ mod frustum_tests {
         };
         let first = renderer.add_water(&mesh, [1.; 4], 0.).unwrap();
         assert_eq!(renderer.water_surface_count(), 1);
+        assert_eq!(
+            crate::water_surface::WaterRenderer::estimated_initial_gpu_payload_bytes(&mesh).unwrap(),
+            renderer.water[&first].renderer.geometry_buffer_bytes()
+                + renderer.water[&first].renderer.parameter_buffer_bytes()
+        );
+        let exact_budget = renderer.tracked_gpu_memory_bytes().unwrap();
+        renderer.set_tracked_gpu_payload_budget(Some(exact_budget)).unwrap();
+        assert!(renderer.add_water(&mesh, [1.; 4], 0.).is_err());
+        assert_eq!(renderer.water_surface_count(), 1);
+        renderer.set_tracked_gpu_payload_budget(None).unwrap();
         let second = renderer.add_water(&mesh, [1.; 4], 0.).unwrap();
         assert_eq!(renderer.water_surface_count(), 2);
         renderer.remove_water(first).unwrap();
@@ -7179,6 +7351,19 @@ mod frustum_tests {
         assert_eq!(renderer.water_surface_count(), 1);
         assert!(third > second);
         assert!(renderer.water_surface(second).is_none());
+        let water_bytes = renderer.water_geometry_buffer_bytes();
+        let exact_budget = renderer.tracked_gpu_memory_bytes().unwrap();
+        renderer.set_tracked_gpu_payload_budget(Some(exact_budget)).unwrap();
+        let expanded = gv_terrain::water::WaterMesh {
+            positions: mesh.positions.clone(),
+            normals: mesh.normals.clone(),
+            indices: (0..300).map(|index| [0, 2, 1][index % 3]).collect(),
+        };
+        assert!(renderer.update_water_mesh(third, &expanded).is_err());
+        assert_eq!(renderer.water_geometry_buffer_bytes(), water_bytes);
+        renderer.set_tracked_gpu_payload_budget(None).unwrap();
+        renderer.update_water_mesh(third, &expanded).unwrap();
+        assert!(renderer.water_geometry_buffer_bytes() > water_bytes);
         renderer.remove_water(third).unwrap();
         assert!(renderer.water_scene.is_none());
     }

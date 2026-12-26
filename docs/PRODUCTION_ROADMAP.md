@@ -838,7 +838,7 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Device loss recovery
 - [ ] Swapchain recreation
 - [ ] GPU timestamp queries (Studio opaque-to-tonemap) (in progress)
-- [ ] GPU memory budgeting (renderer payload cap guards screen-target changes) (in progress)
+- [~] GPU memory budgeting (renderer payload cap guards screen-target changes, mesh-buffer replacement, water registration, index growth, and streamed mesh texture cache growth; remaining renderer cache paths need admission coverage)
 - [ ] Resource lifetime tracking
 - [ ] Transient resource aliasing
 - [ ] Upload ring buffers

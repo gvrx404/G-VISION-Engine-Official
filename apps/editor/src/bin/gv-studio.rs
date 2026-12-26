@@ -227,6 +227,63 @@ impl ScreenAttachmentBudget {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum RendererPayloadBudget {
+    Unlimited,
+    MiB512,
+    MiB1024,
+    MiB2048,
+    MiB4096,
+}
+
+impl RendererPayloadBudget {
+    const ALL: [Self; 5] = [Self::Unlimited, Self::MiB512, Self::MiB1024, Self::MiB2048, Self::MiB4096];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Unlimited => "Unlimited",
+            Self::MiB512 => "512 MiB",
+            Self::MiB1024 => "1024 MiB",
+            Self::MiB2048 => "2048 MiB",
+            Self::MiB4096 => "4096 MiB",
+        }
+    }
+
+    fn bytes(self) -> Option<u64> {
+        match self {
+            Self::Unlimited => None,
+            Self::MiB512 => Some(512 * 1_048_576),
+            Self::MiB1024 => Some(1024 * 1_048_576),
+            Self::MiB2048 => Some(2048 * 1_048_576),
+            Self::MiB4096 => Some(4096 * 1_048_576),
+        }
+    }
+
+    fn preferences_path() -> Option<std::path::PathBuf> {
+        std::env::var_os("APPDATA")
+            .map(|dir| std::path::PathBuf::from(dir).join("G-VISION").join("studio-renderer-payload-budget.txt"))
+    }
+
+    fn load() -> Self {
+        let mib = Self::preferences_path()
+            .and_then(|path| read_editor_preference(&path))
+            .and_then(|value| value.trim().parse::<u64>().ok());
+        match mib {
+            Some(512) => Self::MiB512,
+            Some(1024) => Self::MiB1024,
+            Some(2048) => Self::MiB2048,
+            Some(4096) => Self::MiB4096,
+            _ => Self::Unlimited,
+        }
+    }
+
+    fn save(self) -> std::io::Result<()> {
+        let path = Self::preferences_path().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        std::fs::write(path, self.bytes().map_or(0, |bytes| bytes / 1_048_576).to_string())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct StudioQuality(gv_render_wgpu::RenderQuality);
 
 impl StudioQuality {
@@ -506,6 +563,7 @@ struct Studio {
     render_resolution: RenderResolution,
     render_quality: StudioQuality,
     screen_attachment_budget: ScreenAttachmentBudget,
+    renderer_payload_budget: RendererPayloadBudget,
     gpu: Option<studio_gpu::GpuViewport>,
     gpu_state: Option<egui_wgpu::RenderState>,
     gpu_failed: bool,
@@ -828,6 +886,20 @@ impl Studio {
         self.screen_attachment_budget = budget;
         self.status = match budget.save() {
             Ok(()) => format!("Screen attachment budget set to {}", budget.label()),
+            Err(error) => format!("Budget applied, preferences could not be saved: {error}"),
+        };
+    }
+
+    fn apply_renderer_payload_budget(&mut self, budget: RendererPayloadBudget) {
+        if let Some(gpu) = &mut self.gpu {
+            if let Err(error) = gpu.set_renderer_gpu_payload_budget(budget.bytes()) {
+                self.status = format!("Renderer payload budget was not applied: {error}");
+                return;
+            }
+        }
+        self.renderer_payload_budget = budget;
+        self.status = match budget.save() {
+            Ok(()) => format!("Renderer payload budget set to {}", budget.label()),
             Err(error) => format!("Budget applied, preferences could not be saved: {error}"),
         };
     }
@@ -2156,6 +2228,14 @@ impl eframe::App for Studio {
                         }
                     }
                     ui.small("Caps HDR, depth, and enabled post-effect targets only.");
+                    ui.separator();
+                    ui.label("Tracked renderer payload budget");
+                    for preset in RendererPayloadBudget::ALL {
+                        if ui.selectable_label(self.renderer_payload_budget == preset, preset.label()).clicked() {
+                            self.apply_renderer_payload_budget(preset);
+                        }
+                    }
+                    ui.small("Logical payload estimate. Admission covers screen targets, renderer meshes, water growth, and streamed mesh textures; other resource growth is not covered by this cap.");
                     ui.label("Render quality");
                     for preset in StudioQuality::ALL {
                         if ui.selectable_label(self.render_quality == preset, preset.label()).clicked() {
@@ -2623,6 +2703,15 @@ impl eframe::App for Studio {
                             .saturating_add(viewport.mesh_texture_bytes as u64)
                             .saturating_add(viewport.renderer_gpu_memory_bytes.unwrap_or(0));
                         ui.label(format!("Tracked GPU subtotal: {:.1} MiB", tracked_gpu_bytes as f64 / 1_048_576.));
+                        if let Some(budget) = viewport.renderer_gpu_payload_budget_bytes {
+                            let remaining = viewport.renderer_gpu_payload_budget_remaining_bytes.unwrap_or(0);
+                            ui.label(format!(
+                                "Renderer payload budget: {:.0} MiB ({:.1} MiB remaining)",
+                                budget as f64 / 1_048_576.,
+                                remaining as f64 / 1_048_576.
+                            ));
+                            ui.small("Renderer subtotal excludes streamed-cache bytes; remaining headroom includes tracked streamed mesh textures. Other resource growth is not covered by this cap.");
+                        }
                         ui.small(format!(
                             "Box visibility and sprite buffers: {:.2} MiB",
                             viewport.visibility_buffer_bytes as f64 / 1_048_576.
@@ -3279,6 +3368,11 @@ impl eframe::App for Studio {
                             self.screen_attachment_budget = ScreenAttachmentBudget::Unlimited;
                             let _ = self.screen_attachment_budget.save();
                         }
+                        if let Err(error) = gpu.set_renderer_gpu_payload_budget(self.renderer_payload_budget.bytes()) {
+                            self.status = format!("Saved renderer payload budget was not applied: {error}");
+                            self.renderer_payload_budget = RendererPayloadBudget::Unlimited;
+                            let _ = self.renderer_payload_budget.save();
+                        }
                         self.gpu = Some(gpu);
                     }
                     Err(error) => {
@@ -3620,6 +3714,7 @@ fn main() -> eframe::Result {
         render_resolution: RenderResolution::load(),
         render_quality: StudioQuality::load(),
         screen_attachment_budget: ScreenAttachmentBudget::load(),
+        renderer_payload_budget: RendererPayloadBudget::load(),
         gpu: None,
         gpu_state: None,
         gpu_failed: false,
@@ -3731,6 +3826,18 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renderer_payload_budget_presets_have_stable_labels_and_bytes() {
+        assert_eq!(
+            RendererPayloadBudget::ALL.map(RendererPayloadBudget::label),
+            ["Unlimited", "512 MiB", "1024 MiB", "2048 MiB", "4096 MiB",]
+        );
+        assert_eq!(
+            RendererPayloadBudget::ALL.map(RendererPayloadBudget::bytes),
+            [None, Some(512 << 20), Some(1024 << 20), Some(2048 << 20), Some(4096 << 20)]
+        );
+    }
 
     #[test]
     fn studio_requests_only_adapter_supported_optional_timestamp_queries() {

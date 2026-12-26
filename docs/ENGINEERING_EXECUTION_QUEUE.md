@@ -14,7 +14,7 @@ This queue selects the next high-value slices from the full [production roadmap]
 
 **Dependencies:** capability diagnostics; existing timestamp query methods in `GpuContext` and `ForwardRenderer`.
 
-**State:** The opaque-to-tonemap interval is pushed and its CI, COWT and progress workflows passed. Separate Studio water-pass display is implemented locally and has passed local builds/tests; the renderer's water-query benchmark passes, but a Studio scene with water has not yet been exercised. The extension is awaiting the next grouped push.
+**State:** Opaque-to-tonemap and separate Studio water-pass timing are pushed in `b2fb7d6a`. COWT and progress workflows passed; CI is still running. Local Studio GPU coverage remains a no-water scene, while the renderer water-query benchmark passes; a Studio scene with water has not yet been exercised.
 
 **Deliverable:** An opt-in Studio profiling control and GPU interval display, with explicit unavailable state when the adapter or device does not support timestamp queries. Keep CPU submission time separate from GPU execution time.
 
@@ -22,13 +22,13 @@ This queue selects the next high-value slices from the full [production roadmap]
 
 ## 3. Add renderer-wide GPU budget admission
 
-**State:** First admission slice implemented locally. The API checks the consolidated renderer-owned estimate when resizing or rebuilding screen targets; streamed caches and other resources still use separate category limits. Studio controls and admission on the remaining allocation paths are still outstanding.
+**State:** Studio persists a logical payload cap and reports headroom after renderer and streamed mesh texture payloads. `ForwardRenderer` checks screen-target changes, projected mesh-buffer capacity, water-surface registration, water index growth, and streamed mesh texture cache growth before allocation. External texture bytes stay registered with the renderer so later renderer allocations include them in admission. The cache retains its independent eviction budget. Other renderer caches remain outside the combined admission path or use their own category limits. Next, connect remaining cache growth paths and add end-to-end preservation coverage.
 
 **Dependencies:** consolidated renderer, attachment, water, environment, material and streamed-texture accounting.
 
 **Deliverable:** A documented logical-payload budget with overflow-safe admission and rollback for controlled renderer allocations. Preserve category budgets where they protect separate caches; show the combined tracked estimate and remaining budget in Studio.
 
-**Evidence:** pure exact-fit, underflow and overflow replacement-math tests; GPU-backed rejection and target-preservation coverage; workspace clippy and renderer/Studio tests; state clearly that logical payload is not driver-reported VRAM usage.
+**Evidence:** pure exact-fit, underflow and overflow replacement-math tests, including combined renderer/cache admission and projected cache replacement; GPU-backed over-budget mesh rejection with old-buffer preservation, water-surface registration rejection, water index-growth rejection, and target-preservation coverage; full workspace tests and workspace clippy pass; the docs and Studio UI state that logical payload is not driver-reported VRAM usage.
 
 ## 4. Complete open-world streaming stress evidence
 
@@ -36,7 +36,9 @@ This queue selects the next high-value slices from the full [production roadmap]
 
 **Deliverable:** A paced, repeatable large-world workload that measures residency, upload/decode pressure, terrain and mesh-cache behavior, memory ceilings and frame-time percentiles across camera traversal.
 
-**Evidence:** deterministic workload parameters, raw machine-readable results, rerun comparison, and a documented limitation list before using the results as production claims.
+**State:** Four sequential release runs are captured for the default workload, a 512-byte mesh-cache plus all-screen-effects case, four mesh variants with bounded background decode/upload staging, and all screen effects with a 32 MiB renderer payload cap. The cap-enabled run completed and reported 24,262,328 peak renderer GPU payload bytes under the cap. The workload remains a fixed synthetic 16-instance test, so this does not close production-scale stress evidence.
+
+**Evidence:** [`integrated-world-stress-rtx3050-20261226.json`](../benchmarks/results/integrated-world-stress-rtx3050-20261226.json) stores machine-readable outputs, commands, configuration, and limitations. The fifth run exercised a 32 MiB payload cap while streaming the material-texture cache: 64 cache bytes were admitted alongside 22,165,220 renderer bytes (22,165,284 combined peak), with 0.99 ms wall p95 on this run. A separate run with a cap one byte below the combined renderer/cache peak rejected the renderer mesh growth. The earlier default run reports 1.105 ms and 22,165,284 tracked GPU bytes; constrained all-effects reports 1.309 ms and 24,262,328 bytes; bounded background decode reports 1.025 ms and 22,165,476 bytes; all-effects with cap reports 1.638 ms and 24,262,328 renderer bytes. These single-machine timings are workload observations, not performance claims. The current 80-frame camera route crosses a small fixed partition; next increase region count and route length, capture repeated runs per configuration, and add water geometry coverage.
 
 ## 5. Define device-loss and resource recreation behavior
 

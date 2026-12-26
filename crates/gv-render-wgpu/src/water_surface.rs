@@ -259,6 +259,31 @@ fn refraction_binding(device: &Device, layout: &BindGroupLayout, inputs: WaterIn
 }
 
 impl WaterRenderer {
+    /// Estimate a new water surface's retained logical GPU payload before allocation.
+    pub fn estimated_initial_gpu_payload_bytes(mesh: &WaterMesh) -> Result<u64, GpuError> {
+        if mesh.positions.is_empty()
+            || mesh.positions.len() != mesh.normals.len()
+            || mesh.positions.iter().flatten().any(|value| !value.is_finite())
+            || mesh.normals.iter().any(|normal| !glam::Vec3::from_array(*normal).is_normalized())
+            || !mesh.indices.len().is_multiple_of(3)
+            || mesh.indices.iter().any(|&index| index as usize >= mesh.positions.len())
+        {
+            return Err(GpuError::Frame("invalid water geometry"));
+        }
+        let vertices =
+            u64::try_from(mesh.positions.len()).map_err(|_| GpuError::Frame("water vertex count overflow"))?;
+        let indices =
+            u64::try_from(mesh.indices.len().max(1)).map_err(|_| GpuError::Frame("water index count overflow"))?;
+        let geometry = vertices
+            .checked_mul(std::mem::size_of::<Vertex>() as u64)
+            .and_then(|bytes| bytes.checked_mul(2))
+            .and_then(|bytes| bytes.checked_add(vertices.checked_mul(std::mem::size_of::<[f32; 2]>() as u64)?))
+            .and_then(|bytes| bytes.checked_add(indices.checked_mul(std::mem::size_of::<u32>() as u64)?))
+            .ok_or(GpuError::Frame("water GPU payload size overflow"))?;
+        let parameters = std::mem::size_of::<View>() as u64 + 16 + 16 + 80 + 8;
+        geometry.checked_add(parameters).ok_or(GpuError::Frame("water GPU payload size overflow"))
+    }
+
     pub fn new(
         gpu: &GpuContext,
         mesh: &WaterMesh,
@@ -619,6 +644,23 @@ impl WaterRenderer {
             .saturating_add(self.previous_vertices.size())
             .saturating_add(self.shoreline.size())
             .saturating_add(self.indices.size())
+    }
+
+    /// Project retained geometry bytes after an index-footprint update.
+    /// Water vertex count is fixed for updates; the index buffer only grows.
+    pub fn projected_geometry_buffer_bytes_for_update(&self, mesh: &WaterMesh) -> Result<u64, GpuError> {
+        if mesh.positions.len() != self.vertex_count || mesh.normals.len() != self.vertex_count {
+            return Err(GpuError::Frame("water topology changed"));
+        }
+        let index_bytes = u64::try_from(std::mem::size_of_val(mesh.indices.as_slice()))
+            .map_err(|_| GpuError::Frame("water index buffer size overflow"))?;
+        let retained_index_bytes = self.indices.size().max(index_bytes);
+        Ok(self
+            .vertices
+            .size()
+            .saturating_add(self.previous_vertices.size())
+            .saturating_add(self.shoreline.size())
+            .saturating_add(retained_index_bytes))
     }
 
     /// Persistent uniform buffers and the 1x1 color/depth fallback texels per surface.
