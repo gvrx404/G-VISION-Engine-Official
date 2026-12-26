@@ -1493,6 +1493,29 @@
             "docs/FRAME_GRAPH.md"
           ],
           "evidencePresent": true
+        },
+        {
+          "name": "Prevent GPU payload totals from wrapping on aggregation",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/lib.rs",
+            "crates/gv-render-wgpu/src/instanced_mesh.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "docs/FRAME_GRAPH.md"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Admit screen-target changes against consolidated renderer GPU payload budget",
+          "status": "partial",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "docs/FRAME_GRAPH.md",
+            "docs/PRODUCTION_ROADMAP.md",
+            "tools/progress/backlog.txt"
+          ],
+          "evidencePresent": true
         }
       ]
     },
@@ -3280,16 +3303,16 @@
     }
   ],
   "roadmap": {
-    "total": 1549,
-    "done": 452,
-    "partial": 86,
+    "total": 1551,
+    "done": 453,
+    "partial": 88,
     "productionTotal": 1265,
     "areas": [
       {
         "name": "Rendering",
         "total": 225,
         "done": 60,
-        "partial": 14,
+        "partial": 15,
         "groups": 7
       },
       {
@@ -3404,6 +3427,11 @@
   },
   "commits": [
     {
+      "hash": "b2fb7d6",
+      "subject": "Extend GPU timing and payload budget checks",
+      "date": "2026-12-26T17:21:55+05:30"
+    },
+    {
       "hash": "02a7659",
       "subject": "Expose GPU capabilities and Studio timing",
       "date": "2026-12-26T16:22:11+05:30"
@@ -3437,11 +3465,6 @@
       "hash": "474d723",
       "subject": "Harden asset and scene staging",
       "date": "2026-12-26T05:13:52+05:30"
-    },
-    {
-      "hash": "d9010fe",
-      "subject": "Add cooked mesh residency controls",
-      "date": "2026-12-26T04:12:45+05:30"
     }
   ],
   "groups": [
@@ -3466,8 +3489,8 @@
           "status": "partial"
         },
         {
-          "name": "GPU memory budgeting",
-          "status": "planned"
+          "name": "GPU memory budgeting (renderer payload cap guards screen-target changes)",
+          "status": "partial"
         },
         {
           "name": "Resource lifetime tracking",
@@ -8790,5 +8813,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "02a7659"
+  "head": "b2fb7d6"
 }

@@ -4,7 +4,7 @@
 <text x="972" y="72" fill="#ffffff" font-size="34" font-weight="700" text-anchor="end">29.2%</text>
 <rect x="28" y="90" width="944" height="8" rx="4" fill="#292929"/>
 <rect x="28" y="90" width="275.6" height="8" rx="4" fill="#30c96b"/>
-<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">452/1549 complete · 86 partial · 1011 planned</text>
+<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">453/1551 complete · 88 partial · 1010 planned</text>
 <text x="28" y="164" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Prototype milestones</text>
 <circle cx="720" cy="159" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="730" y="164" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Done</text>
@@ -69,7 +69,7 @@
 <text x="58" y="971" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Asset records</text>
 <rect x="348" y="182" width="304" height="6912" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="362" y="205" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Rendering</text>
-<text x="362" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">55/58 complete</text>
+<text x="362" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">56/60 complete</text>
 <circle cx="366" cy="251" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="378" y="255" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Forward renderer</text>
 <circle cx="366" cy="279" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
@@ -249,6 +249,13 @@
 <text x="378" y="2827" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Capture asynchronous GPU</text>
 <text x="378" y="2843" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">opaque-to-tonemap timing in</text>
 <text x="378" y="2859" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Studio</text>
+<circle cx="366" cy="2883" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="2887" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Prevent GPU payload totals</text>
+<text x="378" y="2903" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">from wrapping on aggregation</text>
+<circle cx="366" cy="2927" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
+<text x="378" y="2931" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Admit screen-target changes</text>
+<text x="378" y="2947" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">against consolidated renderer</text>
+<text x="378" y="2963" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">GPU payload budget</text>
 <rect x="668" y="182" width="304" height="6912" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="682" y="205" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Simulation</text>
 <text x="682" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">148/155 complete</text>
@@ -1524,5 +1531,5 @@
 <circle cx="366" cy="11771" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="378" y="11775" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Procedural terrain detail</text>
 <text x="378" y="11791" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">texture in World View</text>
-<text x="28" y="11850" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision 02a7659 · Repository milestones</text>
+<text x="28" y="11850" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision b2fb7d6 · Repository milestones</text>
 </g></svg>
