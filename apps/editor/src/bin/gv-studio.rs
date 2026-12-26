@@ -451,7 +451,7 @@ struct Object {
     material: [f32; 4],
     pbr_override: Option<[f32; 2]>,
     dynamic_body: bool,
-    script: gv_core::visual_script::Script,
+    script: studio_script::Program,
     camera: Option<PlayCamera>,
 }
 
@@ -502,7 +502,7 @@ const HISTORY_MAX_BYTES: usize = 64 * 1024 * 1024;
 fn history_bytes(scene: &Vec<Object>) -> usize {
     scene.iter().fold(scene.capacity().saturating_mul(std::mem::size_of::<Object>()), |bytes, object| {
         bytes
-            .saturating_add(std::mem::size_of_val(object.script.links()))
+            .saturating_add(object.script.history_bytes())
             .saturating_add(object.name.capacity())
             .saturating_add(object.mesh.as_ref().map_or(0, String::capacity))
     })
@@ -1668,11 +1668,14 @@ fn encode_scene(objects: &[Object]) -> String {
 
 fn encode_scene_document(objects: &[Object], sun: SunSettings, point: PointSettings, spot: SpotSettings) -> String {
     use std::fmt::Write as _;
-    let scripted = objects.iter().any(|object| object.camera.is_some() || !object.script.links().is_empty());
+    let graphs = objects.iter().any(|object| matches!(object.script, studio_script::Program::Graph(_)));
+    let scripted = graphs || objects.iter().any(|object| object.camera.is_some() || !object.script.links().is_empty());
     let conditional = objects.iter().any(|object| {
         object.script.links().iter().any(|link| !matches!(link.condition, gv_core::visual_script::Condition::Always))
     });
-    let version = if conditional {
+    let version = if graphs {
+        "GVSC21"
+    } else if conditional {
         "GVSC20"
     } else if scripted {
         "GVSC19"
@@ -1834,7 +1837,9 @@ fn load_scene_at(path: &std::path::Path) -> std::io::Result<SceneDocument> {
 fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
     let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     let (version, objects, has_point, has_spot) = if let Some(objects) = data
-        .strip_prefix("GVSC20\n")
+        .strip_prefix("GVSC21\n")
+        .or_else(|| data.strip_prefix("GVSC21\r\n"))
+        .or_else(|| data.strip_prefix("GVSC20\n"))
         .or_else(|| data.strip_prefix("GVSC20\r\n"))
         .or_else(|| data.strip_prefix("GVSC19\n"))
         .or_else(|| data.strip_prefix("GVSC19\r\n"))
@@ -1854,7 +1859,9 @@ fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
         .or_else(|| data.strip_prefix("GVSC12\r\n"))
     {
         (
-            if data.starts_with("GVSC20") {
+            if data.starts_with("GVSC21") {
+                "GVSC21"
+            } else if data.starts_with("GVSC20") {
                 "GVSC20"
             } else if data.starts_with("GVSC19") {
                 "GVSC19"
@@ -1883,7 +1890,7 @@ fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
     };
     let (settings, objects) = objects.split_once('\n').ok_or_else(invalid)?;
     let expected = match data.lines().next() {
-        Some("GVSC20" | "GVSC19" | "GVSC18" | "GVSC17") => 9,
+        Some("GVSC21" | "GVSC20" | "GVSC19" | "GVSC18" | "GVSC17") => 9,
         Some("GVSC16") => 8,
         Some("GVSC15") => 7,
         Some("GVSC14") => 6,
@@ -2030,7 +2037,8 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
     let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     let mut lines = data.lines();
     let version = lines.next();
-    let scripted = matches!(version, Some("GVSC19" | "GVSC20"));
+    let graphs = version == Some("GVSC21");
+    let scripted = graphs || matches!(version, Some("GVSC19" | "GVSC20"));
     let version = if scripted { Some("GVSC18") } else { version };
     if !matches!(
         version,
@@ -2051,7 +2059,11 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
             let (line, camera) = line.rsplit_once('\t').ok_or_else(invalid)?;
             let camera = if camera == "-" { None } else { Some(PlayCamera::decode(camera).ok_or_else(invalid)?) };
             let (line, script) = line.rsplit_once('\t').ok_or_else(invalid)?;
-            (line, studio_script::decode(script).ok_or_else(invalid)?, camera)
+            let script = studio_script::decode(script).ok_or_else(invalid)?;
+            if !graphs && matches!(script, studio_script::Program::Graph(_)) {
+                return Err(invalid());
+            }
+            (line, script, camera)
         } else {
             (line, Default::default(), None)
         };
@@ -3163,7 +3175,7 @@ impl eframe::App for Studio {
                         }
                     });
                 });
-                let count = self.objects[self.selected].script.links().len();
+                let count = self.objects[self.selected].script.len();
                 if ui.button(format!("Visual scripting ({count})")).clicked() {
                     self.script_open = true;
                 }

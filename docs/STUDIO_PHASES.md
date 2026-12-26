@@ -7,7 +7,17 @@
 3. On the default physics backend, add **Apply impulse**, choose **Interact pressed**, and leave the Y impulse at 5. An impulse requires a dynamic primitive. Incompatible connections block Play and identify the object.
 4. Save, reopen the project and press **Play**. Tap the project's Interact key with the viewport active. Inspect the per-connection counts, then **Pause**, **Step** and **Stop**. Stop restores authored materials, poses and the editing view.
 
-The first scripting editor supports up to 16 ordered connections per object. A connection can run unconditionally or use an **Emission >** / **Emission <** threshold. Guards read the object's emission value at the point the ordered connection executes, so an earlier action can change the result of a later guard in that same event. Conditional scripts save as GVSC20; older scene versions and unconditional GVSC19 scripts remain readable. Every simulation tick runs start on the first tick only, then any pending Interact press, contact events queued by the previous physics step, then fixed-update actions. Contact is delivered to both objects in each reported pair and consumed once by the next script tick. Repeated key events are ignored. Presses before the next tick coalesce. Later writes to the same property win. The simulation runs at 128 Hz. Scripts are read-only during Play. General typed pins, graph variables, arbitrary control flow and breakpoints remain open.
+The first scripting editor supports up to 16 ordered connections per object. A connection can run unconditionally or use an **Emission >** / **Emission <** threshold. Guards read the object's emission value at the point the ordered connection executes, so an earlier action can change the result of a later guard in that same event. Conditional scripts save as GVSC20; older scene versions and unconditional GVSC19 scripts remain readable. Every simulation tick runs start on the first tick only, then any pending Interact press, contact events queued by the previous physics step, then fixed-update actions. Contact is delivered to both objects in each reported pair and consumed once by the next script tick. Repeated key events are ignored. Presses before the next tick coalesce. Later writes to the same property win. The simulation runs at 128 Hz. Scripts are read-only during Play. Use **Edit graph** to branch or store state across events.
+
+## Build and inspect a toggle
+
+1. Select an object with no script and open **Visual scripting → Edit graph → Use Interact toggle**. The example starts with a Boolean variable named V0. It changes the object's emission between 1 and 0 on successive Interact presses.
+2. Choose **Apply graph**, then save and reopen the scene. Only applied edits are saved. **Cancel** drops the draft. Applying a graph converts that object's simple links to graph nodes. Undo restores the previous script.
+3. Enter Play with the viewport focused. Tap Interact twice. Watch V0, the True or False result and the run counts in the scripting window. Pause and Step preserve the values. Stop discards them and the next Play starts from the authored defaults.
+
+Each object supports up to 16 nodes and 16 variables. To build your own graph, add a Boolean or a Number, then add **Branch**, **Set variable** and **Action** nodes. Set the event for each node. The first node for an event is its entry. Connect **Next**, **True** and **False** to later nodes of the same event or choose **End**. Node and variable numbers start at zero. **Emission** reads the current value, including changes earlier in the same event. Comparisons require matching types. Only numbers support ordering.
+
+The editor shows the invalid node number and disables Apply until the wiring is valid. Deleting a node disconnects incoming edges. Reconnect any unreachable nodes or delete them. To clear the script, remove every node and variable and apply the empty draft.
 
 ## Follow an object in Play
 
@@ -15,7 +25,7 @@ Select an object in the Inspector and click **Follow in Play**. Studio uses the 
 
 The perspective camera follows translation and keeps its own orientation. During Play the GPU viewport hides the grid, selection tint and gizmos. Stop returns to the editing view. The projected fallback uses approximate bounds and skips faces crossing the near plane.
 
-GVSC19 adds two tab-separated fields per object for the script and optional camera. GVSC20 keeps those fields and stores emission-threshold conditions in script data. A dash represents an empty field. Saving a scene without scripts or a play camera still writes GVSC18. Older Studio builds cannot load GVSC19 or GVSC20. Keep a separate copy before opening a project in multiple versions.
+GVSC19 adds two tab-separated fields per object for the script and optional camera. GVSC20 keeps those fields and stores emission-threshold conditions in script data. A dash represents an empty field. Saving a scene without scripts or a play camera still writes GVSC18. A scene with a graph uses GVSC21. It can also contain simple links on other objects. Older builds cannot open newer scene versions. Keep a separate copy before opening a project in multiple versions.
 
 ## Project input action
 
@@ -44,7 +54,7 @@ In **Visual scripting**, connect **On contact** to a typed action. The default b
 ## Implemented
 
 - Studio shell, scene outliner and numeric transform inspector.
-- Scene save/load through GVSC20 with persistent object IDs, lighting and exposure settings, mesh material overrides, rigid-body roles, conditional visual scripts and a follow camera. Older scene versions remain readable.
+- Scene save/load through GVSC21 with persistent object IDs, lighting and exposure settings, mesh material overrides, rigid-body roles, conditional visual scripts and a follow camera. Older scene versions remain readable.
 - Play/Stop with native Jolt boxes and static mesh colliders.
 - Authored static or dynamic primitive rigid bodies persist in GVSC18 scenes. The default Play path uses box collision and the native path uses Jolt.
 - Play, Pause, Resume, Step and Stop operate on the simulation clock. Stop restores authored objects, selection and the editor camera from the start of the session.

@@ -1,88 +1,75 @@
 use super::Object;
 use eframe::egui::{self, Color32, ComboBox, Context, DragValue, Ui};
 use glam::Vec3;
+use gv_core::visual_script::graph::{Graph, Instance, Op, Step};
 use gv_core::visual_script::{Action, Condition, Effect, Event, Link, Script, MAX_ACTIONS};
-use std::fmt::Write;
 use std::time::Duration;
 
-pub fn encode(script: &Script, data: &mut String) {
-    if script.links().is_empty() {
-        data.push('-');
-    }
-    for (i, link) in script.links().iter().enumerate() {
-        if i > 0 {
-            data.push(';');
-        }
-        data.push_str(match link.event {
-            Event::Start => "start,",
-            Event::SpacePressed => "space,",
-            Event::Contact => "contact,",
-            Event::FixedUpdate => "fixed,",
-        });
-        match link.condition {
-            Condition::Always => {}
-            Condition::EmissionAbove(value) => write!(data, "gt,{value},").expect("writing to a String"),
-            Condition::EmissionBelow(value) => write!(data, "lt,{value},").expect("writing to a String"),
-        }
-        match link.action {
-            Action::Tint([r, g, b]) => write!(data, "tint,{r},{g},{b}"),
-            Action::Emission(v) => write!(data, "emit,{v}"),
-            Action::Pulse { hz } => write!(data, "pulse,{hz}"),
-            Action::Impulse([x, y, z]) => write!(data, "impulse,{x},{y},{z}"),
-        }
-        .expect("writing to a String");
+#[path = "studio_script/codec.rs"]
+mod codec;
+#[path = "studio_script/graph_ui.rs"]
+mod graph_ui;
+pub use codec::{decode, encode};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Program {
+    Links(Script),
+    Graph(Graph),
+}
+
+impl Default for Program {
+    fn default() -> Self {
+        Self::Links(Script::default())
     }
 }
 
-pub fn decode(text: &str) -> Option<Script> {
-    if text == "-" {
-        return Some(Script::default());
-    }
-    let mut links = Vec::new();
-    for encoded in text.split(';') {
-        if links.len() == MAX_ACTIONS {
-            return None;
+impl Program {
+    pub fn links(&self) -> &[Link] {
+        match self {
+            Self::Links(script) => script.links(),
+            Self::Graph(_) => &[],
         }
-        let mut fields = encoded.split(',');
-        let event = match fields.next()? {
-            "start" => Event::Start,
-            "space" => Event::SpacePressed,
-            "contact" => Event::Contact,
-            "fixed" => Event::FixedUpdate,
-            _ => return None,
-        };
-        let mut kind = fields.next()?;
-        let condition = match kind {
-            "gt" => {
-                let threshold = next_value(&mut fields)?;
-                kind = fields.next()?;
-                Condition::EmissionAbove(threshold)
-            }
-            "lt" => {
-                let threshold = next_value(&mut fields)?;
-                kind = fields.next()?;
-                Condition::EmissionBelow(threshold)
-            }
-            _ => Condition::Always,
-        };
-        let action = match kind {
-            "tint" => Action::Tint([next_value(&mut fields)?, next_value(&mut fields)?, next_value(&mut fields)?]),
-            "emit" => Action::Emission(next_value(&mut fields)?),
-            "pulse" => Action::Pulse { hz: next_value(&mut fields)? },
-            "impulse" => {
-                Action::Impulse([next_value(&mut fields)?, next_value(&mut fields)?, next_value(&mut fields)?])
-            }
-            _ => return None,
-        };
-        if fields.next().is_some() {
-            return None;
-        }
-        links.push(Link { event, condition, action });
     }
-    Script::compile(&links)
+
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Links(script) => script.links().len(),
+            Self::Graph(graph) => graph.nodes().len(),
+        }
+    }
+
+    pub fn history_bytes(&self) -> usize {
+        match self {
+            Self::Links(script) => std::mem::size_of_val(script.links()),
+            Self::Graph(graph) => std::mem::size_of_val(graph.nodes()) + std::mem::size_of_val(graph.defaults()),
+        }
+    }
+
+    fn uses_contact(&self) -> bool {
+        match self {
+            Self::Links(s) => s.links().iter().any(|l| l.event == Event::Contact),
+            Self::Graph(g) => g.nodes().iter().any(|n| n.event == Event::Contact),
+        }
+    }
+
+    fn uses_impulse(&self) -> bool {
+        match self {
+            Self::Links(s) => s.links().iter().any(|l| matches!(l.action, Action::Impulse(_))),
+            Self::Graph(g) => g.nodes().iter().any(|n| matches!(n.op, Op::Act { action: Action::Impulse(_), .. })),
+        }
+    }
+
+    fn graph(&self) -> Graph {
+        match self {
+            Self::Links(script) => Graph::from_script(script),
+            Self::Graph(graph) => graph.clone(),
+        }
+    }
 }
 
 struct Target {
+    state: Instance,
+    branches: [Option<bool>; MAX_ACTIONS],
     index: usize,
     hits: [u64; MAX_ACTIONS],
 }
@@ -101,7 +88,7 @@ fn impulse_supported(object: &Object) -> bool {
 }
 
 fn conflict(object: &Object) -> bool {
-    !impulse_supported(object) && object.script.links().iter().any(|link| matches!(link.action, Action::Impulse(_)))
+    !impulse_supported(object) && object.script.uses_impulse()
 }
 
 pub fn is_action_press(event: &egui::Event, binding: egui::Key) -> bool {
@@ -113,10 +100,6 @@ const IMPULSE_HINT: &str = "Apply impulse needs a dynamic primitive in the defau
 const CONTACT_HINT: &str =
     "Contact events need the default box physics backend; native contact callbacks are not integrated yet.";
 
-fn next_value(fields: &mut std::str::Split<'_, char>) -> Option<f32> {
-    fields.next()?.parse().ok()
-}
-
 impl Playback {
     pub fn prepare(objects: &[Object]) -> Result<Self, String> {
         let mut playback = Self::default();
@@ -124,11 +107,16 @@ impl Playback {
             if conflict(object) {
                 return Err(format!("{} · {IMPULSE_HINT}", object.name));
             }
-            if cfg!(feature = "native") && object.script.links().iter().any(|link| link.event == Event::Contact) {
+            if cfg!(feature = "native") && object.script.uses_contact() {
                 return Err(format!("{} · {CONTACT_HINT}", object.name));
             }
-            if !object.script.links().is_empty() {
-                playback.targets.push(Target { index, hits: [0; MAX_ACTIONS] });
+            if object.script.len() > 0 {
+                playback.targets.push(Target {
+                    index,
+                    hits: [0; MAX_ACTIONS],
+                    state: object.script.graph().start(),
+                    branches: [None; MAX_ACTIONS],
+                });
             }
         }
         Ok(playback)
@@ -180,17 +168,23 @@ impl Playback {
             .into_iter()
             .flatten()
             {
-                for (index, effect) in object.script.dispatch_ordered(event, self.elapsed, object.material[3]) {
-                    match effect {
-                        Effect::Tint(rgb) => object.material[..3].copy_from_slice(&rgb),
-                        Effect::Emission(value) => object.material[3] = value,
-                        Effect::Impulse(value) => {
+                let result = target.state.dispatch_while(event, self.elapsed, object.material[3], |index, step| {
+                    match step {
+                        Step::Set => {}
+                        Step::Branch(taken) => target.branches[index] = Some(taken),
+                        Step::Effect(Effect::Tint(rgb)) => object.material[..3].copy_from_slice(&rgb),
+                        Step::Effect(Effect::Emission(value)) => object.material[3] = value,
+                        Step::Effect(Effect::Impulse(value)) => {
                             if !impulse(target.index, Vec3::from_array(value)) {
                                 return false;
                             }
                         }
                     }
                     target.hits[index] = target.hits[index].saturating_add(1);
+                    true
+                });
+                if result != Ok(true) {
+                    return false;
                 }
             }
         }
@@ -330,8 +324,6 @@ pub fn editor(ctx: &Context, open: &mut bool, object: &mut Object, runtime: Opti
         let trace = runtime.and_then(|(play, index)| play.targets.iter().find(|target| target.index == index));
         if let Some((play, _)) = runtime {
             ui.label(format!("Play · tick {} · stop to edit", play.ticks));
-        } else {
-            ui.label("Choose an event and an action. Connections run top to bottom for each event.");
         }
         if !impulse_supported(object) {
             ui.colored_label(
@@ -339,10 +331,16 @@ pub fn editor(ctx: &Context, open: &mut bool, object: &mut Object, runtime: Opti
                 IMPULSE_HINT,
             );
         }
-        if cfg!(feature = "native") && object.script.links().iter().any(|link| link.event == Event::Contact) {
+        if cfg!(feature = "native") && object.script.uses_contact() {
             ui.colored_label(Color32::YELLOW, CONTACT_HINT);
         }
         ui.separator();
+        if graph_ui::show(ui, object, runtime.is_some(), trace) {
+            return;
+        }
+        if runtime.is_none() {
+            ui.label("Choose an event and an action. Connections run top to bottom for each event.");
+        }
         let mut links = object.script.links().to_vec();
         let mut remove = None;
         let mut swap = None;
@@ -385,7 +383,7 @@ pub fn editor(ctx: &Context, open: &mut bool, object: &mut Object, runtime: Opti
         }
         if runtime.is_none() && links != object.script.links() {
             if let Some(script) = Script::compile(&links) {
-                object.script = script;
+                object.script = Program::Links(script);
             }
         }
     });
@@ -557,6 +555,141 @@ mod tests {
         assert!(!is_action_press(&key_event(egui::Key::E, true, egui::Modifiers::NONE), egui::Key::E));
         assert!(!is_action_press(&key_event(egui::Key::Space, false, egui::Modifiers::NONE), egui::Key::E));
         assert!(!is_action_press(&key_event(egui::Key::E, false, egui::Modifiers::SHIFT), egui::Key::E));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn graph_draft_reports_invalid_edges_and_keeps_authoring_transactional() {
+        let ctx = Context::default();
+        let mut object = super::super::starter_scene_objects().pop().unwrap();
+        let original = object.clone();
+        click(&ctx, &mut object, "Edit graph", None);
+        click(&ctx, &mut object, "+ Branch", None);
+        click(&ctx, &mut object, "+ Action", None);
+        let output = frame(&ctx, &mut object, vec![], None);
+        find(&output, "node 1: unreachable from the event entry");
+        output.drop_without_applying_deltas();
+        click(&ctx, &mut object, "Apply graph", None);
+        assert_eq!(object, original);
+        click(&ctx, &mut object, "Cancel", None);
+        assert_eq!(object, original);
+        click(&ctx, &mut object, "Edit graph", None);
+        click(&ctx, &mut object, "Use Interact toggle", None);
+        click(&ctx, &mut object, "Apply graph", None);
+        assert_eq!(object.script.len(), 5);
+        let mut play = Playback::prepare(std::slice::from_ref(&object)).unwrap();
+        for (expected, choice) in [(1., "False"), (0., "True")] {
+            play.queue_space();
+            assert!(play.tick(std::slice::from_mut(&mut object), Duration::ZERO, |_, _| false));
+            assert_eq!(object.material[3], expected);
+            frame(&ctx, &mut object, vec![], Some(&play)).drop_without_applying_deltas();
+            let output = frame(&ctx, &mut object, vec![], Some(&play));
+            find(&output, choice);
+            find(&output, if expected > 0. { "V0 = true" } else { "V0 = false" });
+            output.drop_without_applying_deltas();
+        }
+        assert_eq!(play.targets[0].hits[..5], [2, 1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn graph_codec_rejects_malformed_or_unbounded_programs() {
+        for invalid in [
+            "graph:|",
+            "graph:true|start,set,1,false,-",
+            "graph:NaN|start,set,0,1,-",
+            "graph:true|start,set,0,1,-",
+            "graph:|start,act,0,emit,1",
+            "graph:|start,if,1,lt,0,-,2",
+            "graph:|start,act,-,emit,1,extra",
+            "graph:|start,act,-,emit,1;",
+            "graph:|space,if,true,gt,false,-,-",
+            "graph:0|start,set,0,emission,-,extra",
+            "graph:|space,act,1,emit,1;start,act,-,emit,0",
+        ] {
+            assert!(decode(invalid).is_none(), "{invalid}");
+        }
+        let excess = ["true"; 17].join(",");
+        assert!(decode(&format!("graph:{excess}|start,act,-,emit,1")).is_none());
+        for text in [
+            "graph:0.1,true|start,set,0,emission,1;start,if,v0,lt,0.4,2,-;start,act,-,gt,0.2,tint,0,1,0",
+            "graph:|fixed,act,-,pulse,2;space,act,-,impulse,0,1,0;contact,act,-,lt,0.1,emit,0.2",
+            "graph:1,0|start,set,1,v0,1;start,if,v1,gt,0.5,-,-",
+        ] {
+            let mut encoded = String::new();
+            encode(&decode(text).unwrap(), &mut encoded);
+            assert_eq!(encoded, text);
+        }
+    }
+
+    #[test]
+    fn graph_impulses_cannot_bypass_body_validation() {
+        let mut object = super::super::starter_scene_objects().pop().unwrap();
+        object.dynamic_body = false;
+        object.script = decode("graph:|space,act,-,impulse,0,1,0").unwrap();
+        assert!(matches!(Playback::prepare(&[object]), Err(e) if e.contains(IMPULSE_HINT)));
+    }
+
+    #[cfg(not(feature = "native"))]
+    #[test]
+    fn gvsc21_reopens_graph_with_legacy_sibling_and_resets_each_play() {
+        use super::super::{
+            decode_scene_document, encode_scene_document, initial_studio, save_scene_at, starter_scene_objects,
+            studio_project,
+        };
+        let mut studio = initial_studio();
+        studio.objects = starter_scene_objects();
+        studio.objects[0].script = decode("start,gt,0.2,emit,0.5").unwrap();
+        studio.saved_scene = Some(studio.scene_document());
+        let before = studio.objects.clone();
+        let root = std::env::temp_dir().join(format!("gv-graph-{}", uuid::Uuid::new_v4()));
+        let old = encode_scene_document(&before, studio.sun, studio.point, studio.spot);
+        studio_project::create(&root, &old).unwrap();
+        studio.project = Some(studio_project::open(&root).unwrap());
+        let ctx = Context::default();
+        for label in ["Edit graph", "Use Interact toggle", "Apply graph"] {
+            click(&ctx, &mut studio.objects[1], label, None);
+        }
+        studio.record_edit(before.clone(), false);
+        assert!(studio.scene_is_dirty());
+        assert!(studio.restore_edit(false));
+        assert_eq!(studio.objects, before);
+        assert!(studio.restore_edit(true));
+        let authored = studio.objects.clone();
+        let path = studio.project_scene_path();
+        save_scene_at(&authored, studio.sun, studio.point, studio.spot, &path).unwrap();
+        let data = std::fs::read_to_string(&path).unwrap();
+        assert!(data.starts_with("GVSC21\n"));
+        assert_eq!(decode_scene_document(&data.replace('\n', "\r\n")).unwrap().objects, authored);
+        assert!(decode_scene_document(&data.replacen("GVSC21", "GVSC20", 1)).is_err());
+        assert!(std::fs::read_dir(path.parent().unwrap()).unwrap().flatten().any(|f| {
+            f.file_name().to_string_lossy().contains(".pre-migration-")
+                && std::fs::read_to_string(f.path()).unwrap() == old
+        }));
+        let mut reopened = initial_studio();
+        reopened.project = Some(studio_project::open(&root).unwrap());
+        reopened.load_scene_from(&path);
+        assert_eq!(reopened.objects, authored);
+        for _ in 0..2 {
+            reopened.toggle_play();
+            assert!(reopened.playing);
+            reopened.scripts.queue_space();
+            reopened.advance_play(1. / 128.);
+            assert_eq!(reopened.objects[1].material[3], 1.);
+            reopened.paused = true;
+            reopened.scripts.queue_space();
+            reopened.advance_play(0.02);
+            assert_eq!(reopened.objects[1].material[3], 1.);
+            reopened.step_requested = true;
+            reopened.advance_play(0.02);
+            assert_eq!(reopened.objects[1].material[3], 0.);
+            reopened.scripts.queue_space();
+            reopened.step_requested = true;
+            reopened.advance_play(0.02);
+            assert_eq!(reopened.objects[1].material[3], 1.);
+            reopened.toggle_play();
+            assert_eq!(reopened.objects, authored);
+            assert!(!reopened.scene_is_dirty());
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 }

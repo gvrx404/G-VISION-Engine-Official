@@ -11,7 +11,7 @@ fn emit(event: Event, value: f32, next: Option<usize>) -> Node {
     node(event, Op::Act { condition: Condition::Always, action: Action::Emission(value), next })
 }
 
-fn run(instance: &mut Instance<'_>, event: Event, emission: f32) -> Vec<(usize, Effect)> {
+fn run(instance: &mut Instance, event: Event, emission: f32) -> Vec<(usize, Effect)> {
     let mut output = Vec::new();
     instance.dispatch(event, Duration::ZERO, emission, |i, effect| output.push((i, effect))).unwrap();
     output
@@ -179,4 +179,35 @@ fn legacy_adapter_matches_ordered_effects_and_indices() {
             }
         }
     }
+}
+
+#[test]
+fn trace_stops_at_failed_effect_and_never_runs_later_assignments() {
+    let mut state = Graph::compile(
+        &[Bool(false)],
+        &[
+            node(
+                Start,
+                Op::Branch {
+                    left: Variable(0),
+                    compare: Comparison::Equal,
+                    right: Literal(Bool(true)),
+                    yes: None,
+                    no: Some(1),
+                },
+            ),
+            emit(Start, 1., Some(2)),
+            node(Start, Op::Set { slot: 0, value: Literal(Bool(true)), next: None }),
+        ],
+    )
+    .unwrap()
+    .start();
+    let mut trace = Vec::new();
+    let result = state.dispatch_while(Start, Duration::ZERO, 0., |i, step| {
+        trace.push((i, step));
+        i != 1
+    });
+    assert_eq!(result, Ok(false));
+    assert_eq!(trace, [(0, Step::Branch(false)), (1, Step::Effect(Effect::Emission(1.)))]);
+    assert_eq!(state.variables(), &[Bool(false)]);
 }
