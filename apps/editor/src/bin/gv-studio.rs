@@ -1669,7 +1669,16 @@ fn encode_scene(objects: &[Object]) -> String {
 fn encode_scene_document(objects: &[Object], sun: SunSettings, point: PointSettings, spot: SpotSettings) -> String {
     use std::fmt::Write as _;
     let scripted = objects.iter().any(|object| object.camera.is_some() || !object.script.links().is_empty());
-    let version = if scripted { "GVSC19" } else { "GVSC18" };
+    let conditional = objects.iter().any(|object| {
+        object.script.links().iter().any(|link| !matches!(link.condition, gv_core::visual_script::Condition::Always))
+    });
+    let version = if conditional {
+        "GVSC20"
+    } else if scripted {
+        "GVSC19"
+    } else {
+        "GVSC18"
+    };
     let mut data = format!(
         "{version}\nSUN {} {} {} {} {} {} {} {}\nPOINT {} {} {} {} {} {} {} {} {}\nSPOT {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
         sun.azimuth,
@@ -1753,13 +1762,28 @@ fn save_scene_at(
     spot: SpotSettings,
     path: &std::path::Path,
 ) -> std::io::Result<()> {
-    use std::io::Write;
+    use std::io::{Read, Write};
     let data = encode_scene_document(objects, sun, point, spot);
     if data.len() as u64 > MAX_SCENE_BYTES {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Scene exceeds the 1 MB load limit"));
     }
     // Keep the previous file intact if the document cannot be loaded.
     decode_scene_document(&data)?;
+    if path.exists() {
+        let mut previous = Vec::new();
+        std::fs::File::open(path)?.take(MAX_SCENE_BYTES + 1).read_to_end(&mut previous)?;
+        if previous.len() as u64 <= MAX_SCENE_BYTES {
+            if let Ok(previous_text) = std::str::from_utf8(&previous) {
+                let old_version = scene_format_version(previous_text);
+                let new_version = scene_format_version(&data);
+                if old_version.zip(new_version).is_some_and(|(old, new)| old < new)
+                    && decode_scene_document(previous_text).is_ok()
+                {
+                    write_migration_backup(path, &previous)?;
+                }
+            }
+        }
+    }
     let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
     let result = (|| {
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
@@ -1770,6 +1794,27 @@ fn save_scene_at(
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
+fn scene_format_version(data: &str) -> Option<u32> {
+    data.lines().next()?.strip_prefix("GVSC")?.parse().ok()
+}
+
+fn write_migration_backup(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    let mut name = path.file_name().ok_or(std::io::ErrorKind::InvalidInput)?.to_os_string();
+    name.push(format!(".pre-migration-{}.bak", uuid::Uuid::new_v4()));
+    let backup = path.with_file_name(name);
+    let result = (|| {
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&backup)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(backup.clone())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&backup);
     }
     result
 }
@@ -1789,7 +1834,9 @@ fn load_scene_at(path: &std::path::Path) -> std::io::Result<SceneDocument> {
 fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
     let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     let (version, objects, has_point, has_spot) = if let Some(objects) = data
-        .strip_prefix("GVSC19\n")
+        .strip_prefix("GVSC20\n")
+        .or_else(|| data.strip_prefix("GVSC20\r\n"))
+        .or_else(|| data.strip_prefix("GVSC19\n"))
         .or_else(|| data.strip_prefix("GVSC19\r\n"))
         .or_else(|| data.strip_prefix("GVSC18\n"))
         .or_else(|| data.strip_prefix("GVSC18\r\n"))
@@ -1807,7 +1854,9 @@ fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
         .or_else(|| data.strip_prefix("GVSC12\r\n"))
     {
         (
-            if data.starts_with("GVSC19") {
+            if data.starts_with("GVSC20") {
+                "GVSC20"
+            } else if data.starts_with("GVSC19") {
                 "GVSC19"
             } else if data.starts_with("GVSC18") {
                 "GVSC18"
@@ -1834,7 +1883,7 @@ fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
     };
     let (settings, objects) = objects.split_once('\n').ok_or_else(invalid)?;
     let expected = match data.lines().next() {
-        Some("GVSC19" | "GVSC18" | "GVSC17") => 9,
+        Some("GVSC20" | "GVSC19" | "GVSC18" | "GVSC17") => 9,
         Some("GVSC16") => 8,
         Some("GVSC15") => 7,
         Some("GVSC14") => 6,
@@ -1981,7 +2030,7 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
     let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     let mut lines = data.lines();
     let version = lines.next();
-    let scripted = version == Some("GVSC19");
+    let scripted = matches!(version, Some("GVSC19" | "GVSC20"));
     let version = if scripted { Some("GVSC18") } else { version };
     if !matches!(
         version,
@@ -3374,14 +3423,12 @@ impl eframe::App for Studio {
                                     Some(studio_terrain::TerrainBrush::new(None, gv_editor::Cell::default()));
                             }
                         });
-                        if ui.button("Validate scene mesh references").clicked() {
-                            let mut issues = self.asset_index.missing_mesh_references(&self.objects);
-                            issues.extend(self.asset_index.invalid_gltf_dependencies());
-                            self.asset_validation = Some(issues);
+                        if ui.button("Preflight referenced assets").clicked() {
+                            self.asset_validation = Some(self.asset_index.export_asset_preflight(&self.objects));
                         }
                         if let Some(missing_meshes) = &self.asset_validation {
                             if missing_meshes.is_empty() {
-                                ui.colored_label(Color32::from_rgb(75, 205, 125), "Scene mesh references: valid");
+                                ui.colored_label(Color32::from_rgb(75, 205, 125), "Referenced mesh assets: valid");
                             } else {
                                 let shown = missing_meshes.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
                                 ui.colored_label(
@@ -4699,6 +4746,32 @@ mod tests {
     }
 
     #[test]
+    fn saving_a_legacy_scene_creates_one_synced_pre_migration_backup() {
+        let dir = std::env::temp_dir().join(format!("gv-scene-migration-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("scene.gvscene");
+        let legacy = "GVSC1\n0 1 0 1 1 1\n";
+        std::fs::write(&path, legacy).unwrap();
+        let objects = [object(Vec3::ZERO, None)];
+        save_scene_at(&objects, SunSettings::default(), PointSettings::default(), SpotSettings::default(), &path)
+            .unwrap();
+
+        let backups = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|entry| entry.file_name().is_some_and(|name| name.to_string_lossy().contains(".pre-migration-")))
+            .collect::<Vec<_>>();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(std::fs::read_to_string(&backups[0]).unwrap(), legacy);
+        assert!(std::fs::read_to_string(&path).unwrap().starts_with("GVSC18\n"));
+        save_scene_at(&objects, SunSettings::default(), PointSettings::default(), SpotSettings::default(), &path)
+            .unwrap();
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn scene_lights_round_trip_and_legacy_default() {
         let mut objects = vec![object(Vec3::X, None)];
         objects[0].pbr_override = Some([0.8, 0.2]);
@@ -4755,6 +4828,27 @@ mod tests {
         assert_eq!(previous_scene.objects[0].pbr_override, Some([0.8, 0.2]));
         let legacy = format!("GVSC9\nSUN -65 22.5 2.25\n{}", encode_scene(&objects).strip_prefix("GVSC8\n").unwrap());
         assert_eq!(decode_scene_document(&legacy).unwrap().objects[0].pbr_override, None);
+    }
+
+    #[test]
+    fn conditional_script_scene_round_trips_and_legacy_script_version_stays_readable() {
+        let mut objects = vec![object(Vec3::X, None)];
+        objects[0].script = studio_script::decode("start,emit,0.8;start,gt,0.5,tint,1,0,0").unwrap();
+        let encoded =
+            encode_scene_document(&objects, SunSettings::default(), PointSettings::default(), SpotSettings::default());
+        assert!(encoded.starts_with("GVSC20\n"));
+        assert_eq!(decode_scene_document(&encoded).unwrap().objects, objects);
+
+        let mut legacy_objects = vec![object(Vec3::X, None)];
+        legacy_objects[0].script = studio_script::decode("start,emit,0.4").unwrap();
+        let legacy = encode_scene_document(
+            &legacy_objects,
+            SunSettings::default(),
+            PointSettings::default(),
+            SpotSettings::default(),
+        );
+        assert!(legacy.starts_with("GVSC19\n"));
+        assert_eq!(decode_scene_document(&legacy).unwrap().objects, legacy_objects);
     }
 
     #[test]

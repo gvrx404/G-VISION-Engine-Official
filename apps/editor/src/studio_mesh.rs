@@ -1165,21 +1165,39 @@ impl AssetIndex {
         missing.into_iter().collect()
     }
 
-    /// Report unresolved external resources and malformed dependency URIs in
-    /// imported JSON glTF assets. Binary GLB and embedded data URIs need no sidecar.
-    pub fn invalid_gltf_dependencies(&self) -> Vec<String> {
-        let mut issues = std::collections::BTreeSet::new();
-        for entry in self.meshes().into_iter().filter(|entry| entry.name.ends_with(".gltf")) {
-            match gv_assets::gltf_file::gltf_dependencies(&entry.path) {
-                Ok(paths) => {
-                    for path in paths.into_iter().filter(|path| !path.is_file()) {
-                        let dependency = path.file_name().and_then(|name| name.to_str()).unwrap_or("unknown file");
-                        issues.insert(format!("{} → missing {dependency}", entry.name));
-                    }
-                }
+    /// Validate every unique mesh referenced by a scene, including decoding
+    /// JSON glTF sidecars and checking mesh data before an export is started.
+    pub fn export_asset_preflight(&self, objects: &[Object]) -> Vec<String> {
+        let mut issues = self.missing_mesh_references(objects).into_iter().collect::<std::collections::BTreeSet<_>>();
+        let available: HashMap<&str, &AssetEntry> =
+            self.meshes().into_iter().map(|entry| (entry.name.as_str(), entry)).collect();
+        let referenced =
+            objects.iter().filter_map(|object| object.mesh.as_deref()).collect::<std::collections::BTreeSet<_>>();
+        for name in referenced {
+            let Some(entry) = available.get(name) else { continue };
+            let path = match entry.path.canonicalize() {
+                Ok(path) => path,
                 Err(error) => {
-                    issues.insert(format!("{} → invalid dependency: {error}", entry.name));
+                    issues.insert(format!("{name} → {error}"));
+                    continue;
                 }
+            };
+            if let Some(project) = &self.project_root {
+                let root = match project.canonicalize() {
+                    Ok(root) => root,
+                    Err(error) => {
+                        issues.insert(format!("{name} → project root: {error}"));
+                        continue;
+                    }
+                };
+                if !path.starts_with(root) {
+                    issues.insert(format!("{name} → asset resolves outside the project"));
+                    continue;
+                }
+            }
+            let validation = read_asset_source(&path).and_then(|bytes| decode_mesh(&entry.name, &bytes).map(|_| ()));
+            if let Err(error) = validation {
+                issues.insert(format!("{name} → {error}"));
             }
         }
         issues.into_iter().collect()
@@ -1245,7 +1263,61 @@ mod collision_tests {
     }
 
     #[test]
-    fn asset_validation_reports_missing_and_unsafe_gltf_dependencies() {
+    fn export_asset_preflight_decodes_only_referenced_project_assets() {
+        let workspace = std::env::temp_dir().join(format!("gv-export-preflight-{}", uuid::Uuid::new_v4()));
+        let directory = workspace.join("Project");
+        std::fs::create_dir_all(&directory).unwrap();
+        let valid_path = directory.join("valid.obj");
+        let invalid_path = directory.join("invalid.obj");
+        let unused_path = directory.join("unused.obj");
+        let outside_path = workspace.join("outside.obj");
+        std::fs::write(&valid_path, b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+        std::fs::write(&invalid_path, b"not a mesh").unwrap();
+        std::fs::write(&unused_path, b"not a mesh either").unwrap();
+        std::fs::write(&outside_path, b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+        let mut registry = gv_assets::AssetServer::default();
+        let entries = [
+            (&valid_path, "valid.obj"),
+            (&invalid_path, "invalid.obj"),
+            (&unused_path, "unused.obj"),
+            (&outside_path, "escape.obj"),
+        ]
+        .into_iter()
+        .map(|(path, name)| AssetEntry {
+            id: registry.register(path),
+            name: name.into(),
+            kind: AssetKind::Mesh,
+            path: path.clone(),
+            size: std::fs::metadata(path).unwrap().len(),
+            modified: None,
+        })
+        .collect();
+        let index = AssetIndex {
+            project_root: Some(directory.clone()),
+            entries,
+            registry,
+            registry_error: None,
+            registry_baseline: None,
+            last_poll: std::time::Instant::now(),
+            dependencies: HashMap::new(),
+            directory_stamps: [None; 2],
+        };
+        let objects = vec![
+            object(Some("valid.obj")),
+            object(Some("invalid.obj")),
+            object(Some("missing.obj")),
+            object(Some("escape.obj")),
+        ];
+        let issues = index.export_asset_preflight(&objects);
+        assert_eq!(issues.len(), 3);
+        assert!(issues.iter().any(|issue| issue == "missing.obj"));
+        assert!(issues.iter().any(|issue| issue.starts_with("invalid.obj →")));
+        assert!(issues.iter().any(|issue| issue == "escape.obj → asset resolves outside the project"));
+        std::fs::remove_dir_all(workspace).unwrap();
+    }
+
+    #[test]
+    fn export_preflight_reports_missing_and_unsafe_gltf_dependencies() {
         let directory = std::env::temp_dir().join(format!("gv-asset-validation-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("mesh.gltf");
@@ -1269,11 +1341,12 @@ mod collision_tests {
             dependencies: HashMap::new(),
             directory_stamps: [None; 2],
         };
-        assert_eq!(index.invalid_gltf_dependencies(), ["mesh.gltf → missing mesh.bin"]);
+        let objects = [object(Some("mesh.gltf"))];
+        assert!(index.export_asset_preflight(&objects)[0].contains("mesh.bin"));
 
         std::fs::write(&path, br#"{"asset":{"version":"2.0"},"buffers":[{"uri":"../escape.bin","byteLength":4}]}"#)
             .unwrap();
-        assert!(index.invalid_gltf_dependencies()[0].contains("invalid dependency"));
+        assert!(index.export_asset_preflight(&objects)[0].contains("Unsupported glTF resource path"));
         std::fs::remove_dir_all(directory).unwrap();
     }
 

@@ -7,7 +7,7 @@
 3. On the default physics backend, add **Apply impulse**, choose **Interact pressed**, and leave the Y impulse at 5. An impulse requires a dynamic primitive. Incompatible connections block Play and identify the object.
 4. Save, reopen the project and press **Play**. Tap the project's Interact key with the viewport active. Inspect the per-connection counts, then **Pause**, **Step** and **Stop**. Stop restores authored materials, poses and the editing view.
 
-The first scripting editor supports up to 16 ordered connections per object. Every simulation tick runs start on the first tick only, then any pending Interact press, contact events queued by the previous physics step, then fixed-update actions. Contact is delivered to both objects in each reported pair and consumed once by the next script tick. Repeated key events are ignored. Presses before the next tick coalesce. Later writes to the same property win. The simulation runs at 128 Hz. Scripts are read-only during Play. Variables, branching and breakpoints remain open.
+The first scripting editor supports up to 16 ordered connections per object. A connection can run unconditionally or use an **Emission >** / **Emission <** threshold. Guards read the object's emission value at the point the ordered connection executes, so an earlier action can change the result of a later guard in that same event. Conditional scripts save as GVSC20; older scene versions and unconditional GVSC19 scripts remain readable. Every simulation tick runs start on the first tick only, then any pending Interact press, contact events queued by the previous physics step, then fixed-update actions. Contact is delivered to both objects in each reported pair and consumed once by the next script tick. Repeated key events are ignored. Presses before the next tick coalesce. Later writes to the same property win. The simulation runs at 128 Hz. Scripts are read-only during Play. General typed pins, graph variables, arbitrary control flow and breakpoints remain open.
 
 ## Follow an object in Play
 
@@ -15,7 +15,7 @@ Select an object in the Inspector and click **Follow in Play**. Studio uses the 
 
 The perspective camera follows translation and keeps its own orientation. During Play the GPU viewport hides the grid, selection tint and gizmos. Stop returns to the editing view. The projected fallback uses approximate bounds and skips faces crossing the near plane.
 
-GVSC19 adds two tab-separated fields per object for the script and optional camera. A dash represents an empty field. Saving a scene without either feature still writes GVSC18. Older Studio builds cannot load GVSC19. Keep a separate copy before opening a project in multiple versions.
+GVSC19 adds two tab-separated fields per object for the script and optional camera. GVSC20 keeps those fields and stores emission-threshold conditions in script data. A dash represents an empty field. Saving a scene without scripts or a play camera still writes GVSC18. Older Studio builds cannot load GVSC19 or GVSC20. Keep a separate copy before opening a project in multiple versions.
 
 ## Project input action
 
@@ -25,9 +25,13 @@ In the Inspector, change **Interact** to Space, E, F, Q or R. Visual script node
 
 After a project scene becomes dirty, Studio writes a validated recovery checkpoint every five seconds. Checkpoints live under the project’s `.gvision/recovery` folder; at most three published snapshots are retained. On project open, Studio searches newest to oldest and ignores incomplete, oversized or invalid snapshots. If it finds one, choose **Recover changes** to restore it as unsaved work, or **Discard recovery** to remove the checkpoints and keep the saved scene. Normal **Save** writes the project scene and clears recovery files. Loose scenes do not create recovery checkpoints yet.
 
+## Scene format compatibility
+
+Studio reads the supported legacy GVSC scene versions and normalizes them in memory. When saving a valid scene whose format is older than the new scene, Studio first creates a uniquely named `.pre-migration-*.bak` copy and syncs its contents. It refuses the save if that backup cannot be written, then atomically replaces the scene. Project descriptor migrations and a user-facing backup restore flow remain open.
+
 ## Project mesh import
 
-Importing from the Assets panel copies a validated mesh into the active project’s `assets/meshes` folder. glTF sidecars are embedded when the source is read. Scene objects keep the mesh filename, and both the mesh library and asset catalog resolve against an explicit project root; registry IDs remain project-relative after moving the folder. If a mesh reference is missing, import a valid file with the same filename; Studio refreshes the library and loads it. **Reimport existing** validates the replacement before swapping the file, restores the original if promotion fails, reloads only that mesh, and keeps scene references, overrides, and undo/redo history. The complete Studio process reopen flow still needs an end-to-end check.
+Importing from the Assets panel copies a validated mesh into the active project’s `assets/meshes` folder. glTF sidecars are embedded when the source is read. Scene objects keep the mesh filename, and both the mesh library and asset catalog resolve against an explicit project root; registry IDs remain project-relative after moving the folder. If a mesh reference is missing, import a valid file with the same filename; Studio refreshes the library and loads it. **Reimport existing** validates the replacement before swapping the file, restores the original if promotion fails, reloads only that mesh, and keeps scene references, overrides, and undo/redo history. **Preflight referenced assets** decodes each unique scene mesh, checks glTF sidecars, reports missing or malformed sources, and rejects project assets that resolve outside the project root. This is an asset validation gate; a packaged runtime and complete export pipeline are not implemented yet. The complete Studio process reopen flow still needs an end-to-end check.
 
 For a mesh object, the Inspector’s **Material** section edits color and emission and can override metallic and roughness. The values are stored in the scene and flow into the same GPU mesh payload before and during Play. Imported glTF texture maps and material sections remain attached to the mesh.
 
@@ -40,7 +44,7 @@ In **Visual scripting**, connect **On contact** to a typed action. The default b
 ## Implemented
 
 - Studio shell, scene outliner and numeric transform inspector.
-- Scene save/load through GVSC19 with persistent object IDs, lighting and exposure settings, mesh material overrides, rigid-body roles, visual scripts and a follow camera. Older scene versions remain readable.
+- Scene save/load through GVSC20 with persistent object IDs, lighting and exposure settings, mesh material overrides, rigid-body roles, conditional visual scripts and a follow camera. Older scene versions remain readable.
 - Play/Stop with native Jolt boxes and static mesh colliders.
 - Authored static or dynamic primitive rigid bodies persist in GVSC18 scenes. The default Play path uses box collision and the native path uses Jolt.
 - Play, Pause, Resume, Step and Stop operate on the simulation clock. Stop restores authored objects, selection and the editor camera from the start of the session.

@@ -4,7 +4,7 @@
 <text x="972" y="72" fill="#ffffff" font-size="34" font-weight="700" text-anchor="end">30.6%</text>
 <rect x="28" y="90" width="944" height="8" rx="4" fill="#292929"/>
 <rect x="28" y="90" width="288.9" height="8" rx="4" fill="#30c96b"/>
-<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">11/36 complete · 3 partial · 22 planned</text>
+<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">11/36 complete · 5 partial · 20 planned</text>
 <text x="28" y="164" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Integrated workflows</text>
 <circle cx="720" cy="159" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="730" y="164" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Done</text>
@@ -26,7 +26,7 @@
 <circle cx="46" cy="371" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="58" y="375" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Recover unsaved edits after</text>
 <text x="58" y="391" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">an interrupted Studio session</text>
-<circle cx="46" cy="415" r="4" fill="#555d68" stroke="#666666" stroke-width="1"/>
+<circle cx="46" cy="415" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
 <text x="58" y="419" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Upgrade and back up an older</text>
 <text x="58" y="435" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">project through Studio with</text>
 <text x="58" y="451" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">rollback on failure</text>
@@ -41,7 +41,7 @@
 <text x="378" y="315" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Reject malformed links and</text>
 <text x="378" y="331" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">block Play with an</text>
 <text x="378" y="347" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">object-specific physics error</text>
-<circle cx="366" cy="371" r="4" fill="#555d68" stroke="#666666" stroke-width="1"/>
+<circle cx="366" cy="371" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
 <text x="378" y="375" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Connect typed values,</text>
 <text x="378" y="391" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">variables and branches with</text>
 <text x="378" y="407" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">visible pin errors</text>
@@ -187,5 +187,5 @@
 <text x="698" y="1163" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Publish a versioned build with</text>
 <text x="698" y="1179" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">compatibility notes and</text>
 <text x="698" y="1195" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">verified recovery instructions</text>
-<text x="28" y="1262" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision 0d1e3e2 · Production integration checks</text>
+<text x="28" y="1262" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision 0d1e3e29 · Production integration checks</text>
 </g></svg>

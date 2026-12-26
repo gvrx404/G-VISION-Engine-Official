@@ -20,14 +20,31 @@ pub enum Action {
     Impulse([f32; 3]),
 }
 
+/// Optional typed guard evaluated against the object's current emission value.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Condition {
+    #[default]
+    Always,
+    EmissionAbove(f32),
+    EmissionBelow(f32),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Link {
     pub event: Event,
+    pub condition: Condition,
     pub action: Action,
 }
 
 impl Link {
     pub fn valid(self) -> bool {
+        let condition_valid = match self.condition {
+            Condition::Always => true,
+            Condition::EmissionAbove(value) | Condition::EmissionBelow(value) => (0.0..=1.0).contains(&value),
+        };
+        if !condition_valid {
+            return false;
+        }
         match self.action {
             Action::Tint(rgb) => rgb.iter().all(|v| (0.0..=1.0).contains(v)),
             Action::Emission(value) => (0.0..=1.0).contains(&value),
@@ -36,6 +53,21 @@ impl Link {
                 self.event != Event::FixedUpdate && xyz.iter().all(|v| (-100.0..=100.0).contains(v))
             }
         }
+    }
+
+    pub fn effect(self, event: Event, elapsed: std::time::Duration, emission: f32) -> Option<Effect> {
+        if self.event != event || !condition_matches(self.condition, emission) {
+            return None;
+        }
+        Some(match self.action {
+            Action::Tint(rgb) => Effect::Tint(rgb),
+            Action::Emission(value) => Effect::Emission(value),
+            Action::Impulse(xyz) => Effect::Impulse(xyz),
+            Action::Pulse { hz } => {
+                let phase = elapsed.as_secs_f64() * f64::from(hz) * std::f64::consts::TAU;
+                Effect::Emission((0.5 - 0.5 * phase.cos()) as f32)
+            }
+        })
     }
 }
 
@@ -63,23 +95,59 @@ impl Script {
     }
 
     /// The host supplies simulation time, so pausing or skipping a render frame
-    /// cannot advance a pulse. Report the link index for the editor debugger.
+    /// cannot advance a pulse. This convenience method samples emission as 0;
+    /// hosts with object state should use [`Self::dispatch_if`].
     pub fn dispatch(&self, event: Event, elapsed: std::time::Duration) -> impl Iterator<Item = (usize, Effect)> + '_ {
-        self.links().iter().enumerate().filter_map(move |(index, link)| {
-            if link.event != event {
-                return None;
+        self.dispatch_if(event, elapsed, 0.)
+    }
+
+    /// Evaluate an event against an emission value sampled by the host.
+    pub fn dispatch_if(
+        &self,
+        event: Event,
+        elapsed: std::time::Duration,
+        emission: f32,
+    ) -> impl Iterator<Item = (usize, Effect)> + '_ {
+        self.links()
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, link)| link.effect(event, elapsed, emission).map(|effect| (index, effect)))
+    }
+
+    /// Evaluate links in authored order, carrying emitted values forward to
+    /// later guards in the same event dispatch.
+    pub fn dispatch_ordered(&self, event: Event, elapsed: std::time::Duration, emission: f32) -> OrderedDispatch<'_> {
+        OrderedDispatch { links: self.links().iter().enumerate(), event, elapsed, emission }
+    }
+}
+
+pub struct OrderedDispatch<'a> {
+    links: std::iter::Enumerate<std::slice::Iter<'a, Link>>,
+    event: Event,
+    elapsed: std::time::Duration,
+    emission: f32,
+}
+
+impl Iterator for OrderedDispatch<'_> {
+    type Item = (usize, Effect);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        for (index, link) in self.links.by_ref() {
+            let Some(effect) = link.effect(self.event, self.elapsed, self.emission) else { continue };
+            if let Effect::Emission(value) = effect {
+                self.emission = value;
             }
-            let effect = match link.action {
-                Action::Tint(rgb) => Effect::Tint(rgb),
-                Action::Emission(value) => Effect::Emission(value),
-                Action::Impulse(xyz) => Effect::Impulse(xyz),
-                Action::Pulse { hz } => {
-                    let phase = elapsed.as_secs_f64() * f64::from(hz) * std::f64::consts::TAU;
-                    Effect::Emission((0.5 - 0.5 * phase.cos()) as f32)
-                }
-            };
-            Some((index, effect))
-        })
+            return Some((index, effect));
+        }
+        None
+    }
+}
+
+fn condition_matches(condition: Condition, emission: f32) -> bool {
+    match condition {
+        Condition::Always => true,
+        Condition::EmissionAbove(value) => emission > value,
+        Condition::EmissionBelow(value) => emission < value,
     }
 }
 
@@ -91,9 +159,9 @@ mod tests {
     #[test]
     fn dispatch_filters_and_keeps_authored_order() {
         let script = Script::compile(&[
-            Link { event: Event::Start, action: Action::Emission(0.3) },
-            Link { event: Event::SpacePressed, action: Action::Tint([1., 0., 0.]) },
-            Link { event: Event::Start, action: Action::Emission(0.7) },
+            Link { event: Event::Start, condition: Condition::Always, action: Action::Emission(0.3) },
+            Link { event: Event::SpacePressed, condition: Condition::Always, action: Action::Tint([1., 0., 0.]) },
+            Link { event: Event::Start, condition: Condition::Always, action: Action::Emission(0.7) },
         ])
         .unwrap();
         assert_eq!(
@@ -105,7 +173,7 @@ mod tests {
 
     #[test]
     fn pulse_uses_simulation_time_and_invalid_links_fail_closed() {
-        let pulse = Link { event: Event::FixedUpdate, action: Action::Pulse { hz: 2.0 } };
+        let pulse = Link { event: Event::FixedUpdate, condition: Condition::Always, action: Action::Pulse { hz: 2.0 } };
         let script = Script::compile(&[pulse]).unwrap();
         for (ms, value) in [(0, 0.), (250, 1.), (500, 0.)] {
             assert_eq!(
@@ -123,5 +191,39 @@ mod tests {
         ] {
             assert!(Script::compile(&[Link { action, ..pulse }]).is_none());
         }
+    }
+
+    #[test]
+    fn guarded_links_compare_the_emission_value_sampled_by_the_host() {
+        let script = Script::compile(&[
+            Link { event: Event::Start, condition: Condition::Always, action: Action::Emission(0.8) },
+            Link { event: Event::Start, condition: Condition::EmissionAbove(0.5), action: Action::Tint([1., 0., 0.]) },
+            Link { event: Event::Start, condition: Condition::EmissionBelow(0.5), action: Action::Tint([0., 0., 1.]) },
+        ])
+        .unwrap();
+        assert_eq!(
+            script.dispatch_if(Event::Start, Duration::ZERO, 0.8).collect::<Vec<_>>(),
+            [(0, Effect::Emission(0.8)), (1, Effect::Tint([1., 0., 0.]))]
+        );
+        assert_eq!(
+            script.dispatch_if(Event::Start, Duration::ZERO, 0.5).collect::<Vec<_>>(),
+            [(0, Effect::Emission(0.8))],
+            "threshold comparisons are strict"
+        );
+        assert_eq!(
+            script.dispatch_if(Event::Start, Duration::ZERO, 0.3).collect::<Vec<_>>(),
+            [(0, Effect::Emission(0.8)), (2, Effect::Tint([0., 0., 1.]))]
+        );
+        assert_eq!(script.dispatch_if(Event::SpacePressed, Duration::ZERO, 0.8).count(), 0);
+        assert_eq!(
+            script.dispatch_ordered(Event::Start, Duration::ZERO, 0.3).collect::<Vec<_>>(),
+            [(0, Effect::Emission(0.8)), (1, Effect::Tint([1., 0., 0.]))]
+        );
+        assert!(Script::compile(&[Link {
+            event: Event::Start,
+            condition: Condition::EmissionAbove(f32::NAN),
+            action: Action::Emission(0.5),
+        }])
+        .is_none());
     }
 }

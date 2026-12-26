@@ -1,7 +1,7 @@
 use super::Object;
 use eframe::egui::{self, Color32, ComboBox, Context, DragValue, Ui};
 use glam::Vec3;
-use gv_core::visual_script::{Action, Effect, Event, Link, Script, MAX_ACTIONS};
+use gv_core::visual_script::{Action, Condition, Effect, Event, Link, Script, MAX_ACTIONS};
 use std::fmt::Write;
 use std::time::Duration;
 
@@ -19,6 +19,11 @@ pub fn encode(script: &Script, data: &mut String) {
             Event::Contact => "contact,",
             Event::FixedUpdate => "fixed,",
         });
+        match link.condition {
+            Condition::Always => {}
+            Condition::EmissionAbove(value) => write!(data, "gt,{value},").expect("writing to a String"),
+            Condition::EmissionBelow(value) => write!(data, "lt,{value},").expect("writing to a String"),
+        }
         match link.action {
             Action::Tint([r, g, b]) => write!(data, "tint,{r},{g},{b}"),
             Action::Emission(v) => write!(data, "emit,{v}"),
@@ -46,19 +51,33 @@ pub fn decode(text: &str) -> Option<Script> {
             "fixed" => Event::FixedUpdate,
             _ => return None,
         };
-        let kind = fields.next()?;
-        let mut value = || fields.next()?.parse().ok();
+        let mut kind = fields.next()?;
+        let condition = match kind {
+            "gt" => {
+                let threshold = next_value(&mut fields)?;
+                kind = fields.next()?;
+                Condition::EmissionAbove(threshold)
+            }
+            "lt" => {
+                let threshold = next_value(&mut fields)?;
+                kind = fields.next()?;
+                Condition::EmissionBelow(threshold)
+            }
+            _ => Condition::Always,
+        };
         let action = match kind {
-            "tint" => Action::Tint([value()?, value()?, value()?]),
-            "emit" => Action::Emission(value()?),
-            "pulse" => Action::Pulse { hz: value()? },
-            "impulse" => Action::Impulse([value()?, value()?, value()?]),
+            "tint" => Action::Tint([next_value(&mut fields)?, next_value(&mut fields)?, next_value(&mut fields)?]),
+            "emit" => Action::Emission(next_value(&mut fields)?),
+            "pulse" => Action::Pulse { hz: next_value(&mut fields)? },
+            "impulse" => {
+                Action::Impulse([next_value(&mut fields)?, next_value(&mut fields)?, next_value(&mut fields)?])
+            }
             _ => return None,
         };
         if fields.next().is_some() {
             return None;
         }
-        links.push(Link { event, action });
+        links.push(Link { event, condition, action });
     }
     Script::compile(&links)
 }
@@ -93,6 +112,10 @@ pub fn is_action_press(event: &egui::Event, binding: egui::Key) -> bool {
 const IMPULSE_HINT: &str = "Apply impulse needs a dynamic primitive in the default physics backend.";
 const CONTACT_HINT: &str =
     "Contact events need the default box physics backend; native contact callbacks are not integrated yet.";
+
+fn next_value(fields: &mut std::str::Split<'_, char>) -> Option<f32> {
+    fields.next()?.parse().ok()
+}
 
 impl Playback {
     pub fn prepare(objects: &[Object]) -> Result<Self, String> {
@@ -157,7 +180,7 @@ impl Playback {
             .into_iter()
             .flatten()
             {
-                for (index, effect) in object.script.dispatch(event, self.elapsed) {
+                for (index, effect) in object.script.dispatch_ordered(event, self.elapsed, object.material[3]) {
                     match effect {
                         Effect::Tint(rgb) => object.material[..3].copy_from_slice(&rgb),
                         Effect::Emission(value) => object.material[3] = value,
@@ -205,6 +228,38 @@ fn draw_link(ui: &mut Ui, link: &mut Link, allow_impulse: bool) {
                         ui.add_enabled_ui(valid, |ui| ui.selectable_value(&mut link.event, event, event_label(event)));
                     }
                 });
+                let condition_label = match link.condition {
+                    Condition::Always => "Always",
+                    Condition::EmissionAbove(_) => "Emission >",
+                    Condition::EmissionBelow(_) => "Emission <",
+                };
+                let threshold = match link.condition {
+                    Condition::Always => 0.5,
+                    Condition::EmissionAbove(value) | Condition::EmissionBelow(value) => value,
+                };
+                ComboBox::from_id_salt("condition").width(116.).selected_text(condition_label).show_ui(ui, |ui| {
+                    for (label, condition) in [
+                        ("Always", Condition::Always),
+                        ("Emission >", Condition::EmissionAbove(threshold)),
+                        ("Emission <", Condition::EmissionBelow(threshold)),
+                    ] {
+                        let current = matches!(
+                            (link.condition, condition),
+                            (Condition::Always, Condition::Always)
+                                | (Condition::EmissionAbove(_), Condition::EmissionAbove(_))
+                                | (Condition::EmissionBelow(_), Condition::EmissionBelow(_))
+                        );
+                        if ui.add_enabled(!current, egui::Button::selectable(current, label)).clicked() {
+                            link.condition = condition;
+                        }
+                    }
+                });
+                match &mut link.condition {
+                    Condition::Always => {}
+                    Condition::EmissionAbove(value) | Condition::EmissionBelow(value) => {
+                        ui.add(DragValue::new(value).speed(0.01).range(0.0..=1.0).prefix("Threshold "));
+                    }
+                }
             })
             .response
             .rect;
@@ -315,7 +370,11 @@ pub fn editor(ctx: &Context, open: &mut bool, object: &mut Object, runtime: Opti
                 });
             }
             if ui.add_enabled(len < MAX_ACTIONS, egui::Button::new("+ Connect event to action")).clicked() {
-                links.push(Link { event: Event::Start, action: Action::Tint([0.1, 0.6, 1.]) });
+                links.push(Link {
+                    event: Event::Start,
+                    condition: Condition::Always,
+                    action: Action::Tint([0.1, 0.6, 1.]),
+                });
             }
         });
         if let Some(index) = remove {
@@ -372,6 +431,36 @@ mod tests {
             };
             frame(ctx, obj, vec![egui::Event::PointerMoved(pos), event], play).drop_without_applying_deltas();
         }
+    }
+
+    #[test]
+    fn conditional_script_encoding_reads_legacy_links_and_roundtrips_guards() {
+        let legacy = decode("start,emit,0.4").unwrap();
+        assert_eq!(legacy.links()[0].condition, Condition::Always);
+
+        let guarded = decode("start,emit,0.8;start,gt,0.5,tint,1,0,0;fixed,lt,0.2,emit,0.1").unwrap();
+        let mut encoded = String::new();
+        encode(&guarded, &mut encoded);
+        assert_eq!(decode(&encoded).unwrap(), guarded);
+    }
+
+    #[test]
+    fn visual_scripting_window_authors_a_guard_from_the_condition_picker() {
+        let ctx = Context::default();
+        let mut object = super::super::starter_scene_objects().pop().unwrap();
+        object.script = decode("start,tint,1,0,0").unwrap();
+        click(&ctx, &mut object, "Always", None);
+        click(&ctx, &mut object, "Emission >", None);
+        assert_eq!(object.script.links()[0].condition, Condition::EmissionAbove(0.5));
+    }
+
+    #[test]
+    fn playback_evaluates_later_branch_using_effects_from_prior_links() {
+        let mut object = super::super::starter_scene_objects().pop().unwrap();
+        object.script = decode("start,emit,0.8;start,gt,0.5,tint,1,0,0").unwrap();
+        let mut playback = Playback::prepare(std::slice::from_ref(&object)).unwrap();
+        assert!(playback.tick(std::slice::from_mut(&mut object), Duration::ZERO, |_, _| false));
+        assert_eq!(&object.material[..3], &[1., 0., 0.]);
     }
 
     #[test]

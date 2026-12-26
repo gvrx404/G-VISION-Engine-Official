@@ -38,7 +38,13 @@
         {
           "id": "migration",
           "name": "Upgrade and back up an older project through Studio with rollback on failure",
-          "status": "planned"
+          "status": "partial",
+          "verification": "legacy_and_invalid_scenes; scene_lights_round_trip_and_legacy_default; conditional_script_scene_round_trips_and_legacy_script_version_stays_readable; saving_a_legacy_scene_creates_one_synced_pre_migration_backup. Supported GVSC versions load and save in the current format with a synced pre-migration backup and atomic replacement. Project descriptor migrations and backup restore UI remain.",
+          "paths": [
+            "apps/editor/src/bin/gv-studio.rs",
+            "apps/editor/src/studio_project.rs",
+            "docs/STUDIO_PHASES.md"
+          ]
         }
       ]
     },
@@ -69,7 +75,13 @@
         {
           "id": "branches",
           "name": "Connect typed values, variables and branches with visible pin errors",
-          "status": "planned"
+          "status": "partial",
+          "verification": "conditional_script_encoding_reads_legacy_links_and_roundtrips_guards; playback_evaluates_later_branch_using_effects_from_prior_links; conditional_script_scene_round_trips_and_legacy_script_version_stays_readable; gv-core visual_script tests. Emission threshold guards work in authored order and persist through GVSC20; general typed pins, variables, arbitrary control flow and visible pin diagnostics remain.",
+          "paths": [
+            "crates/gv-core/src/visual_script.rs",
+            "apps/editor/src/studio_script.rs",
+            "apps/editor/src/bin/gv-studio.rs"
+          ]
         },
         {
           "id": "debug",
@@ -169,7 +181,7 @@
           "id": "dependencies",
           "name": "Find missing dependencies, repair their paths and validate the project before export",
           "status": "partial",
-          "verification": "asset_validation_reports_unique_missing_and_invalid_mesh_references; asset_validation_reports_missing_and_unsafe_gltf_dependencies; Studio reports scene mesh references and JSON glTF sidecars against the active project catalog. Scene dependencies and export preflight remain.",
+          "verification": "asset_validation_reports_unique_missing_and_invalid_mesh_references; export_preflight_reports_missing_and_unsafe_gltf_dependencies; export_asset_preflight_decodes_only_referenced_project_assets. Studio preflight checks unique referenced mesh decode, glTF sidecars and project-root containment. General dependency repair UI, broader scene dependencies and packaged export remain.",
           "paths": [
             "apps/editor/src/studio_mesh.rs",
             "apps/editor/src/bin/gv-studio.rs",
