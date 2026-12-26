@@ -1,6 +1,9 @@
 //! Bounded per-object event graphs shared by authoring tools and simulation.
-//! Each event fans out to actions in authored order. No loops or dynamic calls.
+//! Each event fans out to actions in authored order. The optional [graph]
+//! module adds variables and forward branches without loops or dynamic calls.
 use std::sync::Arc;
+
+pub mod graph;
 
 pub const MAX_ACTIONS: usize = 16;
 
@@ -82,12 +85,28 @@ pub enum Effect {
     Impulse([f32; 3]),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ScriptError {
+    #[error("exceeds the limit of {MAX_ACTIONS} links")]
+    TooManyLinks,
+    #[error("link {index}: invalid action, event or guard")]
+    InvalidLink { index: usize },
+}
+
 impl Script {
     pub fn compile(links: &[Link]) -> Option<Self> {
-        if links.len() > MAX_ACTIONS || !links.iter().all(|link| link.valid()) {
-            return None;
+        Self::try_compile(links).ok()
+    }
+
+    /// Report the first invalid link by its zero-based index in the editor.
+    pub fn try_compile(links: &[Link]) -> Result<Self, ScriptError> {
+        if links.len() > MAX_ACTIONS {
+            return Err(ScriptError::TooManyLinks);
         }
-        Some(Self((!links.is_empty()).then(|| Arc::from(links))))
+        if let Some(index) = links.iter().position(|link| !link.valid()) {
+            return Err(ScriptError::InvalidLink { index });
+        }
+        Ok(Self((!links.is_empty()).then(|| Arc::from(links))))
     }
 
     pub fn links(&self) -> &[Link] {
@@ -155,6 +174,16 @@ fn condition_matches(condition: Condition, emission: f32) -> bool {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn checked_compilation_reports_the_first_bad_link_without_changing_legacy_results() {
+        let good = Link { event: Event::Start, condition: Condition::Always, action: Action::Emission(0.1) };
+        let bad = Link { condition: Condition::EmissionAbove(f32::NAN), ..good };
+        assert_eq!(Script::try_compile(&[good, bad, bad]), Err(ScriptError::InvalidLink { index: 1 }));
+        assert_eq!(Script::try_compile(&[good; MAX_ACTIONS + 1]), Err(ScriptError::TooManyLinks));
+        assert_eq!(Script::try_compile(&[good]).ok(), Script::compile(&[good]));
+        assert!(Script::compile(&[good, bad]).is_none());
+    }
 
     #[test]
     fn dispatch_filters_and_keeps_authored_order() {
