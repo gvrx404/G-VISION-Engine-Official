@@ -906,7 +906,103 @@
           "status": "done",
           "paths": [
             "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/src/volumetric_clouds.rs",
             "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "crates/gv-render-wgpu/examples/cloud_target_budget_benchmark.rs",
+            "benchmarks/results/cloud-target-budget-rtx3050.json",
+            "docs/FRAME_GRAPH.md"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Studio clustered-light GPU and CPU memory accounting",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/clustered_forward.rs",
+            "benchmarks/results/clustered-forward-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Demand-sized atmosphere sky storage and Studio memory telemetry",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/sky.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "crates/gv-render-wgpu/examples/sky_memory_benchmark.rs",
+            "benchmarks/results/sky-memory-rtx3050.json",
+            "benchmarks/results/integrated-world-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Reclaim oversized mesh buffers after scene shrink",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/mesh_buffer_reclaim_benchmark.rs",
+            "benchmarks/results/mesh-buffer-reclaim-rtx3050.json",
+            "docs/FRAME_GRAPH.md"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Report retained CPU mesh working buffers in Studio",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Account for environment lighting and reflection probe GPU storage",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/environment.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/environment_memory_benchmark.rs",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "benchmarks/results/environment-memory-rtx3050.json",
+            "benchmarks/results/integrated-world-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Include dedicated sun shadow map in GPU totals",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "benchmarks/results/integrated-world-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md",
+            "docs/WORLD_STREAM.md"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Track and budget live water refraction scene memory",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/water_target_budget_benchmark.rs",
+            "benchmarks/results/water-target-budget-rtx3050.json",
+            "benchmarks/results/integrated-world-rtx3050.json",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/FRAME_GRAPH.md"
           ],
@@ -2668,6 +2764,15 @@
       "name": "Production",
       "items": [
         {
+          "name": "Fail progress publication on missing milestone evidence",
+          "status": "done",
+          "paths": [
+            "tools/progress/validate_milestones.py",
+            ".github/workflows/progress.yml"
+          ],
+          "evidencePresent": true
+        },
+        {
           "name": "Fallible asset registry staging",
           "status": "done",
           "paths": [
@@ -2885,8 +2990,8 @@
     }
   ],
   "roadmap": {
-    "total": 1521,
-    "done": 423,
+    "total": 1529,
+    "done": 431,
     "partial": 85,
     "productionTotal": 1265,
     "areas": [
@@ -3009,6 +3114,11 @@
   },
   "commits": [
     {
+      "hash": "2eb6cbf",
+      "subject": "Track renderer memory and live water target budgets",
+      "date": "2026-12-26T07:19:23+05:30"
+    },
+    {
       "hash": "8fecbc4",
       "subject": "Trim water memory and cap Studio resolution",
       "date": "2026-12-26T06:19:37+05:30"
@@ -3042,11 +3152,6 @@
       "hash": "fee0938",
       "subject": "Harden query allocation and terrain culling",
       "date": "2026-12-26T01:11:00+05:30"
-    },
-    {
-      "hash": "98abb16",
-      "subject": "Improve streamed residency and native editor builds",
-      "date": "2026-12-26T00:17:47+05:30"
     }
   ],
   "groups": [
@@ -8395,5 +8500,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "8fecbc4"
+  "head": "2eb6cbf"
 }
