@@ -4488,6 +4488,66 @@ mod tests {
 
     #[cfg(not(feature = "native"))]
     #[test]
+    fn script_breakpoint_and_node_step_hold_physics_until_fixed_tick_resumes() {
+        use gv_core::visual_script::graph::{Comparison, Graph, Input, Node, Op, Value};
+        use gv_core::visual_script::{Action, Condition, Event as ScriptEvent};
+
+        let mut studio = initial_studio();
+        studio.objects = starter_scene_objects();
+        studio.objects[1].script = studio_script::Program::Graph(
+            Graph::compile(
+                &[Value::Bool(false)],
+                &[
+                    Node {
+                        event: ScriptEvent::Start,
+                        op: Op::Set { slot: 0, value: Input::Literal(Value::Bool(true)), next: Some(1) },
+                    },
+                    Node {
+                        event: ScriptEvent::Start,
+                        op: Op::Branch {
+                            left: Input::Variable(0),
+                            compare: Comparison::Equal,
+                            right: Input::Literal(Value::Bool(true)),
+                            yes: Some(2),
+                            no: None,
+                        },
+                    },
+                    Node {
+                        event: ScriptEvent::Start,
+                        op: Op::Act { condition: Condition::Always, action: Action::Emission(0.75), next: None },
+                    },
+                ],
+            )
+            .unwrap(),
+        );
+        studio.saved_scene = Some(studio.scene_document());
+        let initial_y = studio.objects[1].position.y;
+
+        studio.toggle_play();
+        assert!(studio.playing);
+        studio.scripts.set_breakpoint(1, 1, true);
+        studio.advance_play(1. / 128.);
+        assert_eq!(studio.scripts.paused_at(), Some((1, 1)));
+        assert_eq!(studio.objects[1].position.y, initial_y);
+        assert_eq!(studio.objects[1].material[3], DEFAULT_MATERIAL[3]);
+
+        studio.scripts.step_one_node();
+        studio.advance_play(0.);
+        assert_eq!(studio.scripts.paused_at(), Some((1, 2)));
+        assert_eq!(studio.scripts.node_hits(1, 1), Some(1));
+        assert_eq!(studio.objects[1].position.y, initial_y);
+        assert_eq!(studio.objects[1].material[3], DEFAULT_MATERIAL[3]);
+
+        studio.scripts.continue_from_breakpoint();
+        studio.paused = false;
+        studio.advance_play(1. / 128.);
+        assert_eq!(studio.objects[1].material[3], 0.75);
+        assert!(studio.objects[1].position.y < initial_y);
+        studio.toggle_play();
+    }
+
+    #[cfg(not(feature = "native"))]
+    #[test]
     fn play_dispatches_contacts_from_physics_after_scene_reload() {
         let mut wall = object(Vec3::new(0., 2., 0.), None);
         wall.name = "Wall".into();

@@ -90,7 +90,7 @@
           "id": "debug",
           "name": "Pause at a selected node, inspect values and resume without losing state",
           "status": "partial",
-          "verification": "breakpoint_pauses_before_node_and_resume_finishes_the_same_fixed_tick; breakpoint step-node assertions; dispatch_cursor_pauses_before_a_node_and_resumes_with_branch_and_variable_state; gv-core visual_script::graph tests. Studio exposes per-session Pause before controls, displays live values and counts, can step one effective graph operation, retains the paused fixed tick, and resumes it before physics advances. Breakpoints reset on Play.",
+          "verification": "script_breakpoint_and_node_step_hold_physics_until_fixed_tick_resumes; breakpoint_pauses_before_node_and_resume_finishes_the_same_fixed_tick; dispatch_cursor_pauses_before_a_node_and_resumes_with_branch_and_variable_state; gv-core visual_script::graph tests. Studio exposes per-session Pause before controls, displays live values and counts, can step one effective graph operation, retains the paused fixed tick, and resumes it before physics advances. Breakpoints reset on Play.",
           "paths": [
             "crates/gv-core/src/visual_script/graph.rs",
             "apps/editor/src/studio_script.rs",
