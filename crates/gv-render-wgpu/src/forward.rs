@@ -759,6 +759,10 @@ fn attachment_bytes(width: u32, height: u32, effects: AttachmentEffects) -> Opti
     attachment_memory(width, height, effects).map(|memory| memory.total)
 }
 
+fn replace_payload_total(current: u64, replaced: u64, incoming: u64) -> Option<u64> {
+    current.checked_sub(replaced)?.checked_add(incoming)
+}
+
 impl Attachments {
     fn new(
         device: &Device,
@@ -1586,6 +1590,7 @@ pub struct ForwardRenderer {
     mipmaps: MipmapGenerator,
     targets: Attachments,
     attachment_budget: Option<u64>,
+    tracked_gpu_payload_budget: Option<u64>,
     water: std::collections::BTreeMap<usize, WaterDraw>,
     next_water_id: usize,
     water_scene: Option<Texture>,
@@ -1990,6 +1995,7 @@ impl ForwardRenderer {
             mipmaps,
             targets,
             attachment_budget: None,
+            tracked_gpu_payload_budget: None,
             water: Default::default(),
             next_water_id: 0,
             water_scene: None,
@@ -2016,6 +2022,7 @@ impl ForwardRenderer {
             let mut effects = self.attachment_effects();
             effects.water_refraction = true;
             Self::check_attachment_budget(width, height, self.attachment_budget, effects)?;
+            self.check_tracked_gpu_payload_budget_for_attachments(width, height, effects)?;
         }
         let mut renderer = crate::water_surface::WaterRenderer::new(&self.gpu, mesh, HDR, DEPTH)?;
         let scene = self.water_scene.get_or_insert_with(|| water_snapshot(&self.gpu.device, self.targets.size));
@@ -2388,6 +2395,11 @@ impl ForwardRenderer {
         self.water.get(&id).map(|w| &w.renderer)
     }
 
+    /// Number of registered water surfaces, including manually submitted meshes.
+    pub fn water_surface_count(&self) -> usize {
+        self.water.len()
+    }
+
     /// Release one surface without changing the IDs of other surfaces.
     /// IDs remain invalid after removal and are never reused by this renderer.
     pub fn remove_water(&mut self, id: usize) -> Result<(), GpuError> {
@@ -2445,6 +2457,7 @@ impl ForwardRenderer {
         let [width, height] = self.targets.size;
         let effects = self.attachment_effects();
         Self::check_attachment_budget(width, height, self.attachment_budget, effects)?;
+        self.check_tracked_gpu_payload_budget_for_attachments(width, height, effects)?;
         let previous_effects = self.targets.effects;
         self.targets.set_effects(&self.gpu.device, effects);
         if let Err(error) = self.rebind_effect_bindings() {
@@ -2723,7 +2736,53 @@ impl ForwardRenderer {
     pub fn set_attachment_budget(&mut self, budget: Option<u64>) -> Result<(), GpuError> {
         let [width, height] = self.targets.size;
         Self::check_attachment_budget(width, height, budget, self.attachment_effects())?;
+        self.check_tracked_gpu_payload_budget_for_attachments(width, height, self.attachment_effects())?;
         self.attachment_budget = budget;
+        Ok(())
+    }
+
+    /// Configured cap for the tracked renderer-owned GPU payload estimate.
+    /// The current implementation applies admission checks to screen-target changes.
+    pub fn tracked_gpu_payload_budget(&self) -> Option<u64> {
+        self.tracked_gpu_payload_budget
+    }
+
+    /// Remaining tracked renderer-owned GPU payload headroom under the configured cap.
+    pub fn tracked_gpu_payload_budget_remaining(&self) -> Result<Option<u64>, GpuError> {
+        let Some(budget) = self.tracked_gpu_payload_budget else { return Ok(None) };
+        let used = self.tracked_gpu_memory_bytes()?;
+        Ok(Some(budget.saturating_sub(used)))
+    }
+
+    /// Configure a renderer-wide logical GPU payload cap.
+    /// Screen-target replacement is admitted against this total; unrelated cache growth still uses its own budgets.
+    pub fn set_tracked_gpu_payload_budget(&mut self, budget: Option<u64>) -> Result<(), GpuError> {
+        if let Some(limit) = budget {
+            let used = self.tracked_gpu_memory_bytes()?;
+            if used > limit {
+                return Err(GpuError::Frame("current renderer GPU payload exceeds requested budget"));
+            }
+        }
+        self.tracked_gpu_payload_budget = budget;
+        Ok(())
+    }
+
+    fn check_tracked_gpu_payload_budget_for_attachments(
+        &self,
+        width: u32,
+        height: u32,
+        effects: AttachmentEffects,
+    ) -> Result<(), GpuError> {
+        let Some(budget) = self.tracked_gpu_payload_budget else { return Ok(()) };
+        let total = self.tracked_gpu_memory_bytes()?;
+        let current_attachments = self.attachment_pool_bytes()?;
+        let next_attachments =
+            attachment_bytes(width, height, effects).ok_or(GpuError::Frame("attachment size overflow"))?;
+        let next_total = replace_payload_total(total, current_attachments, next_attachments)
+            .ok_or(GpuError::Frame("renderer GPU payload size overflow"))?;
+        if next_total > budget {
+            return Err(GpuError::Frame("renderer GPU payload budget exceeded by screen-target change"));
+        }
         Ok(())
     }
 
@@ -2744,6 +2803,7 @@ impl ForwardRenderer {
     /// preserves GPU allocations and temporal history.
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), GpuError> {
         Self::check_attachment_budget(width, height, self.attachment_budget, self.attachment_effects())?;
+        self.check_tracked_gpu_payload_budget_for_attachments(width, height, self.attachment_effects())?;
         if self.targets.size == [width, height] {
             return Ok(());
         }
@@ -2954,6 +3014,7 @@ impl ForwardRenderer {
             effects.clouds = enabled;
             let [width, height] = self.targets.size;
             Self::check_attachment_budget(width, height, self.attachment_budget, effects)?;
+            self.check_tracked_gpu_payload_budget_for_attachments(width, height, effects)?;
         }
         self.clouds.configure(config)?;
         if was_enabled != enabled {
@@ -4846,12 +4907,12 @@ impl<'a> Frame<'a> {
 
     /// Estimated GPU payload for foliage assets scheduled on this frame.
     pub fn foliage_gpu_memory_bytes(&self) -> u64 {
-        self.foliage.iter().map(|mesh| mesh.gpu_memory_bytes()).sum()
+        crate::saturating_payload_sum(self.foliage.iter().map(|mesh| mesh.gpu_memory_bytes()))
     }
 
     /// CPU upload scratch capacity retained by foliage assets scheduled on this frame.
     pub fn foliage_cpu_memory_bytes(&self) -> u64 {
-        self.foliage.iter().map(|mesh| mesh.cpu_memory_bytes()).sum()
+        crate::saturating_payload_sum(self.foliage.iter().map(|mesh| mesh.cpu_memory_bytes()))
     }
 
     /// Schedule compatible foliage in the opaque geometry pass before begin_frame.
@@ -5674,6 +5735,14 @@ mod frustum_tests {
     }
 
     #[test]
+    fn renderer_payload_budget_replacement_math_is_checked() {
+        assert_eq!(replace_payload_total(1_000, 200, 400), Some(1_200));
+        assert_eq!(replace_payload_total(1_000, 1_000, 0), Some(0));
+        assert_eq!(replace_payload_total(100, 101, 1), None);
+        assert_eq!(replace_payload_total(u64::MAX - 8, 0, 9), None);
+    }
+
+    #[test]
     #[ignore = "requires a GPU adapter"]
     fn resize_preserves_targets_on_same_size_or_budget_failure() {
         let mut renderer =
@@ -5688,6 +5757,25 @@ mod frustum_tests {
         renderer.set_attachment_budget(None).unwrap();
         renderer.resize(128, 128).unwrap();
         assert_ne!(renderer.targets.hdr_texture, original);
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn tracked_renderer_budget_rejects_screen_growth_and_preserves_targets() {
+        let mut renderer =
+            ForwardRenderer::new(GpuContext::headless().unwrap(), TextureFormat::Rgba8Unorm, 64, 64).unwrap();
+        let current = renderer.tracked_gpu_memory_bytes().unwrap();
+        let original = renderer.targets.hdr_texture.clone();
+        assert!(renderer.set_tracked_gpu_payload_budget(Some(current - 1)).is_err());
+        assert_eq!(renderer.tracked_gpu_payload_budget(), None);
+        renderer.set_tracked_gpu_payload_budget(Some(current)).unwrap();
+        assert_eq!(renderer.tracked_gpu_payload_budget_remaining().unwrap(), Some(0));
+        assert!(renderer.resize(128, 128).is_err());
+        assert!(renderer.set_bloom(Some(BloomConfig::default())).is_err());
+        assert_eq!(renderer.targets.hdr_texture, original);
+        assert_eq!(renderer.targets.size, [64, 64]);
+        renderer.set_tracked_gpu_payload_budget(None).unwrap();
+        renderer.resize(128, 128).unwrap();
     }
 
     #[test]
@@ -7076,14 +7164,19 @@ mod frustum_tests {
             indices: vec![0, 2, 1],
         };
         let first = renderer.add_water(&mesh, [1.; 4], 0.).unwrap();
+        assert_eq!(renderer.water_surface_count(), 1);
         let second = renderer.add_water(&mesh, [1.; 4], 0.).unwrap();
+        assert_eq!(renderer.water_surface_count(), 2);
         renderer.remove_water(first).unwrap();
+        assert_eq!(renderer.water_surface_count(), 1);
         assert!(renderer.water_surface(first).is_none());
         assert!(renderer.water_surface(second).is_some());
         assert!(renderer.remove_water(first).is_err());
         renderer.set_environment_time(1.).unwrap();
         renderer.clear_water();
+        assert_eq!(renderer.water_surface_count(), 0);
         let third = renderer.add_water(&mesh, [1.; 4], 0.).unwrap();
+        assert_eq!(renderer.water_surface_count(), 1);
         assert!(third > second);
         assert!(renderer.water_surface(second).is_none());
         renderer.remove_water(third).unwrap();

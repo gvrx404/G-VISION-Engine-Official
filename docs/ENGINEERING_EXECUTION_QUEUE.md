@@ -4,31 +4,31 @@ This queue selects the next high-value slices from the full [production roadmap]
 
 ## 1. Finish GPU capability diagnostics
 
-**State:** Implemented, built and run locally on an RTX 3050; commit and GitHub workflow verification are pending.
+**State:** Pushed in `02a76591`; CI, COWT and progress workflows passed.
 
 **Delivered in this slice:** One adapter/device capability snapshot, cached in the Studio viewport; adapter, backend, driver, selected limits and key supported-versus-enabled features in Studio; a terminal report example.
 
-**Evidence:** `gpu_capabilities` reported the active NVIDIA GeForce RTX 3050, Vulkan backend, NVIDIA driver, limits and supported/enabled optional features. Workspace format, clippy and all-target compilation pass. The active adapter identity is also visible in Studio. Push/workflow verification remains pending.
+**Evidence:** `gpu_capabilities` reported the active NVIDIA GeForce RTX 3050, Vulkan backend, NVIDIA driver, limits and supported/enabled optional features. Workspace format, clippy and all-target compilation pass. The active adapter identity is also visible in Studio.
 
 ## 2. Surface optional GPU timing in Studio
 
 **Dependencies:** capability diagnostics; existing timestamp query methods in `GpuContext` and `ForwardRenderer`.
 
-**State:** Implemented and exercised in Studio locally; push/workflow verification is pending.
+**State:** The opaque-to-tonemap interval is pushed and its CI, COWT and progress workflows passed. Separate Studio water-pass display is implemented locally and has passed local builds/tests; the renderer's water-query benchmark passes, but a Studio scene with water has not yet been exercised. The extension is awaiting the next grouped push.
 
-**Deliverable:** An opt-in Studio profiling control and per-pass GPU duration display, with explicit unavailable state when the adapter or device does not support timestamp queries. Keep CPU submission time separate from GPU execution time.
+**Deliverable:** An opt-in Studio profiling control and GPU interval display, with explicit unavailable state when the adapter or device does not support timestamp queries. Keep CPU submission time separate from GPU execution time.
 
-**Evidence:** default workspace and world-partition feature builds pass; the optional-feature unit test and timestamp-pair decoding tests pass; the release RTX 3050 benchmark emitted CPU submit, wall and GPU pass samples; Studio displayed GPU opaque-to-tonemap time (~1.66 ms in the observed frame) separately from CPU submission (~1.49 ms). Readback is asynchronous and may lag by a frame. Query support is optional and the control is unavailable when device creation cannot enable it.
+**Evidence:** default workspace and world-partition feature builds pass; the optional-feature unit test and four-timestamp decoding tests pass; the release RTX 3050 benchmark emitted CPU submit, wall and GPU pass samples. Studio displayed GPU opaque-to-tonemap at 2.759 ms and CPU submission at 2.68 ms in the latest live no-water check, with an explicit no-water state. With `GV_WATER=1`, the renderer benchmark captured 297 water-pass samples (median 0.014336 ms, p95 0.016384 ms). Readback is asynchronous and may lag by a frame. Query support is optional and the control is unavailable when device creation cannot enable it.
 
 ## 3. Add renderer-wide GPU budget admission
 
-**State:** Next implementation slice.
+**State:** First admission slice implemented locally. The API checks the consolidated renderer-owned estimate when resizing or rebuilding screen targets; streamed caches and other resources still use separate category limits. Studio controls and admission on the remaining allocation paths are still outstanding.
 
 **Dependencies:** consolidated renderer, attachment, water, environment, material and streamed-texture accounting.
 
 **Deliverable:** A documented logical-payload budget with overflow-safe admission and rollback for controlled renderer allocations. Preserve category budgets where they protect separate caches; show the combined tracked estimate and remaining budget in Studio.
 
-**Evidence:** boundary, overflow, rejection and release tests; GPU benchmark for the largest controlled allocations; state clearly that logical payload is not driver-reported VRAM usage.
+**Evidence:** pure exact-fit, underflow and overflow replacement-math tests; GPU-backed rejection and target-preservation coverage; workspace clippy and renderer/Studio tests; state clearly that logical payload is not driver-reported VRAM usage.
 
 ## 4. Complete open-world streaming stress evidence
 

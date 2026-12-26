@@ -341,24 +341,30 @@ impl InstancedMesh {
     /// Estimated GPU payload retained by this externally owned foliage asset.
     /// Texture sizes count RGBA8 mip payload; driver allocation overhead is not exposed by wgpu.
     pub fn gpu_memory_bytes(&self) -> u64 {
-        let buffers = [
-            &self.vertices,
-            &self.indices,
-            &self.instances,
-            &self.previous_instances,
-            &self.camera,
-            &self.shadow_camera,
-            &self.history,
-            &self.cutoff,
-        ]
-        .into_iter()
-        .map(Buffer::size)
-        .sum::<u64>();
+        let buffers = crate::saturating_payload_sum(
+            [
+                &self.vertices,
+                &self.indices,
+                &self.instances,
+                &self.previous_instances,
+                &self.camera,
+                &self.shadow_camera,
+                &self.history,
+                &self.cutoff,
+            ]
+            .into_iter()
+            .map(Buffer::size),
+        );
         let cached_shadow_cameras = self
             .shadow_bindings
             .lock()
-            .map_or(0, |bindings| bindings.values().map(|cached| cached.camera.size()).sum());
-        buffers + cached_shadow_cameras + self.color_texture_bytes + self.material_texture_bytes
+            .map_or(0, |bindings| crate::saturating_payload_sum(bindings.values().map(|cached| cached.camera.size())));
+        crate::saturating_payload_sum([
+            buffers,
+            cached_shadow_cameras,
+            self.color_texture_bytes,
+            self.material_texture_bytes,
+        ])
     }
 
     /// CPU upload scratch capacity retained by this asset.

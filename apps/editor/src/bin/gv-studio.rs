@@ -2464,6 +2464,14 @@ impl eframe::App for Studio {
                             Some(time) => ui.label(format!("GPU opaque-to-tonemap: {:.3} ms", time.as_secs_f64() * 1000.)),
                             None => ui.label("GPU opaque-to-tonemap: waiting for readback"),
                         };
+                        if viewport.gpu_water_pass_present {
+                            match viewport.gpu_water_time {
+                                Some(time) => ui.label(format!("GPU water draw: {:.3} ms", time.as_secs_f64() * 1000.)),
+                                None => ui.label("GPU water draw: waiting for readback"),
+                            };
+                        } else {
+                            ui.small("GPU water draw: no water surfaces in the captured frame");
+                        }
                     }
                     if let Some(error) = &viewport.gpu_timing_error {
                         ui.colored_label(Color32::LIGHT_RED, format!("GPU timing: {error}"));

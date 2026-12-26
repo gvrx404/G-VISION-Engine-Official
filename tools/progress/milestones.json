@@ -779,6 +779,27 @@
             "crates/gv-render-wgpu/examples/gpu_benchmark.rs",
             "docs/FRAME_GRAPH.md"
           ]
+        },
+        {
+          "name": "Prevent GPU payload totals from wrapping on aggregation",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/lib.rs",
+            "crates/gv-render-wgpu/src/instanced_mesh.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "docs/FRAME_GRAPH.md"
+          ]
+        },
+        {
+          "name": "Admit screen-target changes against consolidated renderer GPU payload budget",
+          "status": "partial",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "docs/FRAME_GRAPH.md",
+            "docs/PRODUCTION_ROADMAP.md",
+            "tools/progress/backlog.txt"
+          ]
         }
       ]
     },

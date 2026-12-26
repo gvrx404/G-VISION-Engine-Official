@@ -1,5 +1,9 @@
 use std::collections::HashMap;
 
+pub(crate) fn saturating_payload_sum(bytes: impl IntoIterator<Item = u64>) -> u64 {
+    bytes.into_iter().fold(0, u64::saturating_add)
+}
+
 mod ambient_occlusion;
 mod auto_exposure;
 mod bloom;
@@ -33,6 +37,17 @@ mod timestamp_tests {
         assert_eq!(gpu_timestamp_duration(0, 4, f32::NAN), None);
         assert_eq!(gpu_timestamp_duration(0, 4, 0.), None);
         assert_eq!(gpu_timestamp_duration(0, u64::MAX, f32::MAX), None);
+    }
+}
+
+#[cfg(test)]
+mod payload_accounting_tests {
+    use super::saturating_payload_sum;
+
+    #[test]
+    fn payload_totals_saturate_instead_of_wrapping() {
+        assert_eq!(saturating_payload_sum([12, 30, 58]), 100);
+        assert_eq!(saturating_payload_sum([u64::MAX - 7, 8]), u64::MAX);
     }
 }
 

@@ -41,6 +41,8 @@ pub struct ViewportStats {
     pub gpu_capabilities: Arc<gv_render_wgpu::GpuCapabilities>,
     /// Last non-blocking GPU render interval, separate from CPU submission time.
     pub gpu_render_time: Option<Duration>,
+    pub gpu_water_time: Option<Duration>,
+    pub gpu_water_pass_present: bool,
     pub gpu_timing_enabled: bool,
     pub gpu_timing_error: Option<String>,
     /// RGBA8 offscreen color target size, excluding backend allocation overhead.
@@ -107,8 +109,11 @@ pub struct GpuViewport {
     timestamp_resolve: Option<wgpu::Buffer>,
     timestamp_readback: Option<wgpu::Buffer>,
     timestamp_receiver: Option<mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>>,
+    timestamp_water_expected: bool,
     gpu_timing_enabled: bool,
     gpu_render_time: Option<Duration>,
+    gpu_water_time: Option<Duration>,
+    gpu_water_pass_present: bool,
     gpu_timing_error: Option<String>,
     ui_renderer: egui_wgpu::RenderState,
     target: wgpu::Texture,
@@ -141,10 +146,9 @@ fn attachments(renderer: &ForwardRenderer, size: [u32; 2]) -> wgpu::Texture {
     })
 }
 
-fn decode_timestamp_pair(bytes: &[u8]) -> Option<(u64, u64)> {
-    let start = u64::from_ne_bytes(bytes.get(..8)?.try_into().ok()?);
-    let end = u64::from_ne_bytes(bytes.get(8..16)?.try_into().ok()?);
-    Some((start, end))
+fn decode_timestamp_pairs(bytes: &[u8]) -> Option<[(u64, u64); 2]> {
+    let timestamp = |offset| Some(u64::from_ne_bytes(bytes.get(offset..offset + 8)?.try_into().ok()?));
+    Some([(timestamp(0)?, timestamp(8)?), (timestamp(16)?, timestamp(24)?)])
 }
 
 impl GpuViewport {
@@ -154,6 +158,7 @@ impl GpuViewport {
         }
         if let Err(error) = self.renderer.gpu.device.poll(wgpu::PollType::Poll) {
             self.gpu_timing_error = Some(error.to_string());
+            self.timestamp_water_expected = false;
             self.timestamp_receiver = None;
             return;
         }
@@ -167,10 +172,10 @@ impl GpuViewport {
                 };
                 let ticks = match readback.slice(..).get_mapped_range() {
                     Ok(bytes) => {
-                        let pair = decode_timestamp_pair(&bytes);
+                        let pairs = decode_timestamp_pairs(&bytes);
                         drop(bytes);
                         readback.unmap();
-                        pair
+                        pairs
                     }
                     Err(error) => {
                         self.gpu_timing_error = Some(error.to_string());
@@ -178,7 +183,15 @@ impl GpuViewport {
                         return;
                     }
                 };
-                self.gpu_render_time = ticks.and_then(|(start, end)| self.renderer.gpu.timestamp_duration(start, end));
+                self.gpu_render_time =
+                    ticks.and_then(|pairs| self.renderer.gpu.timestamp_duration(pairs[0].0, pairs[0].1));
+                self.gpu_water_time =
+                    ticks.and_then(|pairs| self.renderer.gpu.timestamp_duration(pairs[1].0, pairs[1].1));
+                self.gpu_water_pass_present = self.timestamp_water_expected;
+                if !self.gpu_water_pass_present || self.gpu_water_time.is_none() {
+                    self.gpu_water_time = None;
+                }
+                self.timestamp_water_expected = false;
                 if self.gpu_render_time.is_none() {
                     self.gpu_timing_error = Some("GPU timestamp readback was truncated or invalid".into());
                 }
@@ -186,10 +199,12 @@ impl GpuViewport {
             }
             Some(Ok(Err(error))) => {
                 self.gpu_timing_error = Some(error.to_string());
+                self.timestamp_water_expected = false;
                 self.timestamp_receiver = None;
             }
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
                 self.gpu_timing_error = Some("timestamp readback callback disconnected".into());
+                self.timestamp_water_expected = false;
                 self.timestamp_receiver = None;
             }
             Some(Err(mpsc::TryRecvError::Empty)) | None => {}
@@ -216,6 +231,9 @@ impl GpuViewport {
         if self.gpu_timing_enabled != enabled {
             self.gpu_timing_enabled = enabled;
             self.mesh_dirty = true;
+            self.gpu_render_time = None;
+            self.gpu_water_time = None;
+            self.gpu_water_pass_present = false;
         }
         self.gpu_timing_error = None;
         Ok(())
@@ -295,6 +313,8 @@ impl GpuViewport {
             size: self.size,
             gpu_capabilities: Arc::clone(&self.gpu_capabilities),
             gpu_render_time: self.gpu_render_time,
+            gpu_water_time: self.gpu_water_time,
+            gpu_water_pass_present: self.gpu_water_pass_present,
             gpu_timing_enabled: self.gpu_timing_enabled,
             gpu_timing_error: self.gpu_timing_error.clone(),
             viewport_color_bytes: u64::from(self.size[0]) * u64::from(self.size[1]) * 4,
@@ -353,17 +373,17 @@ impl GpuViewport {
                 let queries = renderer.gpu.device.create_query_set(&wgpu::QuerySetDescriptor {
                     label: Some("Studio render timestamps"),
                     ty: wgpu::QueryType::Timestamp,
-                    count: 2,
+                    count: 4,
                 });
                 let resolve = renderer.gpu.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("Studio timestamp resolve"),
-                    size: 16,
+                    size: 32,
                     usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
                     mapped_at_creation: false,
                 });
                 let readback = renderer.gpu.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("Studio timestamp readback"),
-                    size: 16,
+                    size: 32,
                     usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 });
@@ -379,8 +399,11 @@ impl GpuViewport {
             timestamp_resolve,
             timestamp_readback,
             timestamp_receiver: None,
+            timestamp_water_expected: false,
             gpu_timing_enabled: false,
             gpu_render_time: None,
+            gpu_water_time: None,
+            gpu_water_pass_present: false,
             gpu_timing_error: None,
             ui_renderer: ui_renderer.clone(),
             target,
@@ -546,11 +569,15 @@ impl GpuViewport {
         }
         let output = self.target.create_view(&Default::default());
         let capture_gpu_timing = self.gpu_timing_enabled && self.timestamp_receiver.is_none();
+        let capture_water_timing = capture_gpu_timing && self.renderer.water_surface_count() > 0;
         {
             let mut frame = self.renderer.frame(&output);
             if capture_gpu_timing {
                 let queries = self.timestamp_queries.as_ref().ok_or("GPU timestamp query set is missing")?;
                 frame.set_timestamps(queries).map_err(|error| error.to_string())?;
+                if capture_water_timing {
+                    frame.set_water_timestamps(queries).map_err(|error| error.to_string())?;
+                }
             }
             frame.begin_frame(Camera { view, projection, position: eye }).map_err(|e| e.to_string())?;
             frame.execute(&RenderGraph::forward()).map_err(|e| e.to_string())?;
@@ -564,14 +591,15 @@ impl GpuViewport {
                 self.renderer.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("Studio timestamp resolve"),
                 });
-            encoder.resolve_query_set(queries, 0..2, resolve, 0);
-            encoder.copy_buffer_to_buffer(resolve, 0, readback, 0, 16);
+            encoder.resolve_query_set(queries, 0..4, resolve, 0);
+            encoder.copy_buffer_to_buffer(resolve, 0, readback, 0, 32);
             self.renderer.gpu.queue.submit([encoder.finish()]);
             let (sender, receiver) = mpsc::channel();
             readback.slice(..).map_async(wgpu::MapMode::Read, move |result| {
                 let _ = sender.send(result);
             });
             self.timestamp_receiver = Some(receiver);
+            self.timestamp_water_expected = capture_water_timing;
             ctx.request_repaint_after(Duration::from_millis(8));
         }
         if resized || self.texture.is_none() {
@@ -682,14 +710,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn timestamp_readback_requires_a_complete_pair() {
-        let mut bytes = [0; 16];
-        bytes[..8].copy_from_slice(&123u64.to_ne_bytes());
-        bytes[8..].copy_from_slice(&456u64.to_ne_bytes());
-        assert_eq!(decode_timestamp_pair(&bytes), Some((123, 456)));
-        assert_eq!(decode_timestamp_pair(&bytes[..15]), None);
-        assert_eq!(decode_timestamp_pair(&bytes[..8]), None);
-        assert_eq!(decode_timestamp_pair(&[]), None);
+    fn timestamp_readback_requires_complete_render_and_water_pairs() {
+        let mut bytes = [0; 32];
+        for (offset, value) in [(0, 123u64), (8, 456), (16, 789), (24, 987)] {
+            bytes[offset..offset + 8].copy_from_slice(&value.to_ne_bytes());
+        }
+        assert_eq!(decode_timestamp_pairs(&bytes), Some([(123, 456), (789, 987)]));
+        assert_eq!(decode_timestamp_pairs(&bytes[..31]), None);
+        assert_eq!(decode_timestamp_pairs(&bytes[..16]), None);
+        assert_eq!(decode_timestamp_pairs(&bytes[..8]), None);
+        assert_eq!(decode_timestamp_pairs(&[]), None);
     }
 
     #[test]
