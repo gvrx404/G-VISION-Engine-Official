@@ -44,11 +44,13 @@
           "id": "migration",
           "name": "Upgrade and back up an older project through Studio with rollback on failure",
           "status": "partial",
-          "verification": "legacy_and_invalid_scenes; scene_lights_round_trip_and_legacy_default; conditional_script_scene_round_trips_and_legacy_script_version_stays_readable; saving_a_legacy_scene_creates_one_synced_pre_migration_backup; current_object_records_roundtrip_shared_scene_data; shared_scene_document_carries_lighting_without_renderer_types; legacy_project_descriptor_migrates_only_after_scene_validation_and_keeps_backup; invalid_legacy_project_is_not_migrated_and_conflicting_backup_blocks_upgrade; project_open_uses_the_descriptor_selected_startup_scene; fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes. gv-core owns the shared SceneDocument and lighting setting types without renderer dependencies. Studio retains outer scene document encoding and validation; GVSC object record encoding and decoding is shared in gv-core. GVPJ1 descriptors upgrade to GVPJ2 after startup-scene validation, preserve the original descriptor and reject unsafe startup paths. Scene-format migration and full export packaging remain.",
+          "verification": "legacy_and_invalid_scenes; scene_lights_round_trip_and_legacy_default; conditional_script_scene_round_trips_and_legacy_script_version_stays_readable; script_breakpoint_and_node_step_hold_physics_until_fixed_tick_resumes; shared_playback_runs_authored_events_and_reports_effect_failure; shared_playback_rejects_a_replaced_or_shorter_scene_without_indexing_it; decoded_document_executes_in_shared_runtime_without_editor_state; scene_hierarchy_validation_rejects_missing_parents_cycles_and_invalid_transforms; saving_a_legacy_scene_creates_one_synced_pre_migration_backup; current_object_records_roundtrip_shared_scene_data; shared_scene_document_carries_lighting_without_renderer_types; shared_document_codec_roundtrips_and_rejects_invalid_headers_and_settings; project_descriptor_and_scene_are_created_and_opened; invalid_scene_blocks_creation_and_legacy_migration; opened_project_scene_runs_in_the_shared_headless_playback; legacy_project_descriptor_migrates_only_after_scene_validation_and_keeps_backup; invalid_legacy_project_is_not_migrated_and_conflicting_backup_blocks_upgrade; project_open_uses_the_descriptor_selected_startup_scene; fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes. gv-core owns SceneDocument, renderer-independent lighting settings, bounded GVSC document encoding/decoding, hierarchy validation, and UI-independent script playback. gv-project owns project creation, bounded descriptor parsing, startup-scene validation/loading, and guarded GVPJ1-to-GVPJ2 migration. Studio retains backend capability checks, camera-count validation, scene-file replacement and migration backup policy. Session orchestration and full export packaging remain editor-owned.",
           "paths": [
             "apps/editor/src/bin/gv-studio.rs",
             "crates/gv-core/src/scene.rs",
-            "apps/editor/src/studio_project.rs",
+            "crates/gv-project/src/lib.rs",
+            "crates/gv-project/Cargo.toml",
+            "apps/editor/Cargo.toml",
             "docs/STUDIO_PHASES.md"
           ]
         }
@@ -345,5 +347,5 @@
   ],
   "branch": "dev/shared-runtime-next",
   "dirty": false,
-  "head": "07310591"
+  "head": "cdeee115"
 }

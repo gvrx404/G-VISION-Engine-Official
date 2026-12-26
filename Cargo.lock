@@ -1237,6 +1237,7 @@ dependencies = [
  "gv-jolt",
  "gv-nav",
  "gv-physics",
+ "gv-project",
  "gv-render",
  "gv-render-wgpu",
  "gv-terrain",
@@ -1331,6 +1332,15 @@ dependencies = [
  "glam",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "gv-project"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "gv-core",
+ "uuid",
 ]
 
 [[package]]
