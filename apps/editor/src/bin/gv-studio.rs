@@ -21,7 +21,6 @@ mod studio_recovery;
 mod studio_script;
 #[path = "../studio_terrain.rs"]
 mod studio_terrain;
-use studio_mesh::valid_mesh_name;
 
 fn read_editor_preference(path: &std::path::Path) -> Option<String> {
     use std::io::Read;
@@ -328,7 +327,7 @@ impl StudioQuality {
     }
 }
 
-const DEFAULT_MATERIAL: [f32; 4] = [0.22, 0.48, 0.63, 0.];
+const DEFAULT_MATERIAL: [f32; 4] = gv_core::scene::DEFAULT_SCENE_MATERIAL;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct SunSettings {
@@ -1809,21 +1808,8 @@ fn encode_scene(objects: &[Object]) -> String {
 }
 
 fn encode_scene_document(objects: &[Object], sun: SunSettings, point: PointSettings, spot: SpotSettings) -> String {
-    use std::fmt::Write as _;
-    let graphs = objects.iter().any(|object| matches!(object.script, studio_script::Program::Graph(_)));
-    let scripted = graphs || objects.iter().any(|object| object.camera.is_some() || !object.script.links().is_empty());
-    let conditional = objects.iter().any(|object| {
-        object.script.links().iter().any(|link| !matches!(link.condition, gv_core::visual_script::Condition::Always))
-    });
-    let version = if graphs {
-        "GVSC21"
-    } else if conditional {
-        "GVSC20"
-    } else if scripted {
-        "GVSC19"
-    } else {
-        "GVSC18"
-    };
+    let encoded_objects = gv_core::scene::encode_objects(objects);
+    let (version, object_records) = encoded_objects.split_once('\n').expect("GVSC encoder emits a version line");
     let mut data = format!(
         "{version}\nSUN {} {} {} {} {} {} {} {}\nPOINT {} {} {} {} {} {} {} {} {}\nSPOT {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
         sun.azimuth,
@@ -1857,44 +1843,7 @@ fn encode_scene_document(objects: &[Object], sun: SunSettings, point: PointSetti
         spot.inner_angle,
         spot.outer_angle
     );
-    for object in objects {
-        let factors = object.pbr_override.unwrap_or([-1., -1.]);
-        let _ = write!(
-            data,
-            "{}\t{}\t{} {} {} {} {} {} {} {} {} {}\t{}\t{}\t{} {} {} {} {} {} {}",
-            object.id,
-            object.parent.map_or_else(|| "-".to_owned(), |id| id.to_string()),
-            object.position.x,
-            object.position.y,
-            object.position.z,
-            object.size.x,
-            object.size.y,
-            object.size.z,
-            object.rotation.x,
-            object.rotation.y,
-            object.rotation.z,
-            object.rotation.w,
-            object.name,
-            object.mesh.as_deref().unwrap_or("-"),
-            object.material[0],
-            object.material[1],
-            object.material[2],
-            object.material[3],
-            factors[0],
-            factors[1],
-            u8::from(object.dynamic_body)
-        );
-        if scripted {
-            data.push('\t');
-            studio_script::encode(&object.script, &mut data);
-            if let Some(c) = object.camera {
-                let _ = write!(data, "\t{} {} {} {}", c.yaw, c.pitch, c.distance, c.fov);
-            } else {
-                data.push_str("\t-");
-            }
-        }
-        data.push('\n');
-    }
+    data.push_str(object_records);
     data
 }
 
@@ -2241,189 +2190,9 @@ fn decode_scene(data: &str) -> std::io::Result<Vec<Object>> {
 }
 
 fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
+    let objects = gv_core::scene::decode_objects(data)?;
     let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
-    let mut lines = data.lines();
-    let version = lines.next();
-    let graphs = version == Some("GVSC21");
-    let scripted = graphs || matches!(version, Some("GVSC19" | "GVSC20"));
-    let version = if scripted { Some("GVSC18") } else { version };
-    if !matches!(
-        version,
-        Some("GVSC1" | "GVSC2" | "GVSC3" | "GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10" | "GVSC18")
-    ) {
-        return Err(invalid());
-    }
-    let object_count = lines.clone().count();
-    if !(1..=4096).contains(&object_count) {
-        return Err(invalid());
-    }
-    let mut objects = Vec::new();
-    objects.try_reserve_exact(object_count).map_err(|_| std::io::Error::other("Unable to allocate scene objects"))?;
-    let mut ids = std::collections::HashSet::new();
-    ids.try_reserve(object_count).map_err(|_| std::io::Error::other("Unable to allocate scene object IDs"))?;
-    for line in lines {
-        let (line, script, camera) = if scripted {
-            let (line, camera) = line.rsplit_once('\t').ok_or_else(invalid)?;
-            let camera = if camera == "-" { None } else { Some(PlayCamera::decode(camera).ok_or_else(invalid)?) };
-            let (line, script) = line.rsplit_once('\t').ok_or_else(invalid)?;
-            let script = studio_script::decode(script).ok_or_else(invalid)?;
-            if !graphs && matches!(script, studio_script::Program::Graph(_)) {
-                return Err(invalid());
-            }
-            (line, script, camera)
-        } else {
-            (line, Default::default(), None)
-        };
-        let (id, line) =
-            if matches!(version, Some("GVSC3" | "GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10" | "GVSC18"))
-            {
-                let (id, rest) = line.split_once('\t').ok_or_else(invalid)?;
-                (uuid::Uuid::parse_str(id).map_err(|_| invalid())?, rest)
-            } else {
-                (uuid::Uuid::new_v4(), line)
-            };
-        if id.is_nil() || !ids.insert(id) {
-            return Err(invalid());
-        }
-        let (parent, line) =
-            if matches!(version, Some("GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10" | "GVSC18")) {
-                let (parent, rest) = line.split_once('\t').ok_or_else(invalid)?;
-                let parent =
-                    if parent == "-" { None } else { Some(uuid::Uuid::parse_str(parent).map_err(|_| invalid())?) };
-                (parent, rest)
-            } else {
-                (None, line)
-            };
-        let mut mesh = None;
-        let mut material = DEFAULT_MATERIAL;
-        let mut pbr_override = None;
-        let mut dynamic_body = true;
-        let (numbers, name) = if matches!(
-            version,
-            Some("GVSC2" | "GVSC3" | "GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10" | "GVSC18")
-        ) {
-            let (numbers, name) = line.split_once('\t').ok_or_else(invalid)?;
-            let name = if matches!(version, Some("GVSC8" | "GVSC10" | "GVSC18")) {
-                let (name, rest) = name.split_once('\t').ok_or_else(invalid)?;
-                let (reference, values) = rest.split_once('\t').ok_or_else(invalid)?;
-                let expected_material_values = if version == Some("GVSC18") {
-                    7
-                } else if version == Some("GVSC10") {
-                    6
-                } else {
-                    4
-                };
-                if values.split_whitespace().count() != expected_material_values {
-                    return Err(invalid());
-                }
-                let values: Vec<f32> =
-                    values.split_whitespace().map(str::parse).collect::<Result<_, _>>().map_err(|_| invalid())?;
-                if values.len() != expected_material_values
-                    || values[..4].iter().any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
-                {
-                    return Err(invalid());
-                }
-                material.copy_from_slice(&values[..4]);
-                if matches!(version, Some("GVSC10" | "GVSC18")) {
-                    pbr_override = match [values[4], values[5]] {
-                        [-1., -1.] => None,
-                        [metallic, roughness]
-                            if metallic.is_finite()
-                                && roughness.is_finite()
-                                && (0. ..=1.).contains(&metallic)
-                                && (0. ..=1.).contains(&roughness) =>
-                        {
-                            Some([metallic, roughness])
-                        }
-                        _ => return Err(invalid()),
-                    };
-                }
-                if version == Some("GVSC18") {
-                    dynamic_body = match values[6] {
-                        0. => false,
-                        1. => true,
-                        _ => return Err(invalid()),
-                    };
-                } else if reference != "-" {
-                    dynamic_body = false;
-                }
-                if reference != "-" {
-                    if !valid_mesh_name(reference) {
-                        return Err(invalid());
-                    }
-                    mesh = Some(reference.to_owned());
-                }
-                name
-            } else if version == Some("GVSC7") {
-                let (name, reference) = name.split_once('\t').ok_or_else(invalid)?;
-                if reference != "-" {
-                    if !valid_mesh_name(reference) {
-                        return Err(invalid());
-                    }
-                    mesh = Some(reference.to_owned());
-                }
-                name
-            } else {
-                name
-            };
-            if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
-                return Err(invalid());
-            }
-            (numbers, name.to_owned())
-        } else {
-            (line, format!("Cube {:02}", objects.len() + 1))
-        };
-        let expected_values =
-            if matches!(version, Some("GVSC6" | "GVSC7" | "GVSC8" | "GVSC10" | "GVSC18")) { 10 } else { 6 };
-        if numbers.split_whitespace().count() != expected_values {
-            return Err(invalid());
-        }
-        let v: Vec<f32> =
-            numbers.split_whitespace().map(str::parse).collect::<Result<_, _>>().map_err(|_| invalid())?;
-        if v.len() != expected_values
-            || v.iter().any(|x| !x.is_finite() || x.abs() > 1_000_000.)
-            || v[3..6].iter().any(|x| *x < 0.000001)
-        {
-            return Err(invalid());
-        }
-        let rotation = if matches!(version, Some("GVSC6" | "GVSC7" | "GVSC8" | "GVSC10" | "GVSC18")) {
-            let q = Quat::from_xyzw(v[6], v[7], v[8], v[9]);
-            if (q.length_squared() - 1.).abs() > 0.01 {
-                return Err(invalid());
-            }
-            q.normalize()
-        } else {
-            Quat::IDENTITY
-        };
-        if mesh.is_some() && dynamic_body {
-            return Err(invalid());
-        }
-        objects.push(Object {
-            material,
-            pbr_override,
-            dynamic_body,
-            script,
-            camera,
-            mesh,
-            rotation,
-            id,
-            parent,
-            name,
-            position: Vec3::new(v[0], v[1], v[2]),
-            size: Vec3::new(v[3], v[4], v[5]),
-        });
-    }
-    if version == Some("GVSC4") {
-        let sizes: std::collections::HashMap<_, _> = objects.iter().map(|o| (o.id, o.size)).collect();
-        for object in &mut objects {
-            if let Some(parent) = object.parent {
-                let size = *sizes.get(&parent).ok_or_else(invalid)?;
-                object.position /= size;
-                object.size /= size;
-            }
-        }
-    }
-    if objects.iter().filter(|o| o.camera.is_some()).count() > 1 || world_transforms(&objects).is_none() {
+    if objects.iter().filter(|object| object.camera.is_some()).count() > 1 || world_transforms(&objects).is_none() {
         return Err(invalid());
     }
     Ok(objects)

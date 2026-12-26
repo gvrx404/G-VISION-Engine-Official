@@ -8,6 +8,7 @@ use std::time::Duration;
 
 #[path = "studio_script/graph_ui.rs"]
 mod graph_ui;
+#[cfg(test)]
 pub use gv_core::visual_script::codec::{decode, encode};
 
 struct Target {

@@ -81,7 +81,7 @@
             "crates/gv-core/src/visual_script.rs",
             "crates/gv-core/src/visual_script/graph.rs",
             "apps/editor/src/studio_script.rs",
-            "apps/editor/src/studio_script/codec.rs",
+            "crates/gv-core/src/visual_script/codec.rs",
             "apps/editor/src/studio_script/graph_ui.rs",
             "apps/editor/src/bin/gv-studio.rs"
           ]

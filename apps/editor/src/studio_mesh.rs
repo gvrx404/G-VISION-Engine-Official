@@ -13,11 +13,7 @@ use std::path::PathBuf;
 const DEFAULT_COLLISION_CACHE_BUDGET_BYTES: usize = 256 * 1024 * 1024;
 
 pub fn valid_mesh_name(name: &str) -> bool {
-    let Some((stem, extension)) = name.rsplit_once('.') else { return false };
-    matches!(extension, "obj" | "glb" | "gltf" | "gvc" | "gvm")
-        && !stem.is_empty()
-        && name.len() <= 80
-        && stem.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+    gv_core::scene::valid_mesh_name(name)
 }
 
 fn read_source(path: &std::path::Path) -> Result<Vec<u8>, String> {
