@@ -2,6 +2,7 @@ use std::time::Duration;
 
 pub mod ecs_runtime;
 pub mod rollback;
+pub mod scene;
 pub mod visual_script;
 pub mod world_origin;
 

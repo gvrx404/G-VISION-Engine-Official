@@ -1,5 +1,6 @@
 use eframe::egui::*;
 use glam::{EulerRot, Mat4, Quat, Vec3};
+use gv_core::scene::{PlayCamera, SceneObject as Object};
 use gv_render_wgpu::{PointLight, SpotLight, ToneMapper};
 #[path = "../camera_recording.rs"]
 mod camera_recording;
@@ -439,28 +440,6 @@ struct SceneDocument {
     spot: SpotSettings,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct Object {
-    id: uuid::Uuid,
-    parent: Option<uuid::Uuid>,
-    name: String,
-    position: Vec3,
-    size: Vec3,
-    rotation: Quat,
-    mesh: Option<String>,
-    material: [f32; 4],
-    pbr_override: Option<[f32; 2]>,
-    dynamic_body: bool,
-    script: studio_script::Program,
-    camera: Option<PlayCamera>,
-}
-
-impl Object {
-    fn is_terrain(&self) -> bool {
-        self.mesh.as_deref().is_some_and(|name| name.ends_with(".gvc"))
-    }
-}
-
 fn starter_scene_objects() -> Vec<Object> {
     [
         Object {
@@ -519,35 +498,6 @@ fn trim_history(undo: &mut Vec<Vec<Object>>, redo: &mut Vec<Vec<Object>>, max_en
             break;
         };
         bytes = bytes.saturating_sub(history_bytes(&removed));
-    }
-}
-
-/// A perspective view anchored to the owning object's world position.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct PlayCamera {
-    yaw: f32,
-    pitch: f32,
-    distance: f32,
-    fov: f32,
-}
-
-impl PlayCamera {
-    fn decode(value: &str) -> Option<Self> {
-        let mut values = value.split_whitespace();
-        let mut read = || values.next()?.parse::<f32>().ok();
-        let view = Self { yaw: read()?, pitch: read()?, distance: read()?, fov: read()? };
-        (values.next().is_none()
-            && (-std::f32::consts::PI..=std::f32::consts::PI).contains(&view.yaw)
-            && (-1.53..=1.53).contains(&view.pitch)
-            && (0.1..=5000.).contains(&view.distance)
-            && (15.0..=110.).contains(&view.fov))
-        .then_some(view)
-    }
-
-    fn eye(self, target: Vec3) -> Vec3 {
-        target
-            + self.distance
-                * Vec3::new(self.yaw.sin() * self.pitch.cos(), self.pitch.sin(), self.yaw.cos() * self.pitch.cos())
     }
 }
 
