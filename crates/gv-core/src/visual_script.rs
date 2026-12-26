@@ -3,6 +3,7 @@
 //! module adds variables and forward branches without loops or dynamic calls.
 use std::sync::Arc;
 
+pub mod codec;
 pub mod graph;
 
 pub const MAX_ACTIONS: usize = 16;

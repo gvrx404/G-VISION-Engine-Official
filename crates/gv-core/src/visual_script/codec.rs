@@ -1,5 +1,8 @@
-use super::{Action, Condition, Event, Graph, Link, Op, Program, Script, MAX_ACTIONS};
-use gv_core::visual_script::graph::{Comparison, Input, Node, Value, MAX_VARIABLES};
+use super::{
+    graph::{Comparison, Graph, Input, Node, Op, Value, MAX_VARIABLES},
+    Action, Condition, Event, Link, Script, MAX_ACTIONS,
+};
+use crate::scene::SceneProgram as Program;
 use std::fmt::Write;
 
 pub fn encode(script: &Program, data: &mut String) {
@@ -240,4 +243,39 @@ fn decode_graph(text: &str) -> Option<Graph> {
         nodes.push(Node { event, op });
     }
     Graph::compile(&defaults, &nodes).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn roundtrip(program: Program) {
+        let mut encoded = String::new();
+        encode(&program, &mut encoded);
+        assert_eq!(decode(&encoded), Some(program));
+    }
+
+    #[test]
+    fn empty_and_guarded_link_programs_keep_their_serialized_form() {
+        roundtrip(Program::default());
+        let script = Script::try_compile(&[
+            Link { event: Event::Start, condition: Condition::Always, action: Action::Emission(0.8) },
+            Link { event: Event::Start, condition: Condition::EmissionAbove(0.5), action: Action::Tint([1., 0., 0.]) },
+        ])
+        .unwrap();
+        roundtrip(Program::Links(script));
+    }
+
+    #[test]
+    fn graph_program_roundtrips_and_malformed_programs_are_rejected() {
+        let script = Script::try_compile(&[Link {
+            event: Event::FixedUpdate,
+            condition: Condition::Always,
+            action: Action::Pulse { hz: 1.5 },
+        }])
+        .unwrap();
+        roundtrip(Program::Graph(Graph::from_script(&script)));
+        assert!(decode("graph:|start,act,-,emit,NaN").is_none());
+        assert!(decode("start,emit,0.5,trailing").is_none());
+    }
 }

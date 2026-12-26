@@ -6,11 +6,9 @@ use gv_core::visual_script::graph::{DispatchCursor, Graph, Instance, Op, Step};
 use gv_core::visual_script::{Action, Condition, Effect, Event, Link, Script, MAX_ACTIONS};
 use std::time::Duration;
 
-#[path = "studio_script/codec.rs"]
-mod codec;
 #[path = "studio_script/graph_ui.rs"]
 mod graph_ui;
-pub use codec::{decode, encode};
+pub use gv_core::visual_script::codec::{decode, encode};
 
 struct Target {
     state: Instance,
