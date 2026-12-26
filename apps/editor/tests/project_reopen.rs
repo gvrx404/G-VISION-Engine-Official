@@ -25,12 +25,17 @@ fn fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes() {
         .expect("launch the fresh Studio process");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    std::fs::remove_dir_all(&workspace).unwrap();
 
     assert!(output.status.success(), "Studio failed to reopen relocated project: {stderr}");
     assert!(stdout.contains(&relocated.display().to_string()), "{stdout}");
     assert!(stdout.contains("1 scene object(s)"), "{stdout}");
     assert!(stdout.contains("1 mesh asset(s)"), "{stdout}");
+    assert_eq!(
+        std::fs::read_to_string(relocated.join("gvision.gvproject")).unwrap(),
+        "GVPJ2\nstartup_scene=studio-scene.gvscene\n"
+    );
+    assert_eq!(std::fs::read(relocated.join("gvision.gvproject.pre-migration.bak")).unwrap(), b"GVPJ1\n");
+    std::fs::remove_dir_all(&workspace).unwrap();
 }
 
 #[test]
