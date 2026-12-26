@@ -4994,6 +4994,16 @@ mod tests {
 
         assert_eq!(studio.asset_index.missing_mesh_references(&studio.objects), ["old-name.obj"]);
         assert_eq!(studio.import_mesh_file(&source).unwrap(), "replacement.obj");
+        let unchanged = studio.objects.clone();
+        assert!(studio.repair_mesh_references("old-name.obj", "../outside.obj").is_err());
+        assert_eq!(studio.objects, unchanged);
+        assert!(studio.undo.is_empty());
+        studio.playing = true;
+        assert!(studio.repair_mesh_references("old-name.obj", "replacement.obj").is_err());
+        studio.playing = false;
+        assert_eq!(studio.objects, unchanged);
+        assert!(studio.undo.is_empty());
+
         assert_eq!(studio.repair_mesh_references("old-name.obj", "replacement.obj").unwrap(), 2);
         assert!(studio.scene_is_dirty());
         assert!(studio.objects.iter().all(|object| object.mesh.as_deref() == Some("replacement.obj")));
