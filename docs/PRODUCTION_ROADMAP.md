@@ -1,6 +1,6 @@
-# G-VISION production roadmap
+# G-VISION subsystem inventory
 
-This is a planning inventory, not a promise of commercial engine parity. Each checkbox is a scoped deliverable or verification task.
+See the [production plan](ENGINE_INTEGRATION.md) for the active release sequence. This detailed inventory is separate from the public integration score.
 Prototype milestones are tracked separately in [the milestone manifest](../tools/progress/milestones.json).
 Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). A checked box requires implementation and verification.
 
@@ -838,7 +838,7 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 - [ ] Device loss recovery
 - [ ] Swapchain recreation
 - [ ] GPU timestamp queries (Studio opaque-to-tonemap and water-pass display) (in progress)
-- [ ] GPU memory budgeting (renderer cap guards screen targets, mesh-buffer replacement, water registration and index growth; imported texture cache and other growth paths remain) (in progress)
+- [ ] GPU memory budgeting (renderer cap guards screen targets, mesh-buffer replacement, GPU culling, water, sky panoramas/atmosphere, environment, reflection-probe, indexed/virtual-material, streamed mesh texture, and clustered-light/cascade/point-shadow replacement and frame foliage admission; remaining cache paths need coverage) (in progress)
 - [ ] Resource lifetime tracking
 - [ ] Transient resource aliasing
 - [ ] Upload ring buffers
