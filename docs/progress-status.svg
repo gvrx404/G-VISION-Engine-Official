@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="11866" viewBox="0 0 1000 11866" role="img" aria-label="G-VISION milestone progress"><rect width="1000" height="11866" rx="14" fill="#000000"/><g font-family="Segoe UI,Arial,sans-serif">
 <text x="28" y="34" fill="#a8a8a8" font-size="12" font-weight="700" text-anchor="start">G-VISION / ENGINE PROGRESS</text>
 <text x="28" y="72" fill="#ffffff" font-size="31" font-weight="700" text-anchor="start">Development status</text>
-<text x="972" y="72" fill="#ffffff" font-size="34" font-weight="700" text-anchor="end">29.0%</text>
+<text x="972" y="72" fill="#ffffff" font-size="34" font-weight="700" text-anchor="end">29.2%</text>
 <rect x="28" y="90" width="944" height="8" rx="4" fill="#292929"/>
-<rect x="28" y="90" width="273.8" height="8" rx="4" fill="#30c96b"/>
-<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">449/1547 complete · 85 partial · 1013 planned</text>
+<rect x="28" y="90" width="275.6" height="8" rx="4" fill="#30c96b"/>
+<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">452/1549 complete · 86 partial · 1011 planned</text>
 <text x="28" y="164" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Prototype milestones</text>
 <circle cx="720" cy="159" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="730" y="164" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Done</text>
@@ -69,7 +69,7 @@
 <text x="58" y="971" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Asset records</text>
 <rect x="348" y="182" width="304" height="6912" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="362" y="205" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Rendering</text>
-<text x="362" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">53/56 complete</text>
+<text x="362" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">55/58 complete</text>
 <circle cx="366" cy="251" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="378" y="255" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Forward renderer</text>
 <circle cx="366" cy="279" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
@@ -240,6 +240,15 @@
 <circle cx="366" cy="2703" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="378" y="2707" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Provide typed builders for</text>
 <text x="378" y="2723" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">indexed PBR material map flags</text>
+<circle cx="366" cy="2747" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="2751" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Expose active GPU adapter</text>
+<text x="378" y="2767" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">identity, driver, device limits</text>
+<text x="378" y="2783" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">and enabled timestamp support</text>
+<text x="378" y="2799" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">in Studio</text>
+<circle cx="366" cy="2823" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
+<text x="378" y="2827" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Capture asynchronous GPU</text>
+<text x="378" y="2843" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">opaque-to-tonemap timing in</text>
+<text x="378" y="2859" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Studio</text>
 <rect x="668" y="182" width="304" height="6912" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="682" y="205" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Simulation</text>
 <text x="682" y="230" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">148/155 complete</text>
@@ -855,9 +864,9 @@
 <text x="28" y="8324" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Production roadmap · 1265 deliverables</text>
 <rect x="28" y="8340" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="42" y="8360" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Rendering</text>
-<text x="42" y="8383" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">59/225 complete</text>
+<text x="42" y="8383" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">60/225 complete</text>
 <rect x="42" y="8392" width="276" height="4" rx="2" fill="#303030"/>
-<rect x="42" y="8392" width="72.4" height="4" rx="2" fill="#30c96b"/>
+<rect x="42" y="8392" width="73.6" height="4" rx="2" fill="#30c96b"/>
 <rect x="348" y="8340" width="304" height="64" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="362" y="8360" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">World</text>
 <text x="362" y="8383" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">53/130 complete</text>
@@ -1515,5 +1524,5 @@
 <circle cx="366" cy="11771" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="378" y="11775" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Procedural terrain detail</text>
 <text x="378" y="11791" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">texture in World View</text>
-<text x="28" y="11850" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision 73b904b · Repository milestones</text>
+<text x="28" y="11850" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision 02a7659 · Repository milestones</text>
 </g></svg>

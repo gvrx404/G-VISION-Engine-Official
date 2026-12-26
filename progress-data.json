@@ -1467,6 +1467,32 @@
             "docs/INDEXED_MATERIALS.md"
           ],
           "evidencePresent": true
+        },
+        {
+          "name": "Expose active GPU adapter identity, driver, device limits and enabled timestamp support in Studio",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md",
+            "docs/PRODUCTION_ROADMAP.md",
+            "tools/progress/backlog.txt",
+            "crates/gv-render-wgpu/examples/gpu_capabilities.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Capture asynchronous GPU opaque-to-tonemap timing in Studio",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/bin/gv-studio.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/gpu_benchmark.rs",
+            "docs/FRAME_GRAPH.md"
+          ],
+          "evidencePresent": true
         }
       ]
     },
@@ -3254,16 +3280,16 @@
     }
   ],
   "roadmap": {
-    "total": 1547,
-    "done": 449,
-    "partial": 85,
+    "total": 1549,
+    "done": 452,
+    "partial": 86,
     "productionTotal": 1265,
     "areas": [
       {
         "name": "Rendering",
         "total": 225,
-        "done": 59,
-        "partial": 13,
+        "done": 60,
+        "partial": 14,
         "groups": 7
       },
       {
@@ -3378,6 +3404,11 @@
   },
   "commits": [
     {
+      "hash": "02a7659",
+      "subject": "Expose GPU capabilities and Studio timing",
+      "date": "2026-12-26T16:22:11+05:30"
+    },
+    {
       "hash": "73b904b",
       "subject": "Track renderer memory and bound resource staging",
       "date": "2026-12-26T09:20:28+05:30"
@@ -3411,11 +3442,6 @@
       "hash": "d9010fe",
       "subject": "Add cooked mesh residency controls",
       "date": "2026-12-26T04:12:45+05:30"
-    },
-    {
-      "hash": "f55e4cf",
-      "subject": "Reuse streaming and terrain update storage",
-      "date": "2026-12-26T03:12:32+05:30"
     }
   ],
   "groups": [
@@ -3425,7 +3451,7 @@
       "items": [
         {
           "name": "Adapter capability discovery",
-          "status": "planned"
+          "status": "done"
         },
         {
           "name": "Device loss recovery",
@@ -3436,8 +3462,8 @@
           "status": "planned"
         },
         {
-          "name": "GPU timestamp queries",
-          "status": "planned"
+          "name": "GPU timestamp queries (Studio opaque-to-tonemap)",
+          "status": "partial"
         },
         {
           "name": "GPU memory budgeting",
@@ -8764,5 +8790,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "73b904b"
+  "head": "02a7659"
 }

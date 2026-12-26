@@ -56,19 +56,19 @@
   {
     "date": "2026-12-26",
     "prototype": {
-      "done": 265,
+      "done": 267,
       "partial": 14,
-      "total": 282
+      "total": 284
     },
     "production": {
-      "done": 184,
-      "partial": 71,
+      "done": 185,
+      "partial": 72,
       "total": 1265
     },
     "overall": {
-      "done": 449,
-      "partial": 85,
-      "total": 1547
+      "done": 452,
+      "partial": 86,
+      "total": 1549
     }
   }
 ]
