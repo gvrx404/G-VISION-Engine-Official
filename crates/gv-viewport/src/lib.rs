@@ -1,6 +1,9 @@
-use eframe::egui;
+//! Shared offscreen GPU viewport for Studio and future runtime hosts.
+//! Rendering is performed by `gv-render-wgpu`; this crate owns egui texture
+//! presentation, resize policy, viewport timing and renderer diagnostics.
 use glam::{Mat4, Vec3};
 use gv_assets::mesh::{MaterialTexture, MeshSection, Wrap};
+use gv_core::scene::{scene_world_transforms, SceneDocument, SceneObject, SceneTransform};
 use gv_render::{Camera, RenderBackend, RenderGraph};
 use gv_render_wgpu::{
     BoxInstance, ForwardRenderer, GpuContext, MeshDraw, MeshTexture, MeshVertex, PointLight, SpotLight,
@@ -10,6 +13,8 @@ use std::sync::{mpsc, Arc, Weak};
 use std::time::{Duration, Instant};
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+const PROJECT_PREPARATION_MESH_CACHE_ENTRIES: usize = 256;
+const PROJECT_PREPARATION_MESH_CACHE_BUDGET: usize = 128 * 1024 * 1024;
 pub const DEFAULT_LIGHTS: ViewportLights = ViewportLights {
     sun: [-0.55, 0.83, 0.42, 1.],
     ambient: 1.,
@@ -20,6 +25,312 @@ pub const DEFAULT_LIGHTS: ViewportLights = ViewportLights {
     point: None,
     spot: None,
 };
+
+/// Build the renderer's primitive instances from an editor-authored scene.
+/// Mesh objects are skipped because their geometry is submitted through the mesh batch.
+/// Invalid hierarchy, transform, or material data rejects the whole snapshot.
+pub fn scene_box_instances(objects: &[SceneObject]) -> Option<Vec<BoxInstance>> {
+    let transforms = scene_world_transforms(objects)?;
+    let mut boxes = Vec::new();
+    boxes.try_reserve(objects.len()).ok()?;
+    for (object, transform) in objects.iter().zip(transforms) {
+        if object.mesh.is_some() {
+            continue;
+        }
+        if object.material.iter().any(|value| !value.is_finite()) {
+            return None;
+        }
+        boxes.push(BoxInstance {
+            center: transform.position.to_array(),
+            half_size: (transform.scale * 0.5).to_array(),
+            material: object.material,
+            rotation: transform.rotation.to_array(),
+        });
+    }
+    Some(boxes)
+}
+
+/// Build primitive instances from a complete scene document.
+pub fn document_box_instances(document: &SceneDocument) -> Option<Vec<BoxInstance>> {
+    scene_box_instances(&document.objects)
+}
+
+/// CPU-side render data prepared from one validated authored scene and its project assets.
+#[derive(Default)]
+pub struct SceneRenderData {
+    pub boxes: Vec<BoxInstance>,
+    pub mesh_vertices: Vec<MeshVertex>,
+    pub mesh_indices: Vec<u32>,
+    pub mesh_sections: Vec<MeshSection>,
+}
+
+/// Resolve project-root mesh references, decode them through `gv-assets`, and assemble one
+/// world-space primitive and mesh batch for a runtime or editor viewport.
+pub fn prepare_project_scene(root: &std::path::Path, document: &SceneDocument) -> Result<SceneRenderData, String> {
+    let transforms = scene_world_transforms(&document.objects)
+        .ok_or_else(|| "Scene hierarchy or transforms are invalid".to_owned())?;
+    let mut result = SceneRenderData::default();
+    result.boxes.try_reserve(document.objects.len()).map_err(|error| error.to_string())?;
+    let mut mesh_cache = HashMap::new();
+    mesh_cache.try_reserve(document.objects.len().min(256)).map_err(|error| error.to_string())?;
+    let mut cached_mesh_bytes = 0usize;
+    for (object, transform) in document.objects.iter().zip(transforms) {
+        let Some(name) = object.mesh.as_deref() else {
+            if object.material.iter().any(|value| !value.is_finite()) {
+                return Err(format!("{}: primitive material is non-finite", object.name));
+            }
+            result.boxes.push(BoxInstance {
+                center: transform.position.to_array(),
+                half_size: (transform.scale * 0.5).to_array(),
+                material: object.material,
+                rotation: transform.rotation.to_array(),
+            });
+            continue;
+        };
+        if !gv_core::scene::valid_mesh_name(name) {
+            return Err(format!("{}: invalid project mesh reference {name:?}", object.name));
+        }
+        if let Some(mesh) = mesh_cache.get(name) {
+            append_project_mesh(&mut result, mesh, object, transform, name)?;
+        } else {
+            let relative = std::path::Path::new("assets/meshes").join(name);
+            let path = gv_project::resolve_asset(root, &relative)
+                .map_err(|error| format!("{name}: could not resolve project mesh: {error}"))?;
+            let mesh = if name.ends_with(".gvc") {
+                let bytes = gv_assets::gltf_file::read_mesh_source(&path)
+                    .map_err(|error| format!("{name}: could not read project terrain cell: {error}"))?;
+                gv_terrain::cell::decode_mesh(&bytes)
+                    .ok_or_else(|| format!("{name}: project terrain cell is invalid or contains no visible geometry"))?
+            } else {
+                gv_assets::mesh_loader::load_mesh_file(&path)
+                    .map_err(|error| format!("{name}: could not decode project mesh: {error}"))?
+            };
+            append_project_mesh(&mut result, &mesh, object, transform, name)?;
+            let mesh_bytes = decoded_mesh_bytes(&mesh);
+            if mesh_cache.len() < PROJECT_PREPARATION_MESH_CACHE_ENTRIES
+                && mesh_bytes <= PROJECT_PREPARATION_MESH_CACHE_BUDGET.saturating_sub(cached_mesh_bytes)
+            {
+                cached_mesh_bytes = cached_mesh_bytes.saturating_add(mesh_bytes);
+                mesh_cache.insert(name.to_owned(), mesh);
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn append_project_mesh(
+    result: &mut SceneRenderData,
+    mesh: &gv_assets::mesh::Mesh,
+    object: &SceneObject,
+    transform: SceneTransform,
+    name: &str,
+) -> Result<(), String> {
+    append_mesh_instance(
+        mesh,
+        transform,
+        object.material,
+        object.pbr_override,
+        &mut result.mesh_vertices,
+        &mut result.mesh_indices,
+        &mut result.mesh_sections,
+    )
+    .map_err(|error| format!("{name}: {error}"))
+}
+
+fn decoded_mesh_bytes(mesh: &gv_assets::mesh::Mesh) -> usize {
+    let geometry = mesh
+        .vertices
+        .capacity()
+        .saturating_mul(std::mem::size_of::<gv_assets::mesh::Vertex>())
+        .saturating_add(mesh.indices.capacity().saturating_mul(std::mem::size_of::<u32>()))
+        .saturating_add(mesh.sections.capacity().saturating_mul(std::mem::size_of::<MeshSection>()));
+    mesh.sections.iter().fold(geometry, |total, section| {
+        [
+            &section.base_color,
+            &section.metallic_roughness,
+            &section.emissive,
+            &section.normal_map,
+            &section.ambient_occlusion,
+        ]
+        .into_iter()
+        .flatten()
+        .fold(total, |bytes, texture| {
+            bytes
+                .saturating_add(std::mem::size_of::<gv_assets::mesh::MaterialTexture>())
+                .saturating_add(texture.rgba.capacity())
+        })
+    })
+}
+
+/// Append one decoded mesh instance to the shared world-space render batch.
+/// Texture references and source indices are preserved through section-local offsetting.
+pub fn append_mesh_instance(
+    mesh: &gv_assets::mesh::Mesh,
+    transform: SceneTransform,
+    material: [f32; 4],
+    pbr_override: Option<[f32; 2]>,
+    vertices: &mut Vec<MeshVertex>,
+    indices: &mut Vec<u32>,
+    sections: &mut Vec<MeshSection>,
+) -> Result<(), String> {
+    if mesh.vertices.is_empty()
+        || mesh.indices.is_empty()
+        || !mesh.indices.len().is_multiple_of(3)
+        || mesh.sections.len() > gv_assets::mesh::MAX_MESH_SECTIONS
+        || mesh.indices.iter().any(|index| *index as usize >= mesh.vertices.len())
+        || !mesh.bounds_min.is_finite()
+        || !mesh.bounds_max.is_finite()
+        || mesh.bounds_min.cmpgt(mesh.bounds_max).any()
+        || mesh.sections.iter().any(|section| {
+            section.indices.start > section.indices.end || section.indices.end as usize > mesh.indices.len()
+        })
+    {
+        return Err("Mesh geometry or material section indices are invalid".into());
+    }
+    let mut section_end = 0;
+    for section in &mesh.sections {
+        if section.indices.start != section_end
+            || section.indices.end <= section.indices.start
+            || !section.indices.start.is_multiple_of(3)
+            || !section.indices.end.is_multiple_of(3)
+        {
+            return Err("Mesh material sections must cover contiguous triangle ranges".into());
+        }
+        if [
+            &section.base_color,
+            &section.metallic_roughness,
+            &section.emissive,
+            &section.normal_map,
+            &section.ambient_occlusion,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|texture| {
+            let [width, height] = texture.size;
+            width == 0
+                || height == 0
+                || u64::from(width)
+                    .checked_mul(u64::from(height))
+                    .and_then(|pixels| pixels.checked_mul(4))
+                    .is_none_or(|expected| expected != texture.rgba.len() as u64)
+        }) {
+            return Err("Mesh material section contains an invalid texture payload".into());
+        }
+        section_end = section.indices.end;
+    }
+    if !mesh.sections.is_empty() && section_end as usize != mesh.indices.len() {
+        return Err("Mesh material sections do not cover all indices".into());
+    }
+    if !transform.position.is_finite()
+        || !transform.rotation.is_finite()
+        || (transform.rotation.length_squared() - 1.).abs() > 0.001
+        || !transform.scale.is_finite()
+        || transform.position.abs().max_element() > 1_000_000.
+        || transform.scale.min_element() < 0.000001
+        || transform.scale.max_element() > 1_000_000.
+        || material.iter().any(|value| !value.is_finite())
+        || pbr_override.is_some_and(|pbr| pbr.iter().any(|value| !value.is_finite() || !(0. ..=1.).contains(value)))
+    {
+        return Err("Mesh instance transform or material values are invalid".into());
+    }
+    let section_count = if mesh.sections.is_empty() {
+        usize::from(!sections.last().is_some_and(is_default_opaque_section))
+    } else {
+        mesh.sections.len()
+    };
+    if vertices.len().saturating_add(mesh.vertices.len()) > 2_000_000
+        || indices.len().saturating_add(mesh.indices.len()) > 6_000_000
+        || sections.len().saturating_add(section_count) > gv_assets::mesh::MAX_MESH_SECTIONS
+    {
+        return Err("Scene mesh batch exceeds GPU geometry or draw limits".into());
+    }
+    vertices.try_reserve(mesh.vertices.len()).map_err(|error| error.to_string())?;
+    indices.try_reserve(mesh.indices.len()).map_err(|error| error.to_string())?;
+    sections.try_reserve(section_count).map_err(|error| error.to_string())?;
+    let vertex_offset = u32::try_from(vertices.len()).map_err(|_| "Scene mesh vertex offset overflow")?;
+    let first_index = u32::try_from(indices.len()).map_err(|_| "Scene mesh index offset overflow")?;
+    let tint = Vec3::new(material[0], material[1], material[2]);
+    for vertex in &mesh.vertices {
+        if !vertex.position.is_finite()
+            || !vertex.normal.is_finite()
+            || !vertex.color.is_finite()
+            || !vertex.uv.is_finite()
+            || !vertex.uv_mr.is_finite()
+            || !vertex.uv_emissive.is_finite()
+            || !vertex.uv_normal.is_finite()
+            || !vertex.uv_occlusion.is_finite()
+            || vertex.map_factors.iter().any(|value| !value.is_finite())
+            || vertex.alpha.iter().any(|value| !value.is_finite())
+            || !vertex.emissive.is_finite()
+            || vertex.pbr.iter().any(|value| !value.is_finite())
+            || vertex.position.cmplt(mesh.bounds_min).any()
+            || vertex.position.cmpgt(mesh.bounds_max).any()
+        {
+            return Err("Mesh contains non-finite vertex attributes".into());
+        }
+        let position = transform.position + transform.rotation * (vertex.position * transform.scale);
+        if !position.is_finite() || position.abs().max_element() > 1_000_000. {
+            return Err("Transformed mesh vertex exceeds the supported world bounds".into());
+        }
+    }
+    for vertex in &mesh.vertices {
+        let position = transform.position + transform.rotation * (vertex.position * transform.scale);
+        let normal = (transform.rotation * (vertex.normal / transform.scale)).normalize_or_zero();
+        let [red, green, blue] = (vertex.color * tint).to_array();
+        vertices.push(MeshVertex {
+            position: position.to_array(),
+            normal: normal.to_array(),
+            material: [red, green, blue, material[3]],
+            uv: vertex.uv.to_array(),
+            uv_mr: vertex.uv_mr.to_array(),
+            uv_emissive: vertex.uv_emissive.to_array(),
+            uv_normal: vertex.uv_normal.to_array(),
+            uv_occlusion: vertex.uv_occlusion.to_array(),
+            map_factors: vertex.map_factors,
+            alpha: vertex.alpha,
+            double_sided: u32::from(vertex.double_sided),
+            emissive: vertex.emissive.to_array(),
+            pbr: pbr_override.unwrap_or(vertex.pbr),
+        });
+    }
+    indices.extend(mesh.indices.iter().map(|index| index + vertex_offset));
+    if mesh.sections.is_empty() {
+        let end = u32::try_from(indices.len()).map_err(|_| "Scene mesh index end overflow")?;
+        if let Some(last) = sections.last_mut().filter(|section| is_default_opaque_section(section)) {
+            last.indices.end = end;
+        } else {
+            sections.push(MeshSection {
+                indices: first_index..end,
+                alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
+                base_color: None,
+                metallic_roughness: None,
+                emissive: None,
+                normal_map: None,
+                ambient_occlusion: None,
+            });
+        }
+    } else {
+        sections.extend(mesh.sections.iter().map(|section| MeshSection {
+            indices: first_index + section.indices.start..first_index + section.indices.end,
+            alpha_mode: section.alpha_mode,
+            base_color: section.base_color.clone(),
+            metallic_roughness: section.metallic_roughness.clone(),
+            emissive: section.emissive.clone(),
+            normal_map: section.normal_map.clone(),
+            ambient_occlusion: section.ambient_occlusion.clone(),
+        }));
+    }
+    Ok(())
+}
+
+fn is_default_opaque_section(section: &MeshSection) -> bool {
+    section.alpha_mode == gv_assets::mesh::AlphaMode::Opaque
+        && section.base_color.is_none()
+        && section.metallic_roughness.is_none()
+        && section.emissive.is_none()
+        && section.normal_map.is_none()
+        && section.ambient_occlusion.is_none()
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct ViewportLights {
@@ -140,7 +451,7 @@ pub struct GpuViewport {
 fn attachments(renderer: &ForwardRenderer, size: [u32; 2]) -> wgpu::Texture {
     let [width, height] = size;
     renderer.gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("Studio viewport"),
+        label: Some("G-VISION offscreen viewport"),
         size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
@@ -216,7 +527,7 @@ impl GpuViewport {
         }
     }
 
-    /// Set an offscreen Studio resolution up to the supported 1920 × 1080 maximum.
+    /// Set the offscreen viewport resolution up to the supported 1920 × 1080 maximum.
     pub fn set_render_resolution(&mut self, size: [u32; 2]) {
         if size[0] > 0 && size[0] <= 1920 && size[1] > 0 && size[1] <= 1080 {
             if self.rejected_size == Some(size) {
@@ -387,18 +698,18 @@ impl GpuViewport {
         let (timestamp_queries, timestamp_resolve, timestamp_readback) =
             if gpu_capabilities.enabled_features.contains(wgpu::Features::TIMESTAMP_QUERY) {
                 let queries = renderer.gpu.device.create_query_set(&wgpu::QuerySetDescriptor {
-                    label: Some("Studio render timestamps"),
+                    label: Some("Viewport render timestamps"),
                     ty: wgpu::QueryType::Timestamp,
                     count: 4,
                 });
                 let resolve = renderer.gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("Studio timestamp resolve"),
+                    label: Some("Viewport timestamp resolve"),
                     size: 32,
                     usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
                     mapped_at_creation: false,
                 });
                 let readback = renderer.gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("Studio timestamp readback"),
+                    label: Some("Viewport timestamp readback"),
                     size: 32,
                     usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
@@ -609,7 +920,7 @@ impl GpuViewport {
             let readback = self.timestamp_readback.as_ref().ok_or("GPU timestamp readback buffer is missing")?;
             let mut encoder =
                 self.renderer.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("Studio timestamp resolve"),
+                    label: Some("Viewport timestamp resolve"),
                 });
             encoder.resolve_query_set(queries, 0..4, resolve, 0);
             encoder.copy_buffer_to_buffer(resolve, 0, readback, 0, 32);
@@ -728,6 +1039,194 @@ fn upload_material_texture(renderer: &ForwardRenderer, texture: &MaterialTexture
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scene_object(id: u128, parent: Option<uuid::Uuid>, mesh: Option<&str>) -> SceneObject {
+        SceneObject {
+            id: uuid::Uuid::from_u128(id),
+            parent,
+            name: format!("object-{id}"),
+            position: Vec3::ZERO,
+            size: Vec3::ONE,
+            rotation: glam::Quat::IDENTITY,
+            mesh: mesh.map(str::to_owned),
+            material: [0.2, 0.4, 0.6, 0.1],
+            pbr_override: None,
+            dynamic_body: false,
+            script: gv_core::scene::SceneProgram::default(),
+            camera: None,
+        }
+    }
+
+    #[test]
+    fn scene_box_instances_compose_hierarchy_and_skip_meshes() {
+        let parent = scene_object(1, None, None);
+        let mut parent = parent;
+        parent.position = Vec3::new(2., 0., 0.);
+        parent.size = Vec3::splat(2.);
+        let mut child = scene_object(2, Some(parent.id), None);
+        child.position = Vec3::X;
+        let mesh = scene_object(3, None, Some("mesh.glb"));
+
+        let boxes = scene_box_instances(&[parent, child, mesh]).unwrap();
+        assert_eq!(boxes.len(), 2);
+        assert_eq!(boxes[0].center, [2., 0., 0.]);
+        assert_eq!(boxes[0].half_size, [1., 1., 1.]);
+        assert_eq!(boxes[1].center, [4., 0., 0.]);
+        assert_eq!(boxes[1].half_size, [1., 1., 1.]);
+        assert_eq!(boxes[1].material, [0.2, 0.4, 0.6, 0.1]);
+    }
+
+    #[test]
+    fn scene_box_instances_reject_invalid_hierarchy_or_material() {
+        let object = scene_object(1, Some(uuid::Uuid::from_u128(2)), None);
+        assert!(scene_box_instances(&[object]).is_none());
+
+        let mut object = scene_object(3, None, None);
+        object.material[0] = f32::NAN;
+        assert!(scene_box_instances(&[object]).is_none());
+    }
+
+    #[test]
+    fn scene_document_boxes_share_scene_conversion() {
+        let document = SceneDocument {
+            objects: vec![scene_object(4, None, None)],
+            sun: Default::default(),
+            point: Default::default(),
+            spot: Default::default(),
+        };
+        assert_eq!(document_box_instances(&document).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn mesh_instances_share_world_transform_material_and_index_offsets() {
+        let mesh = gv_assets::mesh::import_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+        let transform =
+            SceneTransform { position: Vec3::new(3., 2., 1.), rotation: glam::Quat::IDENTITY, scale: Vec3::splat(2.) };
+        let (mut vertices, mut indices, mut sections) = (Vec::new(), Vec::new(), Vec::new());
+        append_mesh_instance(
+            &mesh,
+            transform,
+            [0.5, 0.6, 0.7, 0.2],
+            Some([0.8, 0.3]),
+            &mut vertices,
+            &mut indices,
+            &mut sections,
+        )
+        .unwrap();
+        append_mesh_instance(&mesh, transform, [1.; 4], None, &mut vertices, &mut indices, &mut sections).unwrap();
+
+        assert_eq!(vertices.len(), 6);
+        assert_eq!(vertices[1].position, [5., 2., 1.]);
+        assert_eq!(vertices[0].material, [0.5, 0.6, 0.7, 0.2]);
+        assert_eq!(vertices[0].pbr, [0.8, 0.3]);
+        assert_eq!(indices, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].indices, 0..6);
+    }
+
+    #[test]
+    fn invalid_mesh_instance_does_not_partially_mutate_the_batch() {
+        let mut mesh = gv_assets::mesh::import_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+        mesh.vertices[1].position.x = f32::NAN;
+        let (mut vertices, mut indices, mut sections) = (Vec::new(), Vec::new(), Vec::new());
+        assert!(append_mesh_instance(
+            &mesh,
+            SceneTransform { position: Vec3::ZERO, rotation: glam::Quat::IDENTITY, scale: Vec3::ONE },
+            [1.; 4],
+            None,
+            &mut vertices,
+            &mut indices,
+            &mut sections,
+        )
+        .is_err());
+        assert!(vertices.is_empty() && indices.is_empty() && sections.is_empty());
+
+        mesh.vertices[1].position.x = 1.;
+        mesh.sections.push(MeshSection {
+            indices: 0..2,
+            alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
+            base_color: None,
+            metallic_roughness: None,
+            emissive: None,
+            normal_map: None,
+            ambient_occlusion: None,
+        });
+        assert!(append_mesh_instance(
+            &mesh,
+            SceneTransform { position: Vec3::ZERO, rotation: glam::Quat::IDENTITY, scale: Vec3::ONE },
+            [1.; 4],
+            None,
+            &mut vertices,
+            &mut indices,
+            &mut sections,
+        )
+        .is_err());
+        assert!(vertices.is_empty() && indices.is_empty() && sections.is_empty());
+
+        mesh.sections[0].indices = 0..3;
+        mesh.sections[0].base_color = Some(std::sync::Arc::new(gv_assets::mesh::MaterialTexture {
+            size: [2, 1],
+            rgba: vec![255; 4],
+            srgb: true,
+            wrap: [Wrap::Repeat; 2],
+            linear_min: true,
+            linear_mag: true,
+            linear_mip: None,
+        }));
+        assert!(append_mesh_instance(
+            &mesh,
+            SceneTransform { position: Vec3::ZERO, rotation: glam::Quat::IDENTITY, scale: Vec3::ONE },
+            [1.; 4],
+            None,
+            &mut vertices,
+            &mut indices,
+            &mut sections,
+        )
+        .is_err());
+        assert!(vertices.is_empty() && indices.is_empty() && sections.is_empty());
+    }
+
+    #[test]
+    fn mesh_section_textures_and_alpha_modes_survive_instance_batching() {
+        let mut mesh = gv_assets::mesh::import_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+        let texture = std::sync::Arc::new(gv_assets::mesh::MaterialTexture {
+            size: [1, 1],
+            rgba: vec![255, 128, 64, 255],
+            srgb: true,
+            wrap: [Wrap::Repeat; 2],
+            linear_min: true,
+            linear_mag: true,
+            linear_mip: None,
+        });
+        mesh.sections.push(MeshSection {
+            indices: 0..3,
+            alpha_mode: gv_assets::mesh::AlphaMode::Mask,
+            base_color: Some(texture.clone()),
+            metallic_roughness: None,
+            emissive: None,
+            normal_map: None,
+            ambient_occlusion: None,
+        });
+        let (mut vertices, mut indices, mut sections) = (Vec::new(), Vec::new(), Vec::new());
+        for _ in 0..2 {
+            append_mesh_instance(
+                &mesh,
+                SceneTransform { position: Vec3::ZERO, rotation: glam::Quat::IDENTITY, scale: Vec3::ONE },
+                [1.; 4],
+                None,
+                &mut vertices,
+                &mut indices,
+                &mut sections,
+            )
+            .unwrap();
+        }
+
+        assert_eq!(sections.iter().map(|section| section.indices.clone()).collect::<Vec<_>>(), [0..3, 3..6]);
+        assert!(sections.iter().all(|section| section.alpha_mode == gv_assets::mesh::AlphaMode::Mask));
+        assert!(sections.iter().all(|section| {
+            section.base_color.as_ref().is_some_and(|copied| std::sync::Arc::ptr_eq(copied, &texture))
+        }));
+    }
 
     #[test]
     fn timestamp_readback_requires_complete_render_and_water_pairs() {

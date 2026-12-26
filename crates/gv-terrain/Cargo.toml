@@ -6,8 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+gv-assets = { path = "../gv-assets" }
+gv-voxel = { path = "../gv-voxel" }
 glam.workspace = true
 
 [dev-dependencies]
-gv-assets = { path = "../gv-assets" }
 

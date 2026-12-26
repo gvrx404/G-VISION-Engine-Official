@@ -39,11 +39,12 @@
           "id": "migration",
           "name": "Upgrade and back up an older project through Studio with rollback on failure",
           "status": "partial",
-          "verification": "legacy_and_invalid_scenes; scene_lights_round_trip_and_legacy_default; conditional_script_scene_round_trips_and_legacy_script_version_stays_readable; script_breakpoint_and_node_step_hold_physics_until_fixed_tick_resumes; shared_playback_runs_authored_events_and_reports_effect_failure; shared_playback_rejects_a_replaced_or_shorter_scene_without_indexing_it; decoded_document_executes_in_shared_runtime_without_editor_state; scene_hierarchy_validation_rejects_missing_parents_cycles_and_invalid_transforms; saving_a_legacy_scene_creates_one_synced_pre_migration_backup; current_object_records_roundtrip_shared_scene_data; shared_scene_document_carries_lighting_without_renderer_types; shared_document_codec_roundtrips_and_rejects_invalid_headers_and_settings; project_descriptor_and_scene_are_created_and_opened; invalid_scene_blocks_creation_and_legacy_migration; opened_project_scene_runs_in_the_shared_headless_playback; legacy_project_descriptor_migrates_only_after_scene_validation_and_keeps_backup; invalid_legacy_project_is_not_migrated_and_conflicting_backup_blocks_upgrade; project_open_uses_the_descriptor_selected_startup_scene; fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes. gv-core owns SceneDocument, renderer-independent lighting settings, bounded GVSC document encoding/decoding, hierarchy validation, and UI-independent script playback. gv-project owns project creation, bounded descriptor parsing, startup-scene validation/loading, and guarded GVPJ1-to-GVPJ2 migration. Studio retains backend capability checks, camera-count validation, scene-file replacement and migration backup policy. Session orchestration and full export packaging remain editor-owned.",
+          "verification": "legacy_and_invalid_scenes; scene_lights_round_trip_and_legacy_default; conditional_script_scene_round_trips_and_legacy_script_version_stays_readable; script_breakpoint_and_node_step_hold_physics_until_fixed_tick_resumes; shared_playback_runs_authored_events_and_reports_effect_failure; shared_playback_rejects_a_replaced_or_shorter_scene_without_indexing_it; decoded_document_executes_in_shared_runtime_without_editor_state; scene_hierarchy_validation_rejects_missing_parents_cycles_and_invalid_transforms; editor_world_transforms_match_shared_runtime_scene_composition; saving_a_legacy_scene_creates_one_synced_pre_migration_backup; current_object_records_roundtrip_shared_scene_data; shared_scene_document_carries_lighting_without_renderer_types; shared_document_codec_roundtrips_and_rejects_invalid_headers_and_settings; project_descriptor_and_scene_are_created_and_opened; invalid_scene_blocks_creation_and_legacy_migration; invalid_hierarchy_blocks_project_creation_and_legacy_migration; opened_project_scene_runs_in_the_shared_headless_playback; opened_project_mesh_uses_shared_asset_loader_and_viewport_batch; legacy_project_descriptor_migrates_only_after_scene_validation_and_keeps_backup; invalid_legacy_project_is_not_migrated_and_conflicting_backup_blocks_upgrade; project_open_uses_the_descriptor_selected_startup_scene; fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes. gv-core owns SceneDocument, renderer-independent lighting settings, bounded GVSC document encoding/decoding, hierarchy validation, and UI-independent script playback. gv-project owns project creation, bounded descriptor parsing, safe project-contained asset resolution, startup-scene validation/loading, and guarded GVPJ1-to-GVPJ2 migration. gv-viewport::prepare_project_scene composes project mesh and primitive data with shared transforms for a CPU render batch. Studio retains backend capability checks, camera-count validation, scene-file replacement and migration backup policy. Session orchestration and full export packaging remain editor-owned.",
           "paths": [
             "apps/editor/src/bin/gv-studio.rs",
             "crates/gv-core/src/scene.rs",
             "crates/gv-project/src/lib.rs",
+            "crates/gv-viewport/src/lib.rs",
             "crates/gv-project/Cargo.toml",
             "apps/editor/Cargo.toml",
             "docs/STUDIO_PHASES.md"
@@ -135,7 +136,7 @@
           "verification": "play_camera_persists_follows_and_restores_the_edit_view and renders_and_reuses_viewport_texture",
           "paths": [
             "apps/editor/src/bin/gv-studio.rs",
-            "apps/editor/src/studio_gpu.rs"
+            "crates/gv-viewport/src/lib.rs"
           ]
         },
         {
@@ -161,22 +162,25 @@
           "id": "assets",
           "name": "Import a mesh and textures, move the project and reopen it without broken references",
           "status": "partial",
-          "verification": "studio_import_repairs_missing_project_mesh_after_relocation; project_import_remains_loadable_after_moving_project_root; project_gltf_import_embeds_external_buffer_and_survives_relocation; asset_index_scans_saves_ids_and_reopens_after_project_relocation; fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes; fresh_studio_process_rejects_a_corrupted_referenced_mesh; fresh_studio_process_rejects_a_corrupted_project_scene; local_gltf_source_embeds_sidecars_on_reload. Interactive GPU-window reopen and full export remain unverified.",
+          "verification": "studio_import_repairs_missing_project_mesh_after_relocation; project_import_remains_loadable_after_moving_project_root; project_gltf_import_embeds_external_buffer_and_survives_relocation; asset_index_scans_saves_ids_and_reopens_after_project_relocation; fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes; fresh_studio_process_rejects_a_corrupted_referenced_mesh; fresh_studio_process_rejects_a_corrupted_project_scene; local_gltf_source_embeds_sidecars_on_reload; mesh_loader::tests::decodes_and_validates_supported_source_mesh; mesh_loader::tests::rejects_unsupported_and_malformed_mesh_sources. Interactive GPU-window reopen and full export remain unverified. The opened_project_mesh_uses_shared_asset_loader_and_viewport_batch integration test also verifies project-resolved GVC decoding and mesh batching.",
           "paths": [
             "apps/editor/src/studio_mesh.rs",
+            "crates/gv-assets/src/mesh_loader.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "apps/editor/tests/project_reopen.rs",
-            "docs/STUDIO_PHASES.md"
+            "docs/STUDIO_PHASES.md",
+            "crates/gv-terrain/src/cell.rs"
           ]
         },
         {
           "id": "material",
           "name": "Edit material parameters and confirm the same appearance during Play and after reload",
           "status": "done",
-          "verification": "project_material_override_survives_save_reload_and_play_render_data; object_pbr_override_reaches_gpu_mesh_and_can_be_cleared",
+          "verification": "project_material_override_survives_save_reload_and_play_render_data; object_pbr_override_reaches_gpu_mesh_and_can_be_cleared; mesh_instances_share_world_transform_material_and_index_offsets; mesh_section_textures_and_alpha_modes_survive_instance_batching; invalid_mesh_instance_does_not_partially_mutate_the_batch",
           "paths": [
             "apps/editor/src/bin/gv-studio.rs",
             "apps/editor/src/studio_mesh.rs",
+            "crates/gv-viewport/src/lib.rs",
             "docs/STUDIO_PHASES.md"
           ]
         },

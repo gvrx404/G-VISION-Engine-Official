@@ -1,10 +1,10 @@
 //! Local glTF animation audition in the Studio GPU viewport.
-use crate::studio_gpu::{GpuViewport, DEFAULT_LIGHTS};
 use eframe::egui;
 use glam::{Mat4, Vec3};
 use gv_animation::{player::PlaybackClock, Playback};
 use gv_assets::gltf_animation::{NamedClip, SkinnedPrimitiveInfo};
 use gv_render_wgpu::asset_skinning::{ImportedSkinning, SkinLodEvaluator};
+use gv_viewport::{GpuViewport, DEFAULT_LIGHTS};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},

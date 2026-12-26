@@ -128,17 +128,28 @@ pub fn load_scene(root: &Path) -> std::io::Result<gv_core::scene::SceneDocument>
     load_document(root, &descriptor).map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 
-fn load_document(root: &Path, descriptor: &ProjectDescriptor) -> Result<gv_core::scene::SceneDocument, String> {
-    let scene_path = root.join(&descriptor.startup_scene);
+/// Resolve an existing project-relative asset and reject traversal or symlinks outside the project.
+pub fn resolve_asset(root: &Path, relative: &Path) -> Result<PathBuf, String> {
+    if relative.as_os_str().is_empty()
+        || relative.components().any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err("Project asset path must contain only relative name components".into());
+    }
     let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
-    let canonical_scene = scene_path.canonicalize().map_err(|error| error.to_string())?;
-    if !canonical_scene.starts_with(&canonical_root) {
-        return Err("Project startup scene resolves outside the project folder".into());
+    let candidate = canonical_root.join(relative);
+    let canonical_asset = candidate.canonicalize().map_err(|error| error.to_string())?;
+    if !canonical_asset.starts_with(&canonical_root) {
+        return Err("Project asset resolves outside the project folder".into());
     }
-    let metadata = std::fs::metadata(&canonical_scene).map_err(|error| error.to_string())?;
-    if !metadata.is_file() {
-        return Err("Project startup scene is not a file".into());
+    if !canonical_asset.is_file() {
+        return Err("Project asset is not a file".into());
     }
+    Ok(canonical_asset)
+}
+
+fn load_document(root: &Path, descriptor: &ProjectDescriptor) -> Result<gv_core::scene::SceneDocument, String> {
+    let canonical_scene = resolve_asset(root, &descriptor.startup_scene)
+        .map_err(|error| format!("Project startup scene is invalid: {error}"))?;
     let mut bytes = Vec::new();
     std::fs::File::open(canonical_scene)
         .and_then(|file| file.take(MAX_SCENE_BYTES as u64 + 1).read_to_end(&mut bytes))
@@ -271,6 +282,11 @@ mod tests {
         let loaded = load_scene(&root).unwrap();
         assert_eq!(loaded.objects.len(), 1);
         assert_eq!(loaded.objects[0].name, "Cube 01");
+        assert_eq!(
+            resolve_asset(&root, Path::new(DEFAULT_STARTUP_SCENE)).unwrap(),
+            scene_path(&root).canonicalize().unwrap()
+        );
+        assert!(resolve_asset(&root, Path::new("../outside.gvscene")).is_err());
         assert!(create(&root, scene).is_err());
         std::fs::write(root.join(DESCRIPTOR), "GVPJ2\nstartup_scene=../outside.gvscene\n").unwrap();
         assert!(open(&root).unwrap_err().contains("project-local"));
@@ -289,6 +305,49 @@ mod tests {
         std::fs::write(open_root.join(DESCRIPTOR), LEGACY_VERSION).unwrap();
         std::fs::write(open_root.join(DEFAULT_STARTUP_SCENE), "not a scene").unwrap();
         assert!(open(&open_root).unwrap_err().contains("startup scene is invalid"));
+        assert_eq!(std::fs::read(open_root.join(DESCRIPTOR)).unwrap(), LEGACY_VERSION.as_bytes());
+        assert!(!open_root.join(format!("{DESCRIPTOR}.pre-migration.bak")).exists());
+        std::fs::remove_dir_all(open_root).unwrap();
+    }
+
+    #[test]
+    fn invalid_hierarchy_blocks_project_creation_and_legacy_migration() {
+        use glam::{Quat, Vec3};
+        use gv_core::scene::{
+            encode_document, PointSettings, SceneDocument, SceneObject, SceneProgram, SpotSettings, SunSettings,
+        };
+
+        let object_id = uuid::Uuid::from_u128(20);
+        let document = SceneDocument {
+            objects: vec![SceneObject {
+                id: object_id,
+                parent: Some(uuid::Uuid::from_u128(21)),
+                name: "Orphaned child".into(),
+                position: Vec3::ZERO,
+                size: Vec3::ONE,
+                rotation: Quat::IDENTITY,
+                mesh: None,
+                material: gv_core::scene::DEFAULT_SCENE_MATERIAL,
+                pbr_override: None,
+                dynamic_body: true,
+                script: SceneProgram::default(),
+                camera: None,
+            }],
+            sun: SunSettings::default(),
+            point: PointSettings::default(),
+            spot: SpotSettings::default(),
+        };
+        let scene = encode_document(&document);
+        let create_root = temporary_project("orphan-create");
+        assert!(create(&create_root, &scene).unwrap_err().contains("invalid object hierarchy"));
+        assert!(!create_root.exists());
+
+        let open_root = temporary_project("orphan-migration");
+        std::fs::create_dir_all(open_root.join("assets/meshes")).unwrap();
+        std::fs::create_dir_all(open_root.join("assets/scenes")).unwrap();
+        std::fs::write(open_root.join(DESCRIPTOR), LEGACY_VERSION).unwrap();
+        std::fs::write(open_root.join(DEFAULT_STARTUP_SCENE), scene).unwrap();
+        assert!(open(&open_root).unwrap_err().contains("invalid object hierarchy"));
         assert_eq!(std::fs::read(open_root.join(DESCRIPTOR)).unwrap(), LEGACY_VERSION.as_bytes());
         assert!(!open_root.join(format!("{DESCRIPTOR}.pre-migration.bak")).exists());
         std::fs::remove_dir_all(open_root).unwrap();

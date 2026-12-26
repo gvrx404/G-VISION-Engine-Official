@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/gv-core",
     "crates/gv-project",
+    "crates/gv-viewport",
     "crates/gv-ecs",
     "crates/gv-jobs",
     "crates/gv-assets",

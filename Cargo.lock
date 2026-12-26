@@ -1241,6 +1241,7 @@ dependencies = [
  "gv-render",
  "gv-render-wgpu",
  "gv-terrain",
+ "gv-viewport",
  "gv-voxel",
  "pollster 0.4.0",
  "uuid",
@@ -1407,6 +1408,26 @@ version = "0.1.0"
 dependencies = [
  "glam",
  "gv-assets",
+ "gv-voxel",
+]
+
+[[package]]
+name = "gv-viewport"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui-wgpu",
+ "glam",
+ "gv-animation",
+ "gv-assets",
+ "gv-core",
+ "gv-project",
+ "gv-render",
+ "gv-render-wgpu",
+ "gv-terrain",
+ "pollster 0.4.0",
+ "uuid",
+ "wgpu",
 ]
 
 [[package]]
