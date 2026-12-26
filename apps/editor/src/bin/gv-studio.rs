@@ -570,6 +570,12 @@ struct ProjectDialog {
     create: bool,
 }
 
+struct MigrationBackupDialog {
+    candidates: Vec<std::path::PathBuf>,
+    selected: Option<std::path::PathBuf>,
+    validation: Option<(std::path::PathBuf, Result<(), String>)>,
+}
+
 enum PendingSceneChange {
     Load(std::path::PathBuf),
     New,
@@ -606,6 +612,8 @@ fn normalize_project_path(input: &str) -> &str {
 struct Studio {
     project: Option<std::path::PathBuf>,
     project_dialog: Option<ProjectDialog>,
+    migration_backup_dialog: Option<MigrationBackupDialog>,
+    pending_migration_restore: Option<std::path::PathBuf>,
     pending_scene_change: Option<PendingSceneChange>,
     saved_scene: Option<SceneDocument>,
     pending_recovery: Option<SceneDocument>,
@@ -973,44 +981,198 @@ impl Studio {
         self.project.as_deref().map(studio_project::scene_path).unwrap_or_else(|| "studio-scene.gvscene".into())
     }
 
+    fn has_unsaved_scene_changes(&self) -> bool {
+        self.cached_scene_dirty || self.scene_is_dirty()
+    }
+
+    fn request_migration_restore(&mut self, backup_path: std::path::PathBuf) {
+        stage_migration_restore(&mut self.pending_migration_restore, backup_path);
+    }
+
+    fn open_migration_backup_dialog(&mut self) {
+        if self.playing {
+            self.status = "Stop Play before restoring a scene backup".into();
+            return;
+        }
+        match migration_backup_candidates(&self.project_scene_path()) {
+            Ok(candidates) => {
+                let selected = candidates.first().cloned();
+                self.migration_backup_dialog = Some(MigrationBackupDialog { candidates, selected, validation: None });
+            }
+            Err(error) => self.status = format!("Could not scan scene backups: {error}"),
+        }
+    }
+
+    fn migration_backup_dialog(&mut self, ctx: &Context) {
+        let Some(mut dialog) = self.migration_backup_dialog.take() else { return };
+        let mut open = true;
+        let mut close_requested = false;
+        let mut validate = false;
+        let mut restore = false;
+        Window::new("Pre-migration scene backups").open(&mut open).collapsible(false).resizable(false).show(
+            ctx,
+            |ui| {
+                ui.label("Choose a backup created before a scene format upgrade.");
+                if dialog.candidates.is_empty() {
+                    ui.label("No pre-migration backups were found for the current scene.");
+                } else {
+                    let selected_name = dialog
+                        .selected
+                        .as_ref()
+                        .and_then(|path| path.file_name())
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "Select backup".into());
+                    ComboBox::from_id_salt("migration-backup-selection").selected_text(selected_name).show_ui(
+                        ui,
+                        |ui| {
+                            for candidate in &dialog.candidates {
+                                let label = candidate
+                                    .file_name()
+                                    .map(|name| name.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| candidate.display().to_string());
+                                if ui.selectable_label(dialog.selected.as_ref() == Some(candidate), label).clicked() {
+                                    dialog.selected = Some(candidate.clone());
+                                    dialog.validation = None;
+                                }
+                            }
+                        },
+                    );
+                    let selected_is_valid = dialog.selected.as_ref().is_some_and(|selected| {
+                        dialog
+                            .validation
+                            .as_ref()
+                            .is_some_and(|(validated, result)| validated == selected && result.is_ok())
+                    });
+                    ui.horizontal(|ui| {
+                        validate = ui.button("Validate selected backup").clicked();
+                        restore = ui.add_enabled(selected_is_valid, Button::new("Restore…")).clicked();
+                    });
+                    if let Some((validated, result)) = &dialog.validation {
+                        if dialog.selected.as_ref() == Some(validated) {
+                            match result {
+                                Ok(()) => ui
+                                    .colored_label(
+                                        Color32::GREEN,
+                                        "Backup is valid; Studio will validate it again before restoring.",
+                                    )
+                                    .on_hover_text(validated.display().to_string()),
+                                Err(error) => ui.colored_label(
+                                    Color32::YELLOW,
+                                    format!("Backup is corrupted or unsupported: {error}"),
+                                ),
+                            };
+                        }
+                    }
+                }
+                if ui.button("Close").clicked() {
+                    close_requested = true;
+                }
+            },
+        );
+        if close_requested {
+            open = false;
+        }
+        if validate {
+            if let Some(selected) = dialog.selected.as_ref() {
+                let result = load_scene_at(selected).map(|_| ()).map_err(|error| error.to_string());
+                dialog.validation = Some((selected.clone(), result));
+            }
+        }
+        if restore {
+            if let Some((selected, Ok(()))) = dialog.validation {
+                if Some(selected.clone()) == dialog.selected {
+                    self.request_migration_restore(selected);
+                }
+            }
+        } else if open {
+            self.migration_backup_dialog = Some(dialog);
+        }
+    }
+
+    fn migration_restore_dialog(&mut self, ctx: &Context) {
+        let Some(backup_path) = self.pending_migration_restore.take() else { return };
+        if self.playing {
+            self.status = "Stop Play before restoring a scene backup".into();
+            return;
+        }
+        let dirty = self.has_unsaved_scene_changes();
+        let mut open = true;
+        let mut close_requested = false;
+        let mut restore = false;
+        Window::new("Restore pre-migration backup").open(&mut open).collapsible(false).resizable(false).show(
+            ctx,
+            |ui| {
+                ui.label(backup_path.file_name().unwrap_or_default().to_string_lossy());
+                if dirty {
+                    ui.colored_label(Color32::YELLOW, "Restoring will discard the current scene's unsaved changes.");
+                } else {
+                    ui.label("The current saved scene will be replaced by this backup.");
+                }
+                ui.label("Studio validates the backup again before atomically replacing the scene file.");
+                restore =
+                    ui.button(if dirty { "Discard changes and restore backup" } else { "Restore backup" }).clicked();
+                if ui.button("Cancel").clicked() {
+                    close_requested = true;
+                }
+            },
+        );
+        if close_requested {
+            open = false;
+        }
+        if restore {
+            let scene_path = self.project_scene_path();
+            match restore_scene_backup_at(&backup_path, &scene_path) {
+                Ok(scene) => {
+                    self.install_scene_document(&scene_path, scene);
+                    self.status = format!("Restored scene backup {}", backup_path.display());
+                }
+                Err(error) => self.status = format!("Could not restore scene backup: {error}"),
+            }
+        } else if open {
+            self.pending_migration_restore = Some(backup_path);
+        }
+    }
+
+    fn install_scene_document(&mut self, path: &std::path::Path, scene: SceneDocument) {
+        let checkpoint_cleanup = if path == self.project_scene_path() {
+            studio_recovery::clear(&self.recovery_directory()).err()
+        } else {
+            None
+        };
+        self.objects = scene.objects;
+        self.sun = scene.sun;
+        self.point = scene.point;
+        self.spot = scene.spot;
+        if path == self.project_scene_path() {
+            self.saved_scene = Some(self.scene_document());
+            self.pending_recovery = None;
+        }
+        self.selected = 0;
+        self.extra_selection.clear();
+        self.undo.clear();
+        self.redo.clear();
+        self.active_axis = None;
+        self.marquee_start = None;
+        self.snap_remainder = 0.;
+        self.meshes.refresh();
+        self.uploaded_mesh_revision = None;
+        self.frame_selection = true;
+        self.frame_all = true;
+        self.cached_scene_dirty = self.scene_is_dirty();
+        #[cfg(feature = "native")]
+        {
+            self.terrain_route = None;
+            self.route_endpoints = [glam::UVec2::splat(2), glam::UVec2::splat(29)];
+        }
+        self.status = checkpoint_cleanup.map_or_else(
+            || format!("Loaded {}", path.display()),
+            |error| format!("Loaded {}; could not clear recovery checkpoint: {error}", path.display()),
+        );
+    }
+
     fn load_scene_from(&mut self, path: &std::path::Path) {
         match load_scene_at(path) {
-            Ok(scene) => {
-                let checkpoint_cleanup = if path == self.project_scene_path() {
-                    studio_recovery::clear(&self.recovery_directory()).err()
-                } else {
-                    None
-                };
-                self.objects = scene.objects;
-                self.sun = scene.sun;
-                self.point = scene.point;
-                self.spot = scene.spot;
-                if path == self.project_scene_path() {
-                    self.saved_scene = Some(self.scene_document());
-                    self.pending_recovery = None;
-                }
-                self.selected = 0;
-                self.extra_selection.clear();
-                self.undo.clear();
-                self.redo.clear();
-                self.active_axis = None;
-                self.marquee_start = None;
-                self.snap_remainder = 0.;
-                self.meshes.refresh();
-                self.uploaded_mesh_revision = None;
-                self.frame_selection = true;
-                self.frame_all = true;
-                self.cached_scene_dirty = self.scene_is_dirty();
-                #[cfg(feature = "native")]
-                {
-                    self.terrain_route = None;
-                    self.route_endpoints = [glam::UVec2::splat(2), glam::UVec2::splat(29)];
-                }
-                self.status = checkpoint_cleanup.map_or_else(
-                    || format!("Loaded {}", path.display()),
-                    |error| format!("Loaded {}; could not clear recovery checkpoint: {error}", path.display()),
-                );
-            }
+            Ok(scene) => self.install_scene_document(path, scene),
             Err(error) => self.status = format!("Could not load scene: {error}"),
         }
     }
@@ -1762,7 +1924,7 @@ fn save_scene_at(
     spot: SpotSettings,
     path: &std::path::Path,
 ) -> std::io::Result<()> {
-    use std::io::{Read, Write};
+    use std::io::Read;
     let data = encode_scene_document(objects, sun, point, spot);
     if data.len() as u64 > MAX_SCENE_BYTES {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "Scene exceeds the 1 MB load limit"));
@@ -1785,17 +1947,88 @@ fn save_scene_at(
         }
     }
     let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    replace_scene_bytes(path, &temp, data.as_bytes())
+}
+
+fn replace_scene_bytes(path: &std::path::Path, temp: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
     let result = (|| {
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
-        file.write_all(data.as_bytes())?;
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(temp)?;
+        file.write_all(data)?;
         file.sync_all()?;
         drop(file);
-        std::fs::rename(&temp, path)
+        std::fs::rename(temp, path)
     })();
     if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
+        let _ = std::fs::remove_file(temp);
     }
     result
+}
+
+fn migration_backup_candidates(scene_path: &std::path::Path) -> std::io::Result<Vec<std::path::PathBuf>> {
+    let Some(parent) = scene_path.parent() else { return Ok(Vec::new()) };
+    let Some(scene_name) = scene_path.file_name() else { return Ok(Vec::new()) };
+    if !parent.is_dir() {
+        return Ok(Vec::new());
+    }
+    let prefix = format!("{}.pre-migration-", scene_name.to_string_lossy());
+    let mut candidates = std::fs::read_dir(parent)?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path.file_name().is_some_and(|name| {
+                    let name = name.to_string_lossy();
+                    name.starts_with(&prefix) && name.ends_with(".bak")
+                })
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_by(|left, right| {
+        let left_modified = left.metadata().and_then(|metadata| metadata.modified()).ok();
+        let right_modified = right.metadata().and_then(|metadata| metadata.modified()).ok();
+        right_modified.cmp(&left_modified).then_with(|| left.cmp(right))
+    });
+    Ok(candidates)
+}
+
+fn is_migration_backup_for(scene_path: &std::path::Path, backup_path: &std::path::Path) -> bool {
+    if scene_path.parent() != backup_path.parent() {
+        return false;
+    }
+    let Some(scene_name) = scene_path.file_name() else { return false };
+    let Some(backup_name) = backup_path.file_name() else { return false };
+    let prefix = format!("{}.pre-migration-", scene_name.to_string_lossy());
+    let backup_name = backup_name.to_string_lossy();
+    backup_name.starts_with(&prefix) && backup_name.ends_with(".bak")
+}
+
+fn stage_migration_restore(pending: &mut Option<std::path::PathBuf>, backup_path: std::path::PathBuf) {
+    *pending = Some(backup_path);
+}
+
+fn read_scene_bytes(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?.take(MAX_SCENE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_SCENE_BYTES {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(bytes)
+}
+
+fn restore_scene_backup_at(
+    backup_path: &std::path::Path,
+    scene_path: &std::path::Path,
+) -> std::io::Result<SceneDocument> {
+    if !is_migration_backup_for(scene_path, backup_path) {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Backup does not belong to this scene"));
+    }
+    let bytes = read_scene_bytes(backup_path)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| std::io::ErrorKind::InvalidData)?;
+    let scene = decode_scene_document(text)?;
+    let temp = scene_path.with_extension(format!("{}.restore.tmp", uuid::Uuid::new_v4()));
+    replace_scene_bytes(scene_path, &temp, &bytes)?;
+    Ok(scene)
 }
 
 fn scene_format_version(data: &str) -> Option<u32> {
@@ -1820,13 +2053,7 @@ fn write_migration_backup(path: &std::path::Path, bytes: &[u8]) -> std::io::Resu
 }
 
 fn load_scene_at(path: &std::path::Path) -> std::io::Result<SceneDocument> {
-    use std::io::Read;
-    let file = std::fs::File::open(path)?;
-    let mut bytes = Vec::new();
-    file.take(MAX_SCENE_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_SCENE_BYTES {
-        return Err(std::io::ErrorKind::InvalidData.into());
-    }
+    let bytes = read_scene_bytes(path)?;
     let data = std::str::from_utf8(&bytes).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))?;
     decode_scene_document(data)
 }
@@ -2592,6 +2819,8 @@ impl eframe::App for Studio {
         }
         self.command_palette(&ctx);
         self.project_dialog(&ctx);
+        self.migration_backup_dialog(&ctx);
+        self.migration_restore_dialog(&ctx);
         self.scene_load_dialog(&ctx);
         self.recovery_dialog(&ctx);
         if !self.playing
@@ -2743,6 +2972,9 @@ impl eframe::App for Studio {
                     || load_shortcut
                 {
                     self.request_scene_load(self.project_scene_path());
+                }
+                if ui.add_enabled(!self.playing, Button::new("Migration backups…")).clicked() {
+                    self.open_migration_backup_dialog();
                 }
                 ui.separator();
                 ui.selectable_value(&mut self.tool, Tool::Select, "Select");
@@ -4134,6 +4366,8 @@ fn initial_studio() -> Studio {
     let app = Studio {
         project: None,
         project_dialog: None,
+        migration_backup_dialog: None,
+        pending_migration_restore: None,
         pending_scene_change: None,
         saved_scene: None,
         pending_recovery: None,
@@ -4768,6 +5002,111 @@ mod tests {
         save_scene_at(&objects, SunSettings::default(), PointSettings::default(), SpotSettings::default(), &path)
             .unwrap();
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn migration_backup_discovery_lists_only_adjacent_matching_backups_newest_first() {
+        let dir = std::env::temp_dir().join(format!("gv-scene-backup-discovery-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let scene = dir.join("scene.gvscene");
+        let older = write_migration_backup(&scene, b"GVSC1\n0 1 0 1 1 1\n").unwrap();
+        let newer = write_migration_backup(&scene, b"GVSC1\n0 1 0 1 1 1\n").unwrap();
+        std::fs::write(dir.join("other.gvscene.pre-migration-random.bak"), b"not our scene").unwrap();
+        std::fs::write(dir.join("scene.gvscene.pre-migration-not-a-backup.txt"), b"ignored").unwrap();
+        let elsewhere = std::env::temp_dir().join(format!("scene.gvscene.pre-migration-{}.bak", uuid::Uuid::new_v4()));
+        std::fs::write(&elsewhere, b"GVSC1\n0 1 0 1 1 1\n").unwrap();
+
+        let candidates = migration_backup_candidates(&scene).unwrap();
+        assert_eq!(candidates.len(), 2);
+        assert!(candidates.contains(&older) && candidates.contains(&newer));
+        assert!(candidates.iter().all(|candidate| is_migration_backup_for(&scene, candidate)));
+        assert!(!is_migration_backup_for(&scene, &elsewhere));
+
+        std::fs::remove_file(elsewhere).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn valid_migration_backup_restores_scene_and_returns_decoded_document() {
+        let dir = std::env::temp_dir().join(format!("gv-scene-backup-restore-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let scene_path = dir.join("scene.gvscene");
+        let current = encode_scene_document(
+            &[object(Vec3::X * 4., None)],
+            SunSettings::default(),
+            PointSettings::default(),
+            SpotSettings::default(),
+        );
+        std::fs::write(&scene_path, current).unwrap();
+        let legacy = "GVSC1\n0 1 0 1 1 1\n";
+        let backup = write_migration_backup(&scene_path, legacy.as_bytes()).unwrap();
+
+        let restored = restore_scene_backup_at(&backup, &scene_path).unwrap();
+        assert_eq!(restored.objects.len(), 1);
+        assert_eq!(restored.objects[0].position, Vec3::Y);
+        assert_eq!(std::fs::read_to_string(&scene_path).unwrap(), legacy);
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn corrupted_or_unrelated_backup_never_changes_scene_bytes() {
+        let dir = std::env::temp_dir().join(format!("gv-scene-corrupt-backup-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let scene_path = dir.join("scene.gvscene");
+        let original = b"saved scene remains unchanged";
+        std::fs::write(&scene_path, original).unwrap();
+        let corrupt = write_migration_backup(&scene_path, b"not a GVSC document").unwrap();
+        assert!(matches!(
+            restore_scene_backup_at(&corrupt, &scene_path),
+            Err(ref error) if error.kind() == std::io::ErrorKind::InvalidData
+        ));
+        assert_eq!(std::fs::read(&scene_path).unwrap(), original);
+
+        let unrelated = dir.join("other.gvscene.pre-migration-test.bak");
+        std::fs::write(&unrelated, "GVSC1\n0 1 0 1 1 1\n").unwrap();
+        assert!(matches!(
+            restore_scene_backup_at(&unrelated, &scene_path),
+            Err(ref error) if error.kind() == std::io::ErrorKind::InvalidInput
+        ));
+        assert_eq!(std::fs::read(&scene_path).unwrap(), original);
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn restore_replacement_failure_rolls_back_and_cleans_temporary_file() {
+        let dir = std::env::temp_dir().join(format!("gv-scene-restore-rollback-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let scene_path = dir.join("scene.gvscene");
+        std::fs::create_dir(&scene_path).unwrap();
+        let sentinel = scene_path.join("keep.txt");
+        std::fs::write(&sentinel, b"preserve target").unwrap();
+        let backup = write_migration_backup(&scene_path, b"GVSC1\n0 1 0 1 1 1\n").unwrap();
+
+        assert!(restore_scene_backup_at(&backup, &scene_path).is_err());
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"preserve target");
+        let leftovers = std::fs::read_dir(&dir).unwrap().filter_map(Result::ok).count();
+        assert_eq!(leftovers, 2, "failed restore must remove its temporary file");
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn requesting_backup_restore_stages_confirmation_without_touching_scene_file() {
+        let dir = std::env::temp_dir().join(format!("gv-scene-restore-confirm-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let scene_path = dir.join("scene.gvscene");
+        let original = b"unsaved user scene bytes stay put until confirmation";
+        std::fs::write(&scene_path, original).unwrap();
+        let backup_path = dir.join("scene.gvscene.pre-migration-test.bak");
+        let mut pending = None;
+
+        stage_migration_restore(&mut pending, backup_path.clone());
+        assert_eq!(pending, Some(backup_path));
+        assert_eq!(std::fs::read(&scene_path).unwrap(), original);
+
         std::fs::remove_dir_all(dir).unwrap();
     }
 

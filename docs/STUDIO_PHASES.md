@@ -27,7 +27,7 @@ After a project scene becomes dirty, Studio writes a validated recovery checkpoi
 
 ## Scene format compatibility
 
-Studio reads the supported legacy GVSC scene versions and normalizes them in memory. When saving a valid scene whose format is older than the new scene, Studio first creates a uniquely named `.pre-migration-*.bak` copy and syncs its contents. It refuses the save if that backup cannot be written, then atomically replaces the scene. Project descriptor migrations and a user-facing backup restore flow remain open.
+Studio reads the supported legacy GVSC scene versions and normalizes them in memory. When saving a valid scene whose format is older than the new scene, Studio first creates a uniquely named `.pre-migration-*.bak` copy and syncs its contents. It refuses the save if that backup cannot be written, then atomically replaces the scene. Use **Migration backups…** in the Studio toolbar to inspect adjacent backups for the active scene. Select a backup and run **Validate selected backup**; corrupted, oversized or unsupported backups remain visible with an error and cannot be restored. After validation, **Restore…** opens a confirmation prompt. Confirming warns that unsaved scene changes will be discarded, validates the backup again, writes it to a synced temporary file and atomically replaces the scene. If validation or replacement fails, the current scene file is preserved and the temporary file is cleaned up. Cancel keeps the current scene and its unsaved work. Project descriptor migrations remain open.
 
 ## Project mesh import
 
