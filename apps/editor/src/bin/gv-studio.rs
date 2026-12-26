@@ -4237,8 +4237,24 @@ fn initial_studio() -> Studio {
 }
 
 fn main() -> eframe::Result {
+    let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if arguments.first().is_some_and(|arg| arg == "--check-project") {
+        let Some(path) = arguments.get(1) else {
+            eprintln!("Missing project folder after --check-project");
+            std::process::exit(2);
+        };
+        match check_project_startup(std::path::Path::new(path)) {
+            Ok(summary) => println!("{summary}"),
+            Err(error) => {
+                eprintln!("Could not open startup project: {error}");
+                std::process::exit(2);
+            }
+        }
+        return Ok(());
+    }
+
     let mut app = initial_studio();
-    let mut args = std::env::args_os().skip(1);
+    let mut args = arguments.into_iter();
     while let Some(arg) = args.next() {
         if arg == "--project" {
             let result = args.next().ok_or_else(|| "Missing project folder".to_owned()).and_then(|path| {
@@ -4298,6 +4314,19 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+fn check_project_startup(path: &std::path::Path) -> Result<String, String> {
+    let root = studio_project::open(path)?;
+    let scene = load_scene_at(&studio_project::scene_path(&root)).map_err(|error| error.to_string())?;
+    let mut app = initial_studio();
+    app.activate_project(root.clone(), scene)?;
+    Ok(format!(
+        "Opened project {} · {} scene object(s) · {} mesh asset(s)",
+        root.display(),
+        app.objects.len(),
+        app.asset_index.meshes().len()
+    ))
 }
 
 #[cfg(test)]
