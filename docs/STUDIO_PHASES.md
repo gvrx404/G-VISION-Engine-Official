@@ -17,6 +17,8 @@ The first scripting editor supports up to 16 ordered connections per object. A c
 
 Each object supports up to 16 nodes and 16 variables. To build your own graph, add a Boolean or a Number, then add **Branch**, **Set variable** and **Action** nodes. Set the event for each node. The first node for an event is its entry. Connect **Next**, **True** and **False** to later nodes of the same event or choose **End**. Node and variable numbers start at zero. **Emission** reads the current value, including changes earlier in the same event. Comparisons require matching types. Only numbers support ordering.
 
+During Play, open the visual scripting window for a graph and enable **Pause before** on any node. Studio stops before that node, shows the current variables, branch result and execution counts, and holds the rest of that fixed tick. **Resume** continues the same event and then advances physics; another enabled breakpoint can pause the tick again. **Step** continues one simulation fixed tick. Breakpoints reset when a new Play session starts, and stepping one graph node at a time is not available yet.
+
 The graph canvas shows node order, event labels and colored output pins. Drag a node header to arrange it. Click an output pin and then a target input pin to create or replace a connection; right-click an output pin to disconnect it. Invalid backward or cross-event wires are rejected. The edge selectors below each node remain available for precise edits.
 
 The editor shows the invalid node number and disables Apply until the wiring is valid. Deleting a node disconnects incoming edges. Reconnect any unreachable nodes or delete them. To clear the script, remove every node and variable and apply the empty draft.

@@ -1,7 +1,7 @@
 use super::Object;
 use eframe::egui::{self, Color32, ComboBox, Context, DragValue, Ui};
 use glam::Vec3;
-use gv_core::visual_script::graph::{Graph, Instance, Op, Step};
+use gv_core::visual_script::graph::{DispatchCursor, Graph, Instance, Op, Step};
 use gv_core::visual_script::{Action, Condition, Effect, Event, Link, Script, MAX_ACTIONS};
 use std::time::Duration;
 
@@ -72,6 +72,19 @@ struct Target {
     branches: [Option<bool>; MAX_ACTIONS],
     index: usize,
     hits: [u64; MAX_ACTIONS],
+    breakpoints: u16,
+    skip_breakpoint_once: bool,
+    events: [Option<Event>; 4],
+    event_count: usize,
+    event_index: usize,
+    cursor: Option<DispatchCursor>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TickResult {
+    Complete,
+    PausedAt { object: usize, node: usize },
+    Failed,
 }
 
 #[derive(Default)]
@@ -81,6 +94,8 @@ pub struct Playback {
     elapsed: Duration,
     space: bool,
     contacts: Vec<usize>,
+    active_tick: bool,
+    paused_at: Option<(usize, usize)>,
 }
 
 fn impulse_supported(object: &Object) -> bool {
@@ -116,6 +131,12 @@ impl Playback {
                     hits: [0; MAX_ACTIONS],
                     state: object.script.graph().start(),
                     branches: [None; MAX_ACTIONS],
+                    breakpoints: 0,
+                    skip_breakpoint_once: false,
+                    events: [None; 4],
+                    event_count: 0,
+                    event_index: 0,
+                    cursor: None,
                 });
             }
         }
@@ -146,50 +167,151 @@ impl Playback {
         true
     }
 
-    pub fn tick(
+    #[cfg(test)]
+    fn tick(&mut self, objects: &mut [Object], delta: Duration, impulse: impl FnMut(usize, Vec3) -> bool) -> bool {
+        self.tick_debug(objects, delta, impulse) == TickResult::Complete
+    }
+
+    pub fn tick_debug(
         &mut self,
         objects: &mut [Object],
         delta: Duration,
         mut impulse: impl FnMut(usize, Vec3) -> bool,
-    ) -> bool {
-        let start = self.ticks == 0;
-        self.ticks = self.ticks.saturating_add(1);
-        self.elapsed = self.elapsed.saturating_add(delta);
-        let space = std::mem::take(&mut self.space);
-        let contacts = &self.contacts;
+    ) -> TickResult {
+        if !self.active_tick {
+            let start = self.ticks == 0;
+            self.ticks = self.ticks.saturating_add(1);
+            self.elapsed = self.elapsed.saturating_add(delta);
+            let space = std::mem::take(&mut self.space);
+            for target in &mut self.targets {
+                target.events = [None; 4];
+                target.event_count = 0;
+                target.event_index = 0;
+                target.cursor = None;
+                let mut push = |event| {
+                    target.events[target.event_count] = Some(event);
+                    target.event_count += 1;
+                };
+                if start {
+                    push(Event::Start);
+                }
+                if space {
+                    push(Event::SpacePressed);
+                }
+                if self.contacts.binary_search(&target.index).is_ok() {
+                    push(Event::Contact);
+                }
+                push(Event::FixedUpdate);
+            }
+            self.active_tick = true;
+        }
         for target in &mut self.targets {
             let object = &mut objects[target.index];
-            for event in [
-                start.then_some(Event::Start),
-                space.then_some(Event::SpacePressed),
-                contacts.binary_search(&target.index).is_ok().then_some(Event::Contact),
-                Some(Event::FixedUpdate),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                let result = target.state.dispatch_while(event, self.elapsed, object.material[3], |index, step| {
-                    match step {
-                        Step::Set => {}
-                        Step::Branch(taken) => target.branches[index] = Some(taken),
-                        Step::Effect(Effect::Tint(rgb)) => object.material[..3].copy_from_slice(&rgb),
-                        Step::Effect(Effect::Emission(value)) => object.material[3] = value,
-                        Step::Effect(Effect::Impulse(value)) => {
-                            if !impulse(target.index, Vec3::from_array(value)) {
-                                return false;
-                            }
+            while target.event_index < target.event_count {
+                if target.cursor.is_none() {
+                    let Some(event) = target.events[target.event_index] else { break };
+                    match target.state.begin_dispatch(event, self.elapsed, object.material[3]) {
+                        Ok(cursor) => target.cursor = Some(cursor),
+                        Err(_) => {
+                            self.active_tick = false;
+                            self.contacts.clear();
+                            return TickResult::Failed;
                         }
                     }
-                    target.hits[index] = target.hits[index].saturating_add(1);
-                    true
-                });
-                if result != Ok(true) {
-                    return false;
+                }
+                let cursor = target.cursor.as_mut().expect("dispatch cursor was just created");
+                if let Some(index) = cursor.next_node() {
+                    if target.breakpoints & (1 << index) != 0 {
+                        if target.skip_breakpoint_once {
+                            target.skip_breakpoint_once = false;
+                        } else {
+                            self.paused_at = Some((target.index, index));
+                            return TickResult::PausedAt { object: target.index, node: index };
+                        }
+                    }
+                }
+                match target.state.step(cursor) {
+                    Ok(Some((index, step))) => {
+                        match step {
+                            Step::Set => {}
+                            Step::Branch(taken) => target.branches[index] = Some(taken),
+                            Step::Effect(Effect::Tint(rgb)) => object.material[..3].copy_from_slice(&rgb),
+                            Step::Effect(Effect::Emission(value)) => object.material[3] = value,
+                            Step::Effect(Effect::Impulse(value)) => {
+                                if !impulse(target.index, Vec3::from_array(value)) {
+                                    self.active_tick = false;
+                                    self.contacts.clear();
+                                    return TickResult::Failed;
+                                }
+                            }
+                        }
+                        target.hits[index] = target.hits[index].saturating_add(1);
+                    }
+                    Ok(None) => {
+                        target.cursor = None;
+                        target.event_index += 1;
+                    }
+                    Err(_) => {
+                        self.active_tick = false;
+                        self.contacts.clear();
+                        return TickResult::Failed;
+                    }
                 }
             }
         }
+        self.active_tick = false;
+        self.paused_at = None;
         self.contacts.clear();
-        true
+        TickResult::Complete
+    }
+
+    pub fn set_breakpoint(&mut self, object: usize, node: usize, enabled: bool) {
+        if node >= MAX_ACTIONS {
+            return;
+        }
+        if let Some(target) = self.targets.iter_mut().find(|target| target.index == object) {
+            let mask = 1 << node;
+            if enabled {
+                target.breakpoints |= mask;
+            } else {
+                target.breakpoints &= !mask;
+            }
+        }
+    }
+
+    pub fn has_breakpoint(&self, object: usize, node: usize) -> bool {
+        self.targets
+            .iter()
+            .find(|target| target.index == object)
+            .is_some_and(|target| node < MAX_ACTIONS && target.breakpoints & (1 << node) != 0)
+    }
+
+    pub fn paused_at(&self) -> Option<(usize, usize)> {
+        self.paused_at
+    }
+
+    pub fn variables(&self, object: usize) -> Option<&[gv_core::visual_script::graph::Value]> {
+        self.targets.iter().find(|target| target.index == object).map(|target| target.state.variables())
+    }
+
+    pub fn node_hits(&self, object: usize, node: usize) -> Option<u64> {
+        (node < MAX_ACTIONS)
+            .then(|| self.targets.iter().find(|target| target.index == object).map(|target| target.hits[node]))
+            .flatten()
+    }
+
+    pub fn branch_result(&self, object: usize, node: usize) -> Option<bool> {
+        (node < MAX_ACTIONS)
+            .then(|| self.targets.iter().find(|target| target.index == object).and_then(|target| target.branches[node]))
+            .flatten()
+    }
+
+    /// Continue the suspended fixed tick, bypassing only its current breakpoint.
+    pub fn continue_from_breakpoint(&mut self) {
+        let Some((object, _)) = self.paused_at.take() else { return };
+        if let Some(target) = self.targets.iter_mut().find(|target| target.index == object) {
+            target.skip_breakpoint_once = true;
+        }
     }
 }
 
@@ -318,11 +440,10 @@ fn draw_link(ui: &mut Ui, link: &mut Link, allow_impulse: bool) {
     });
 }
 
-pub fn editor(ctx: &Context, open: &mut bool, object: &mut Object, runtime: Option<(&Playback, usize)>) {
+pub fn editor(ctx: &Context, open: &mut bool, object: &mut Object, mut runtime: Option<(&mut Playback, usize)>) {
     egui::Window::new("Visual scripting").open(open).default_width(525.).vscroll(true).show(ctx, |ui| {
         ui.heading(&object.name);
-        let trace = runtime.and_then(|(play, index)| play.targets.iter().find(|target| target.index == index));
-        if let Some((play, _)) = runtime {
+        if let Some((play, _)) = runtime.as_ref() {
             ui.label(format!("Play · tick {} · stop to edit", play.ticks));
         }
         if !impulse_supported(object) {
@@ -335,9 +456,11 @@ pub fn editor(ctx: &Context, open: &mut bool, object: &mut Object, runtime: Opti
             ui.colored_label(Color32::YELLOW, CONTACT_HINT);
         }
         ui.separator();
-        if graph_ui::show(ui, object, runtime.is_some(), trace) {
+        if graph_ui::show(ui, object, runtime.as_mut().map(|(play, index)| (&mut **play, *index))) {
             return;
         }
+        let trace =
+            runtime.as_ref().and_then(|(play, index)| play.targets.iter().find(|target| target.index == *index));
         if runtime.is_none() {
             ui.label("Choose an event and an action. Connections run top to bottom for each event.");
         }
@@ -394,13 +517,13 @@ mod tests {
     use super::*;
     use egui::{pos2, vec2, FullOutput, PointerButton, Pos2, RawInput, Rect, Shape};
 
-    fn frame(ctx: &Context, obj: &mut Object, events: Vec<egui::Event>, play: Option<&Playback>) -> FullOutput {
+    fn frame(ctx: &Context, obj: &mut Object, events: Vec<egui::Event>, mut play: Option<&mut Playback>) -> FullOutput {
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(1024., 768.))),
             events,
             ..Default::default()
         };
-        ctx.run_pass(input, |ctx| editor(ctx, &mut true, obj, play.map(|play| (play, 0))))
+        ctx.run_pass(input, |ctx| editor(ctx, &mut true, obj, play.as_deref_mut().map(|play| (play, 0))))
     }
 
     fn find(output: &FullOutput, label: &str) -> Pos2 {
@@ -414,10 +537,10 @@ mod tests {
             .unwrap_or_else(|| panic!("Missing control {label}"))
     }
 
-    fn click(ctx: &Context, obj: &mut Object, label: &str, play: Option<&Playback>) {
+    fn click(ctx: &Context, obj: &mut Object, label: &str, mut play: Option<&mut Playback>) {
         // Allow the window and any open combo popup to finish sizing before picking.
-        frame(ctx, obj, vec![], play).drop_without_applying_deltas();
-        let output = frame(ctx, obj, vec![], play);
+        frame(ctx, obj, vec![], play.as_deref_mut()).drop_without_applying_deltas();
+        let output = frame(ctx, obj, vec![], play.as_deref_mut());
         let pos = find(&output, label);
         output.drop_without_applying_deltas();
         for pressed in [true, false] {
@@ -427,7 +550,8 @@ mod tests {
                 pressed,
                 modifiers: egui::Modifiers::NONE,
             };
-            frame(ctx, obj, vec![egui::Event::PointerMoved(pos), event], play).drop_without_applying_deltas();
+            frame(ctx, obj, vec![egui::Event::PointerMoved(pos), event], play.as_deref_mut())
+                .drop_without_applying_deltas();
         }
     }
 
@@ -462,6 +586,67 @@ mod tests {
     }
 
     #[test]
+    fn breakpoint_pauses_before_node_and_resume_finishes_the_same_fixed_tick() {
+        use gv_core::visual_script::graph::{Comparison, Input, Node, Value};
+
+        let mut object = super::super::starter_scene_objects().pop().unwrap();
+        object.script = Program::Graph(
+            Graph::compile(
+                &[Value::Bool(false)],
+                &[
+                    Node {
+                        event: Event::Start,
+                        op: Op::Set { slot: 0, value: Input::Literal(Value::Bool(true)), next: Some(1) },
+                    },
+                    Node {
+                        event: Event::Start,
+                        op: Op::Branch {
+                            left: Input::Variable(0),
+                            compare: Comparison::Equal,
+                            right: Input::Literal(Value::Bool(true)),
+                            yes: Some(2),
+                            no: Some(3),
+                        },
+                    },
+                    Node {
+                        event: Event::Start,
+                        op: Op::Act { condition: Condition::Always, action: Action::Emission(0.75), next: None },
+                    },
+                    Node {
+                        event: Event::Start,
+                        op: Op::Act { condition: Condition::Always, action: Action::Emission(0.25), next: None },
+                    },
+                ],
+            )
+            .unwrap(),
+        );
+        let mut playback = Playback::prepare(std::slice::from_ref(&object)).unwrap();
+        assert!(!playback.has_breakpoint(0, 1));
+        playback.set_breakpoint(0, 1, true);
+        assert!(playback.has_breakpoint(0, 1));
+        assert_eq!(
+            playback.tick_debug(std::slice::from_mut(&mut object), Duration::from_millis(8), |_, _| false),
+            TickResult::PausedAt { object: 0, node: 1 }
+        );
+        assert_eq!(playback.paused_at(), Some((0, 1)));
+        assert_eq!(playback.variables(0), Some(&[Value::Bool(true)][..]));
+        assert_eq!(playback.node_hits(0, 0), Some(1));
+        assert_eq!(playback.node_hits(0, 1), Some(0));
+
+        playback.continue_from_breakpoint();
+        assert_eq!(playback.paused_at(), None);
+        assert_eq!(
+            playback.tick_debug(std::slice::from_mut(&mut object), Duration::from_millis(8), |_, _| false),
+            TickResult::Complete
+        );
+        assert_eq!(object.material[3], 0.75);
+        assert_eq!(playback.node_hits(0, 1), Some(1));
+        assert_eq!(playback.node_hits(0, 2), Some(1));
+        playback.set_breakpoint(0, 1, false);
+        assert!(!playback.has_breakpoint(0, 1));
+    }
+
+    #[test]
     fn script_window_connects_and_rewires_actions_and_shows_read_only_trace() {
         let ctx = Context::default();
         let mut cube = super::super::starter_scene_objects().pop().unwrap();
@@ -478,9 +663,9 @@ mod tests {
             assert!(play.tick(std::slice::from_mut(&mut cube), Duration::from_millis(125), |_, _| false));
         }
         assert!((cube.material[3] - 0.5).abs() < 0.001);
-        click(&ctx, &mut cube, "Remove", Some(&play));
+        click(&ctx, &mut cube, "Remove", Some(&mut play));
         assert_eq!(cube.script.links().len(), 1);
-        let output = frame(&ctx, &mut cube, vec![], Some(&play));
+        let output = frame(&ctx, &mut cube, vec![], Some(&mut play));
         find(&output, "Runs · 2");
         output.drop_without_applying_deltas();
         click(&ctx, &mut cube, "Remove", None);
@@ -582,8 +767,8 @@ mod tests {
             play.queue_space();
             assert!(play.tick(std::slice::from_mut(&mut object), Duration::ZERO, |_, _| false));
             assert_eq!(object.material[3], expected);
-            frame(&ctx, &mut object, vec![], Some(&play)).drop_without_applying_deltas();
-            let output = frame(&ctx, &mut object, vec![], Some(&play));
+            frame(&ctx, &mut object, vec![], Some(&mut play)).drop_without_applying_deltas();
+            let output = frame(&ctx, &mut object, vec![], Some(&mut play));
             find(&output, choice);
             find(&output, if expected > 0. { "V0 = true" } else { "V0 = false" });
             output.drop_without_applying_deltas();

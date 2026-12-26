@@ -1,7 +1,6 @@
 //! Keep incomplete connections outside the authored document until Apply.
 use super::{
-    draw_link, event_label, impulse_supported, Action, Condition, Event, Graph, Link, Object, Op, Program, Target,
-    MAX_ACTIONS,
+    draw_link, event_label, impulse_supported, Action, Condition, Event, Graph, Link, Object, Op, Program, MAX_ACTIONS,
 };
 use eframe::egui::{self, Color32, ComboBox, DragValue, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use gv_core::visual_script::graph::{Comparison, Input, Node, Value, MAX_VARIABLES};
@@ -472,8 +471,9 @@ fn draw_draft(ui: &mut Ui, draft: &mut Draft, allow_impulse: bool) {
     }
 }
 
-fn summary(ui: &mut Ui, graph: &Graph, trace: Option<&Target>) {
-    let values = trace.map_or(graph.defaults(), |t| t.state.variables());
+fn summary(ui: &mut Ui, graph: &Graph, mut runtime: Option<(&mut super::Playback, usize)>) {
+    let values =
+        runtime.as_ref().and_then(|(play, object)| play.variables(*object)).unwrap_or_else(|| graph.defaults());
     ui.horizontal_wrapped(|ui| {
         for (i, value) in values.iter().enumerate() {
             ui.monospace(format!("V{i} = {}", value_label(*value)));
@@ -487,10 +487,21 @@ fn summary(ui: &mut Ui, graph: &Graph, trace: Option<&Target>) {
         };
         ui.horizontal_wrapped(|ui| {
             ui.label(format!("#{i} · {} · {label}", event_label(node.event)));
-            if let Some(t) = trace {
-                ui.monospace(format!("Runs · {}", t.hits[i]));
-                if let Some(taken) = t.branches[i] {
+            if let Some((play, object)) = runtime.as_ref() {
+                if let Some(hits) = play.node_hits(*object, i) {
+                    ui.monospace(format!("Runs · {hits}"));
+                }
+                if let Some(taken) = play.branch_result(*object, i) {
                     ui.strong(if taken { "True" } else { "False" });
+                }
+            }
+            if let Some((play, object)) = runtime.as_mut() {
+                let mut breakpoint = play.has_breakpoint(*object, i);
+                if ui.checkbox(&mut breakpoint, "Pause before").changed() {
+                    play.set_breakpoint(*object, i, breakpoint);
+                }
+                if play.paused_at() == Some((*object, i)) {
+                    ui.strong("Paused here");
                 }
             }
         });
@@ -498,7 +509,8 @@ fn summary(ui: &mut Ui, graph: &Graph, trace: Option<&Target>) {
 }
 
 /// Return true when the graph UI owns the window instead of the legacy link list.
-pub(super) fn show(ui: &mut Ui, object: &mut Object, playing: bool, trace: Option<&Target>) -> bool {
+pub(super) fn show(ui: &mut Ui, object: &mut Object, runtime: Option<(&mut super::Playback, usize)>) -> bool {
+    let playing = runtime.is_some();
     let key = ui.scope_id().with(("graph-draft", object.id));
     if !playing {
         let draft = ui.data_mut(|d| d.remove_temp::<Draft>(key));
@@ -543,7 +555,7 @@ pub(super) fn show(ui: &mut Ui, object: &mut Object, playing: bool, trace: Optio
         }
     }
     if let Program::Graph(graph) = &object.script {
-        summary(ui, graph, trace);
+        summary(ui, graph, runtime);
         return true;
     }
     false

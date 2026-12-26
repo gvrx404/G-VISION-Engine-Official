@@ -90,7 +90,7 @@
           "id": "debug",
           "name": "Pause at a selected node, inspect values and resume without losing state",
           "status": "partial",
-          "verification": "dispatch_cursor_pauses_before_a_node_and_resumes_with_branch_and_variable_state; gv-core visual_script::graph tests. Core can retain and step one event node at a time with event timing, branch successor, emission and variables intact. Studio breakpoints, paused event delivery and integrated resume/step controls remain.",
+          "verification": "breakpoint_pauses_before_node_and_resume_finishes_the_same_fixed_tick; dispatch_cursor_pauses_before_a_node_and_resumes_with_branch_and_variable_state; gv-core visual_script::graph tests. Studio exposes per-session Pause before controls, displays live values and counts, retains the paused fixed tick, and resumes it before physics advances. Breakpoints reset on Play and graph-level single-node stepping remains open.",
           "paths": [
             "crates/gv-core/src/visual_script/graph.rs",
             "apps/editor/src/studio_script.rs",

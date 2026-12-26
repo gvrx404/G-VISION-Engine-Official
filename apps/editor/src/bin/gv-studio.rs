@@ -841,10 +841,24 @@ impl Studio {
             #[cfg(feature = "native")]
             if let Some((physics, bodies)) = &mut self.physics {
                 for _ in 0..frame.fixed_steps {
-                    if !self.scripts.tick(&mut self.objects, frame.fixed_delta, |_, _| false) || !physics.step(128) {
-                        self.paused = true;
-                        self.status = "Script or physics step failed. Stop to restore the authored scene.".into();
-                        break;
+                    match self.scripts.tick_debug(&mut self.objects, frame.fixed_delta, |_, _| false) {
+                        studio_script::TickResult::PausedAt { object, node } => {
+                            self.paused = true;
+                            self.status =
+                                format!("Paused at script node #{node} on object {}", self.objects[object].name);
+                            break;
+                        }
+                        studio_script::TickResult::Failed => {
+                            self.paused = true;
+                            self.status = "Script or physics step failed. Stop to restore the authored scene.".into();
+                            break;
+                        }
+                        studio_script::TickResult::Complete if physics.step(128) => {}
+                        studio_script::TickResult::Complete => {
+                            self.paused = true;
+                            self.status = "Script or physics step failed. Stop to restore the authored scene.".into();
+                            break;
+                        }
                     }
                 }
                 self.pose_positions.clear();
@@ -872,17 +886,32 @@ impl Studio {
             #[cfg(not(feature = "native"))]
             if let Some(physics) = &mut self.box_physics {
                 for _ in 0..frame.fixed_steps {
-                    if !self
-                        .scripts
-                        .tick(&mut self.objects, frame.fixed_delta, |index, value| physics.apply_impulse(index, value))
-                        || !physics.step(frame.fixed_delta.as_secs_f32())
-                        || !physics.contact_pairs(&mut self.contact_pairs)
-                        || !self.scripts.queue_contacts(&self.contact_pairs)
-                    {
-                        self.paused = true;
-                        self.status =
-                            "Script, physics, or contact processing failed. Stop to restore the authored scene.".into();
-                        break;
+                    match self.scripts.tick_debug(&mut self.objects, frame.fixed_delta, |index, value| {
+                        physics.apply_impulse(index, value)
+                    }) {
+                        studio_script::TickResult::PausedAt { object, node } => {
+                            self.paused = true;
+                            self.status =
+                                format!("Paused at script node #{node} on object {}", self.objects[object].name);
+                            break;
+                        }
+                        studio_script::TickResult::Failed => {
+                            self.paused = true;
+                            self.status =
+                                "Script, physics, or contact processing failed. Stop to restore the authored scene."
+                                    .into();
+                            break;
+                        }
+                        studio_script::TickResult::Complete => {
+                            if !physics.step(frame.fixed_delta.as_secs_f32())
+                                || !physics.contact_pairs(&mut self.contact_pairs)
+                                || !self.scripts.queue_contacts(&self.contact_pairs)
+                            {
+                                self.paused = true;
+                                self.status = "Script, physics, or contact processing failed. Stop to restore the authored scene.".into();
+                                break;
+                            }
+                        }
                     }
                 }
                 if let Some(transforms) = world_transforms(&self.objects) {
@@ -2715,10 +2744,16 @@ impl eframe::App for Studio {
                     self.toggle_play();
                 }
                 if ui.add_enabled(self.playing, Button::new(if self.paused { "Resume" } else { "Pause" })).clicked() {
+                    if self.paused && self.scripts.paused_at().is_some() {
+                        self.scripts.continue_from_breakpoint();
+                    }
                     self.paused = !self.paused;
                     self.status = if self.paused { "Simulation paused" } else { "Simulation resumed" }.into();
                 }
                 if ui.add_enabled(self.playing && self.paused, Button::new("Step")).clicked() {
+                    if self.scripts.paused_at().is_some() {
+                        self.scripts.continue_from_breakpoint();
+                    }
                     self.step_requested = true;
                 }
                 let save_shortcut = !self.playing
@@ -4109,7 +4144,7 @@ impl eframe::App for Studio {
                 &ctx,
                 &mut self.script_open,
                 &mut self.objects[self.selected],
-                self.playing.then_some((&self.scripts, self.selected)),
+                self.playing.then_some((&mut self.scripts, self.selected)),
             );
         }
         if paste_to_selection {
