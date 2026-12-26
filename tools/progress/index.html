@@ -17,24 +17,24 @@
       <div class="live"><i></i><span id="connection">Connecting</span></div>
     </header>
     <section class="hero">
-      <div><div class="eyebrow">ENGINE DEVELOPMENT / STATUS</div><h1>Mission control</h1>
-      <p>A live view of the engine's development milestones.</p></div>
-      <div class="meter" id="meter"><div><strong id="percent">—</strong><small>COMPLETE</small></div></div>
+      <div><div class="eyebrow">G-VISION / PRODUCTION</div><h1>Engine integration</h1>
+      <p>Track the workflows required for the first integrated engine build.</p></div>
+      <div class="meter" id="meter"><div><strong id="percent">—</strong><small>CHECKS PASSED</small></div></div>
     </section>
     <p><a class="history-link" href="./history.html">View progress history →</a></p>
     <section class="metrics">
-      <article><small>Milestones complete</small><strong id="completed">—</strong></article>
+      <article><small>Checks passed</small><strong id="completed">—</strong></article>
       <article><small>In progress</small><strong id="partial">—</strong></article>
-      <article><small>Git branch</small><strong id="branch">—</strong></article>
-      <article><small>Working tree</small><strong id="tree">—</strong></article>
+      <article><small>Remaining</small><strong id="remaining">—</strong></article>
+      <article><small>Source revision</small><strong id="revision">—</strong></article>
     </section>
     <section class="panel">
       <div class="section-head"><div><div class="eyebrow">ENGINE / STATUS MAP</div><h2>Development map</h2></div>
       <div class="legend"><span><i class="done"></i>Complete</span><span><i class="partial"></i>In progress</span><span><i class="planned"></i>Remaining</span></div></div>
-      <p>Each square represents one tracked deliverable. Select a square to expand its details.</p>
+      <p>Select a square to see the acceptance check and its recorded evidence.</p>
       <div id="status-map" class="status-map"></div>
     </section>
-    <footer>Local read-only dashboard · Refreshes every 10 seconds · Overall percentage counts prototype milestones and production deliverables equally. Partial items are separate. Evidence checks confirm file presence only.</footer>
+    <footer>Local read-only dashboard · Refreshes every 10 seconds · Only passed checks count toward the percentage. A build still requires release testing.</footer>
   </main>
 </body>
 </html>

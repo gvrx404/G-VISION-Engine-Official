@@ -21,6 +21,20 @@ fn cube_texture_bytes(size: u32, levels: u32, layers: u32) -> u64 {
     })
 }
 
+fn estimated_environment_memory_bytes(bake: Option<&EnvironmentBake>, preserved_local_bytes: u64) -> u64 {
+    let (size, levels, brdf_bytes) = bake.map_or((1, 1, 32 * 64 * 8), |bake| {
+        (
+            bake.config().face_size,
+            bake.mips().len() as u32,
+            (bake.brdf().len() as u64).saturating_mul(std::mem::size_of::<[f32; 2]>() as u64),
+        )
+    });
+    cube_texture_bytes(size, levels, 6)
+        .saturating_add(brdf_bytes)
+        .saturating_add(160)
+        .saturating_add(preserved_local_bytes)
+}
+
 fn write_environment_cube_mip(
     gpu: &GpuContext,
     texture: &Texture,
@@ -200,7 +214,17 @@ struct LocalProbes {
 }
 
 impl LocalProbes {
-    fn new(gpu: &GpuContext, probes: &[ReflectionProbe<'_>]) -> Result<Self, GpuError> {
+    fn memory_bytes(&self) -> u64 {
+        self.cube_bytes.saturating_add(self.params.size())
+    }
+
+    fn estimated_memory_bytes(probes: &[ReflectionProbe<'_>]) -> Result<u64, GpuError> {
+        let (size, levels) = Self::dimensions(probes)?;
+        Ok(cube_texture_bytes(size, levels, 6 * probes.len().max(1) as u32)
+            .saturating_add((MAX_REFLECTION_PROBES as u64 * 48 + 4) * std::mem::size_of::<f32>() as u64))
+    }
+
+    fn dimensions(probes: &[ReflectionProbe<'_>]) -> Result<(u32, u32), GpuError> {
         if probes.len() > MAX_REFLECTION_PROBES {
             return Err(GpuError::Frame("too many reflection probes"));
         }
@@ -212,10 +236,21 @@ impl LocalProbes {
                 return Err(GpuError::Frame("invalid reflection probe"));
             }
         }
-        let size = probes.first().map_or(1, |p| p.bake.config().face_size);
-        let levels = probes.first().map_or(1, |p| p.bake.mips().len() as u32);
+        let size = probes.first().map_or(1, |probe| probe.bake.config().face_size);
+        let levels = probes.first().map_or(1, |probe| probe.bake.mips().len() as u32);
+        if probes.iter().any(|probe| probe.bake.config().face_size != size || probe.bake.mips().len() as u32 != levels)
+        {
+            return Err(GpuError::Frame("reflection probe cube sizes must match device limits and each other"));
+        }
+        Ok((size, levels))
+    }
+
+    fn new(gpu: &GpuContext, probes: &[ReflectionProbe<'_>]) -> Result<Self, GpuError> {
+        let (size, levels) = Self::dimensions(probes)?;
         if size > gpu.device.limits().max_texture_dimension_2d
-            || probes.iter().any(|p| p.bake.config().face_size != size || p.bake.mips().len() as u32 != levels)
+            || probes
+                .iter()
+                .any(|probe| probe.bake.config().face_size != size || probe.bake.mips().len() as u32 != levels)
         {
             return Err(GpuError::Frame("reflection probe cube sizes must match device limits and each other"));
         }
@@ -275,6 +310,10 @@ impl LocalProbes {
 }
 
 impl EnvironmentLighting {
+    pub(crate) fn estimated_replacement_memory_bytes(&self, bake: Option<&EnvironmentBake>) -> u64 {
+        estimated_environment_memory_bytes(bake, self.local.memory_bytes())
+    }
+
     pub(crate) fn memory_bytes(&self) -> u64 {
         self.cube_bytes
             .saturating_add(self.brdf.size())
@@ -283,11 +322,30 @@ impl EnvironmentLighting {
             .saturating_add(self.local.params.size())
     }
 
+    pub(crate) fn local_probe_memory_bytes(&self) -> u64 {
+        self.local.memory_bytes()
+    }
+
+    pub(crate) fn estimated_probe_replacement_bytes(&self, probes: &[ReflectionProbe<'_>]) -> Result<u64, GpuError> {
+        LocalProbes::estimated_memory_bytes(probes)
+    }
+
     pub(crate) fn preserve_probes_from(&mut self, other: &Self) {
         self.local = other.local.clone();
     }
     pub(crate) fn set_probes(&mut self, gpu: &GpuContext, probes: &[ReflectionProbe<'_>]) -> Result<(), GpuError> {
         self.local = LocalProbes::new(gpu, probes)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_environment_replacement_estimate_counts_global_and_local_payloads() {
+        let local_bytes = 6 * 8 + 784;
+        assert_eq!(estimated_environment_memory_bytes(None, local_bytes), 6 * 8 + 32 * 64 * 8 + 160 + local_bytes);
     }
 }

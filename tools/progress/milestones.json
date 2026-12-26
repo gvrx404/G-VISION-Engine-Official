@@ -791,10 +791,13 @@
           ]
         },
         {
-          "name": "Admit screen, mesh, and water growth against renderer GPU payload budget",
+          "name": "Admit renderer resource growth against GPU payload budget",
           "status": "partial",
           "paths": [
             "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/src/environment.rs",
+            "crates/gv-render-wgpu/src/virtual_texture.rs",
+            "crates/gv-render-wgpu/src/partition_scene.rs",
             "apps/editor/src/studio_gpu.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/ENGINEERING_EXECUTION_QUEUE.md",

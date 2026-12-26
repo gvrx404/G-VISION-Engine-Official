@@ -14,6 +14,30 @@ pub struct ClusterConfig {
 }
 
 impl ClusterConfig {
+    /// Validate grid dimensions and count cells before reserving any storage.
+    pub fn layout(self) -> Result<([u32; 3], usize), ClusterError> {
+        if self.width == 0
+            || self.height == 0
+            || self.tile_size == 0
+            || self.depth_slices == 0
+            || !self.near.is_finite()
+            || !self.far.is_finite()
+            || self.near <= 0.
+            || self.far <= self.near
+            || !(self.far / self.near).is_finite()
+            || (self.far / self.near).ln() <= 0.
+        {
+            return Err(ClusterError::InvalidConfig);
+        }
+        let dims = [self.width.div_ceil(self.tile_size), self.height.div_ceil(self.tile_size), self.depth_slices];
+        let count = dims
+            .iter()
+            .try_fold(1usize, |n, &v| n.checked_mul(v as usize))
+            .filter(|&n| n <= 1_000_000)
+            .ok_or(ClusterError::CapacityExceeded)?;
+        Ok((dims, count))
+    }
+
     /// Map a framebuffer pixel and positive view depth to the shader's
     /// linear cluster index. Out-of-range samples have no cluster.
     pub fn cell_index(self, pixel: [u32; 2], depth: f32) -> Option<usize> {
@@ -147,19 +171,7 @@ impl LightClusters {
         lights: &[ClusterLight],
         workspace: &mut ClusterWorkspace,
     ) -> Result<(), ClusterError> {
-        if config.width == 0
-            || config.height == 0
-            || config.tile_size == 0
-            || config.depth_slices == 0
-            || !config.near.is_finite()
-            || !config.far.is_finite()
-            || config.near <= 0.
-            || config.far <= config.near
-            || !(config.far / config.near).is_finite()
-            || (config.far / config.near).ln() <= 0.
-        {
-            return Err(ClusterError::InvalidConfig);
-        }
+        let (dims, count) = config.layout()?;
         if !view.is_finite()
             || !projection.is_finite()
             || !view.w_axis.w.is_finite()
@@ -170,13 +182,6 @@ impl LightClusters {
         {
             return Err(ClusterError::InvalidCamera);
         }
-        let dims =
-            [config.width.div_ceil(config.tile_size), config.height.div_ceil(config.tile_size), config.depth_slices];
-        let count = dims
-            .iter()
-            .try_fold(1usize, |n, &v| n.checked_mul(v as usize))
-            .filter(|&n| n <= 1_000_000)
-            .ok_or(ClusterError::CapacityExceeded)?;
         if lights.len() > u32::MAX as usize {
             return Err(ClusterError::CapacityExceeded);
         }

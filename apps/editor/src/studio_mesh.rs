@@ -609,6 +609,8 @@ fn object_pbr_override_reaches_gpu_mesh_and_can_be_cleared() {
         material: super::DEFAULT_MATERIAL,
         pbr_override: Some([0.8, 0.2]),
         dynamic_body: false,
+        script: Default::default(),
+        camera: None,
     };
     library.update(&[object.clone()], &[Transform::IDENTITY]);
     assert!(library.error.is_none());
@@ -652,6 +654,8 @@ fn imported_mesh_bounds_follow_geometry_and_object_scale() {
         material: super::DEFAULT_MATERIAL,
         pbr_override: None,
         dynamic_body: false,
+        script: Default::default(),
+        camera: None,
     };
     let transform = Transform { scale: Vec3::new(2., 3., 4.), ..Transform::IDENTITY };
     let bounds = library.bounds(&object, transform).unwrap();
@@ -1013,6 +1017,8 @@ mod collision_tests {
             material: [1.; 4],
             pbr_override: None,
             dynamic_body: false,
+            script: Default::default(),
+            camera: None,
         }
     }
 

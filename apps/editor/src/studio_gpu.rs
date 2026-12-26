@@ -123,6 +123,7 @@ pub struct GpuViewport {
     target: wgpu::Texture,
     size: [u32; 2],
     requested_size: Option<[u32; 2]>,
+    pub play_fov: Option<f32>,
     rejected_size: Option<[u32; 2]>,
     last_resolution_error: Option<String>,
     texture: Option<egui::TextureId>,
@@ -424,6 +425,7 @@ impl GpuViewport {
             target,
             size,
             requested_size: None,
+            play_fov: None,
             rejected_size: None,
             last_resolution_error: None,
             texture: None,
@@ -534,8 +536,11 @@ impl GpuViewport {
         let [width, height] = size;
         let resized = size != self.size;
         let half_height = distance / 1.7;
-        let projection =
-            Mat4::orthographic_rh(-half_height * aspect, half_height * aspect, -half_height, half_height, 0.01, 10000.);
+        let projection = if let Some(fov) = self.play_fov {
+            Mat4::perspective_rh(fov.to_radians(), aspect, 0.01, 10000.)
+        } else {
+            Mat4::orthographic_rh(-half_height * aspect, half_height * aspect, -half_height, half_height, 0.01, 10000.)
+        };
         let camera_key = (projection * view).to_cols_array();
         let changed = resized
             || self.mesh_dirty
@@ -851,6 +856,18 @@ mod tests {
         std::thread::sleep(FRAME_INTERVAL);
         assert_eq!(viewport.render(&ctx, &boxes, view, eye, [10., 2.], lit).unwrap(), Some(first));
         assert!(viewport.previous_lights == Some(lit));
+        let orthographic = viewport.previous_camera;
+        viewport.play_fov = Some(60.);
+        for aspect in [2., 1.5] {
+            std::thread::sleep(FRAME_INTERVAL);
+            viewport.render(&ctx, &boxes, view, eye, [10., aspect], lit).unwrap().unwrap();
+            let projection = Mat4::perspective_rh(60_f32.to_radians(), aspect, 0.01, 10000.);
+            assert_eq!(viewport.previous_camera, (projection * view).to_cols_array());
+        }
+        std::thread::sleep(FRAME_INTERVAL);
+        viewport.play_fov = None;
+        viewport.render(&ctx, &boxes, view, eye, [10., 2.], lit).unwrap().unwrap();
+        assert_eq!(viewport.previous_camera, orthographic);
         drop(viewport);
         assert!(state.renderer.read().texture(&first).is_none());
     }

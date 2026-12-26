@@ -1,6 +1,7 @@
 """Fail progress publication when milestone evidence or status is invalid."""
 import json
 from pathlib import Path
+import integration
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = Path(__file__).with_name("milestones.json")
@@ -8,6 +9,8 @@ STATUSES = {"done", "partial", "planned"}
 
 
 def main() -> int:
+    checks = integration.counts(integration.load()["groups"])
+    print(f"Validated {checks['total']} integration checks and evidence paths.")
     data = json.loads(MANIFEST.read_text(encoding="utf-8"))
     failures = []
     names = set()

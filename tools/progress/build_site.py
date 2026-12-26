@@ -14,8 +14,6 @@ def main():
     page = page.replace('href="/dashboard.css"', 'href="./tools/progress/dashboard.css"')
     page = page.replace('src="/dashboard.js"', 'src="./tools/progress/dashboard.js"')
     page = page.replace('src="/g-vision-logo.png"', 'src="./assets/g-vision-logo.png"')
-    page = page.replace("A live view of the engine's development milestones.",
-                        "Published progress from the latest repository update.")
     page = page.replace("Local read-only dashboard · Refreshes every 10 seconds",
                         "Repository dashboard · Updated after pushes to main")
     page = page.replace("</head>", "<script>window.GVISION_STATIC = true;</script>\n</head>")

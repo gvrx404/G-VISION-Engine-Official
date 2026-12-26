@@ -35,10 +35,10 @@ footer{font-size:12px;padding:6px 2px}
 
 .brand{gap:12px}.brand-logo{width:116px;height:66px;object-fit:contain}.brand small{color:var(--muted)}
 
-.status-map{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:14px}
-.map-group{background:#000;border:1px solid #303030;padding:10px;border-radius:5px;min-width:0}
-.map-group strong,.map-group small{display:block}.map-group strong{font-size:13px}.map-group small{font-size:11px}
-.map-cells{display:grid;grid-template-columns:repeat(auto-fill,minmax(8px,1fr));gap:2px;margin-top:7px}
+.status-map{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:14px}
+.map-group{background:#000;border:1px solid #303030;padding:16px;border-radius:8px;min-width:0}
+.map-group strong,.map-group small{display:block}.map-group strong{font-size:15px}.map-group small{font-size:11px}
+.map-cells{display:grid;grid-template-columns:repeat(auto-fit,minmax(32px,48px));gap:8px;margin-top:14px}
 .map-cell{aspect-ratio:1;background:#000;border:1px solid #333}
 .map-cell.done{background:var(--green);border-color:var(--green)}
 .map-cell.partial{background:var(--amber);border-color:var(--amber)}
@@ -52,3 +52,6 @@ footer{font-size:12px;padding:6px 2px}
 .map-detail { margin-top: 12px; padding: 12px; border: 1px solid #303030; border-radius: 8px; background: #080808; }
 .map-detail[hidden] { display: none; }
 .map-detail code { display: block; overflow-wrap: anywhere; }
+.map-detail p,.map-detail code{margin-top:8px;overflow-wrap:anywhere;font-size:13px}
+.meter small{letter-spacing:.04em;text-align:center}
+@media(max-width:600px){.hero{flex-wrap:wrap}.section-head,.legend,header{flex-wrap:wrap}.live{font-size:10px}.meter small{font-size:8px}}

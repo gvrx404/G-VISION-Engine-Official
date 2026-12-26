@@ -5,17 +5,10 @@ import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
-from roadmap import load, summary
+from integration import load, counts
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
-
-# Display names for older revisions whose subjects reference asset sources.
-DISPLAY_SUBJECTS = {
-    "7cb84ac": "Add simplified grass with PBR maps",
-    "ba482ff": "Integrate sky and island lighting",
-    "a167583": "Add wind animated island foliage and ferns",
-}
 
 
 def git(*args):
@@ -28,15 +21,6 @@ def git(*args):
         return ""
 
 
-def load_milestones(filename):
-    items = json.loads((HERE / filename).read_text(encoding="utf-8"))
-    for item in items:
-        name = item.get("name")
-        if not isinstance(name, str) or not 1 <= len(name) <= 200:
-            raise ValueError(f"Invalid milestone name in {filename}")
-    return items
-
-
 GENERATED_PATHS = (
     "docs/progress-status.svg", "docs/progress-overview.svg", "docs/PRODUCTION_ROADMAP.md",
     "progress.html", "progress-data.json", "history.html", "history.json",
@@ -44,25 +28,15 @@ GENERATED_PATHS = (
 
 
 def snapshot(published=False):
-    phases, groups = load()
-    commits = []
-    log_args = ["log", "-8", "--format=%h%x1f%s%x1f%aI"]
+    data = load()
+    log_args = ["log", "-1", "--format=%h"]
     if published:
         log_args += ["--", ".", *[f":(exclude){path}" for path in GENERATED_PATHS]]
-    for line in git(*log_args).splitlines():
-        parts = line.split("\x1f")
-        if len(parts) == 3:
-            parts[1] = DISPLAY_SUBJECTS.get(parts[0], parts[1])
-            commits.append(dict(zip(("hash", "subject", "date"), parts)))
     return {
-        "cowtLighting": load_milestones("cowt_lighting.json"),
-        "cowtAtmosphere": load_milestones("cowt_atmosphere.json"),
-        "cowtWorld": load_milestones("cowt_world.json"),
-        "phases": phases, "roadmap": summary(phases, groups), "commits": commits,
-        "groups": groups,
+        "series": data["series"], "roadmap": counts(data["groups"]), "groups": data["groups"],
         "branch": git("branch", "--show-current") or "unknown",
         "dirty": bool(git("status", "--porcelain")),
-        "head": (commits[0]["hash"] if published and commits else git("rev-parse", "--short", "HEAD")) or "no commits",
+        "head": git(*log_args) or "no commits",
     }
 
 

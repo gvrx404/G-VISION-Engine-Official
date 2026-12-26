@@ -11,8 +11,7 @@ class ProgressLayoutTests(unittest.TestCase):
     def test_map_contains_every_tracked_deliverable(self, _revision):
         root = ET.fromstring(render_status.render_map())
         ns = {"s": "http://www.w3.org/2000/svg"}
-        phases, groups = render_status.load()
-        total = render_status.summary(phases, groups)["total"]
+        total = render_status.counts(render_status.load()["groups"])["total"]
         self.assertEqual(len(root.findall(".//s:title", ns)), total)
         for rect in root.findall(".//s:rect", ns):
             self.assertGreaterEqual(float(rect.attrib["width"]), 0)
@@ -27,7 +26,7 @@ class ProgressLayoutTests(unittest.TestCase):
     @patch("render_status.revision", return_value="test")
     def test_generated_text_stays_inside_canvas(self, _revision):
         ns = {"s": "http://www.w3.org/2000/svg"}
-        for render in (render_status.render_overview, render_status.render):
+        for render in (render_status.render_map, render_status.render):
             root = ET.fromstring(render())
             _, _, width, height = map(float, root.attrib["viewBox"].split())
             for text in root.findall(".//s:text", ns):

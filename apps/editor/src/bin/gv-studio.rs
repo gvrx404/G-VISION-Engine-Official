@@ -14,6 +14,8 @@ mod studio_gpu;
 mod studio_mesh;
 #[path = "../studio_project.rs"]
 mod studio_project;
+#[path = "../studio_script.rs"]
+mod studio_script;
 #[path = "../studio_terrain.rs"]
 mod studio_terrain;
 use studio_mesh::valid_mesh_name;
@@ -52,13 +54,14 @@ enum StudioCommand {
     Save,
     Load,
     Play,
+    VisualScript,
     QualityLow,
     QualityBalanced,
     QualityHigh,
 }
 
 impl StudioCommand {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 20] = [
         Self::Select,
         Self::Move,
         Self::Scale,
@@ -75,6 +78,7 @@ impl StudioCommand {
         Self::Save,
         Self::Load,
         Self::Play,
+        Self::VisualScript,
         Self::QualityLow,
         Self::QualityBalanced,
         Self::QualityHigh,
@@ -97,6 +101,7 @@ impl StudioCommand {
             Self::NewScene => "New scene",
             Self::Save => "Save scene",
             Self::Load => "Load scene",
+            Self::VisualScript => "Visual scripting / Edit object script",
             Self::Play => "Play / Stop",
             Self::QualityLow => "Render quality low",
             Self::QualityBalanced => "Render quality balanced",
@@ -443,6 +448,8 @@ struct Object {
     material: [f32; 4],
     pbr_override: Option<[f32; 2]>,
     dynamic_body: bool,
+    script: gv_core::visual_script::Script,
+    camera: Option<PlayCamera>,
 }
 
 impl Object {
@@ -464,6 +471,8 @@ fn starter_scene_objects() -> Vec<Object> {
             material: [0.28, 0.32, 0.27, 0.],
             pbr_override: None,
             dynamic_body: false,
+            script: Default::default(),
+            camera: None,
         },
         Object {
             id: uuid::Uuid::new_v4(),
@@ -476,6 +485,8 @@ fn starter_scene_objects() -> Vec<Object> {
             material: DEFAULT_MATERIAL,
             pbr_override: None,
             dynamic_body: true,
+            script: Default::default(),
+            camera: None,
         },
     ]
     .into()
@@ -487,7 +498,10 @@ const HISTORY_MAX_BYTES: usize = 64 * 1024 * 1024;
 // Count allocated object and string storage. Allocator bookkeeping is excluded.
 fn history_bytes(scene: &Vec<Object>) -> usize {
     scene.iter().fold(scene.capacity().saturating_mul(std::mem::size_of::<Object>()), |bytes, object| {
-        bytes.saturating_add(object.name.capacity()).saturating_add(object.mesh.as_ref().map_or(0, String::capacity))
+        bytes
+            .saturating_add(std::mem::size_of_val(object.script.links()))
+            .saturating_add(object.name.capacity())
+            .saturating_add(object.mesh.as_ref().map_or(0, String::capacity))
     })
 }
 
@@ -505,7 +519,37 @@ fn trim_history(undo: &mut Vec<Vec<Object>>, redo: &mut Vec<Vec<Object>>, max_en
     }
 }
 
+/// A perspective view anchored to the owning object's world position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PlayCamera {
+    yaw: f32,
+    pitch: f32,
+    distance: f32,
+    fov: f32,
+}
+
+impl PlayCamera {
+    fn decode(value: &str) -> Option<Self> {
+        let mut values = value.split_whitespace();
+        let mut read = || values.next()?.parse::<f32>().ok();
+        let view = Self { yaw: read()?, pitch: read()?, distance: read()?, fov: read()? };
+        (values.next().is_none()
+            && (-std::f32::consts::PI..=std::f32::consts::PI).contains(&view.yaw)
+            && (-1.53..=1.53).contains(&view.pitch)
+            && (0.1..=5000.).contains(&view.distance)
+            && (15.0..=110.).contains(&view.fov))
+        .then_some(view)
+    }
+
+    fn eye(self, target: Vec3) -> Vec3 {
+        target
+            + self.distance
+                * Vec3::new(self.yaw.sin() * self.pitch.cos(), self.pitch.sin(), self.yaw.cos() * self.pitch.cos())
+    }
+}
+
 struct PlaySnapshot {
+    camera: Option<usize>,
     objects: Vec<Object>,
     sun: SunSettings,
     point: PointSettings,
@@ -595,6 +639,8 @@ struct Studio {
     frame_selection: bool,
     frame_all: bool,
     smoke: bool,
+    script_open: bool,
+    scripts: studio_script::Playback,
     playing: bool,
     snapshot: Option<PlaySnapshot>,
     paused: bool,
@@ -609,6 +655,218 @@ struct Studio {
 }
 
 impl Studio {
+    fn restore_edit(&mut self, redo: bool) -> bool {
+        if self.playing {
+            return false;
+        }
+        let (source, dest) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
+        let Some(scene) = source.pop() else {
+            return false;
+        };
+        dest.push(std::mem::replace(&mut self.objects, scene));
+        trim_history(&mut self.undo, &mut self.redo, HISTORY_MAX_ENTRIES, HISTORY_MAX_BYTES);
+        self.selected = self.selected.min(self.objects.len() - 1);
+        self.extra_selection.clear();
+        true
+    }
+
+    fn record_edit(&mut self, before: Vec<Object>, pointer_down: bool) {
+        if self.playing || self.objects == before {
+            return;
+        }
+        if !pointer_down || !self.pointer_edit_recorded {
+            self.undo.push(before);
+            self.pointer_edit_recorded = pointer_down;
+        }
+        self.redo.clear();
+        trim_history(&mut self.undo, &mut self.redo, HISTORY_MAX_ENTRIES, HISTORY_MAX_BYTES);
+    }
+
+    fn attach_play_camera(&mut self) {
+        for object in &mut self.objects {
+            object.camera = None;
+        }
+        self.objects[self.selected].camera = Some(PlayCamera {
+            yaw: self.yaw.sin().atan2(self.yaw.cos()),
+            pitch: self.pitch,
+            distance: self.distance.clamp(0.1, 5000.),
+            fov: 60.,
+        });
+    }
+
+    fn active_camera(&self) -> Option<(PlayCamera, Vec3)> {
+        let index = self.snapshot.as_ref()?.camera?;
+        Some((self.objects.get(index)?.camera?, self.transform_scratch.output.get(index)?.position))
+    }
+
+    fn toggle_play(&mut self) {
+        if self.playing {
+            #[cfg(feature = "native")]
+            {
+                self.physics = None;
+            }
+            #[cfg(not(feature = "native"))]
+            {
+                self.box_physics = None;
+            }
+            if let Some(snapshot) = self.snapshot.take() {
+                self.objects = snapshot.objects;
+                self.sun = snapshot.sun;
+                self.point = snapshot.point;
+                self.spot = snapshot.spot;
+                self.selected = self.objects.iter().position(|object| object.id == snapshot.selected_id).unwrap_or(0);
+                self.extra_selection = snapshot.extra_selection;
+                self.focus = snapshot.focus;
+                self.yaw = snapshot.yaw;
+                self.pitch = snapshot.pitch;
+                self.distance = snapshot.distance;
+            }
+            self.scripts = Default::default();
+            self.playing = false;
+            self.paused = false;
+            self.step_requested = false;
+            self.status = "Stopped play session".into();
+        } else {
+            let scripts = match studio_script::Playback::prepare(&self.objects) {
+                Ok(scripts) => scripts,
+                Err(message) => {
+                    self.status = message;
+                    return;
+                }
+            };
+            #[cfg(not(feature = "native"))]
+            {
+                self.box_physics = scene_box_world(&self.objects, &self.meshes);
+                if self.box_physics.is_none() {
+                    self.status = "Invalid primitive physics geometry".into();
+                    return;
+                }
+            }
+            #[cfg(feature = "native")]
+            {
+                let world = gv_jolt::Physics::new().and_then(|mut physics| {
+                    if !self.objects.iter().any(Object::is_terrain) {
+                        physics.add_box(Vec3::new(0., -1., 0.), Vec3::new(100., 1., 100.), false)?;
+                    }
+                    let transforms = world_transforms(&self.objects)?;
+                    let bodies = transforms
+                        .into_iter()
+                        .zip(&self.objects)
+                        .map(|(t, object)| {
+                            if let Some(name) = &object.mesh {
+                                let mesh = self.meshes.get(name)?;
+                                let vertices: Vec<_> = mesh.vertices.iter().map(|v| v.position * t.scale).collect();
+                                physics.add_static_mesh(t.position, t.rotation, &vertices, &mesh.indices)
+                            } else {
+                                physics.add_rotated_box(t.position, t.scale * 0.5, t.rotation, object.dynamic_body)
+                            }
+                        })
+                        .collect::<Option<Vec<_>>>()?;
+                    Some((physics, bodies))
+                });
+                if world.is_none() {
+                    self.status = "Could not create physics world".into();
+                    return;
+                }
+                self.physics = world;
+            }
+            self.clock = gv_core::FixedClock::new(std::time::Duration::from_nanos(7_812_500), 8);
+            self.snapshot = Some(PlaySnapshot {
+                camera: self.objects.iter().position(|o| o.camera.is_some()),
+                objects: self.objects.clone(),
+                sun: self.sun,
+                point: self.point,
+                spot: self.spot,
+                selected_id: self.objects[self.selected].id,
+                extra_selection: self.extra_selection.clone(),
+                focus: self.focus,
+                yaw: self.yaw,
+                pitch: self.pitch,
+                distance: self.distance,
+            });
+            self.scripts = scripts;
+            self.active_axis = None;
+            self.marquee_start = None;
+            self.playing = true;
+            self.paused = false;
+            self.step_requested = false;
+            self.status = "Playing scene".into();
+        }
+    }
+
+    fn advance_play(&mut self, dt: f32) {
+        if self.playing && (!self.paused || self.step_requested) {
+            let delta = if self.step_requested {
+                self.clock.state().fixed_delta
+            } else {
+                std::time::Duration::from_secs_f32(dt)
+            };
+            self.step_requested = false;
+            let frame = self.clock.advance(delta);
+            #[cfg(feature = "native")]
+            if let Some((physics, bodies)) = &mut self.physics {
+                for _ in 0..frame.fixed_steps {
+                    if !self.scripts.tick(&mut self.objects, frame.fixed_delta, |_, _| false) || !physics.step(128) {
+                        self.paused = true;
+                        self.status = "Script or physics step failed. Stop to restore the authored scene.".into();
+                        break;
+                    }
+                }
+                self.pose_positions.clear();
+                self.pose_rotations.clear();
+                if self.pose_positions.try_reserve(bodies.len()).is_err()
+                    || self.pose_rotations.try_reserve(bodies.len()).is_err()
+                {
+                    self.status = "Physics pose buffer allocation failed".into();
+                } else {
+                    let mut valid = true;
+                    for body in bodies.iter() {
+                        let (Some(position), Some(rotation)) = (physics.position(*body), physics.rotation(*body))
+                        else {
+                            valid = false;
+                            break;
+                        };
+                        self.pose_positions.push(position);
+                        self.pose_rotations.push(rotation);
+                    }
+                    if valid {
+                        set_world_poses(&mut self.objects, &self.pose_positions, &self.pose_rotations);
+                    }
+                }
+            }
+            #[cfg(not(feature = "native"))]
+            if let Some(physics) = &mut self.box_physics {
+                for _ in 0..frame.fixed_steps {
+                    if !self
+                        .scripts
+                        .tick(&mut self.objects, frame.fixed_delta, |index, value| physics.apply_impulse(index, value))
+                        || !physics.step(frame.fixed_delta.as_secs_f32())
+                    {
+                        self.paused = true;
+                        self.status = "Script or physics step failed. Stop to restore the authored scene.".into();
+                        break;
+                    }
+                }
+                if let Some(transforms) = world_transforms(&self.objects) {
+                    let bodies = physics.bodies();
+                    self.pose_positions.clear();
+                    self.pose_rotations.clear();
+                    if bodies.len() != transforms.len() {
+                        self.status = "Physics body count does not match the scene".into();
+                    } else if self.pose_positions.try_reserve(bodies.len()).is_err()
+                        || self.pose_rotations.try_reserve(transforms.len()).is_err()
+                    {
+                        self.status = "Physics pose buffer allocation failed".into();
+                    } else {
+                        self.pose_positions.extend(bodies.iter().map(|body| body.position));
+                        self.pose_rotations.extend(transforms.iter().map(|transform| transform.rotation));
+                        set_world_poses(&mut self.objects, &self.pose_positions, &self.pose_rotations);
+                    }
+                }
+            }
+        }
+    }
+
     fn shortcuts_available(&self, ctx: &Context) -> bool {
         !ctx.egui_wants_keyboard_input()
             && self.project_dialog.is_none()
@@ -915,7 +1173,7 @@ impl Studio {
             NewScene => !self.playing,
             Frame => !self.playing,
             FrameAll => !self.playing,
-            Play | QualityLow | QualityBalanced | QualityHigh => true,
+            Play | VisualScript | QualityLow | QualityBalanced | QualityHigh => true,
         }
     }
 
@@ -961,6 +1219,7 @@ impl Studio {
         if let Some(command) = chosen {
             self.palette_open = false;
             match command {
+                StudioCommand::VisualScript => self.script_open = true,
                 StudioCommand::Select => self.tool = Tool::Select,
                 StudioCommand::Move => self.tool = Tool::Move,
                 StudioCommand::Scale => self.tool = Tool::Scale,
@@ -1030,6 +1289,8 @@ impl Studio {
             material: if authored_colors { [1., 1., 1., 0.] } else { DEFAULT_MATERIAL },
             pbr_override: None,
             dynamic_body: false,
+            script: Default::default(),
+            camera: None,
         });
         self.select_object(self.objects.len() - 1, false);
         self.frame_selection |= terrain;
@@ -1250,8 +1511,10 @@ fn encode_scene(objects: &[Object]) -> String {
 
 fn encode_scene_document(objects: &[Object], sun: SunSettings, point: PointSettings, spot: SpotSettings) -> String {
     use std::fmt::Write as _;
+    let scripted = objects.iter().any(|object| object.camera.is_some() || !object.script.links().is_empty());
+    let version = if scripted { "GVSC19" } else { "GVSC18" };
     let mut data = format!(
-        "GVSC18\nSUN {} {} {} {} {} {} {} {}\nPOINT {} {} {} {} {} {} {} {} {}\nSPOT {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
+        "{version}\nSUN {} {} {} {} {} {} {} {}\nPOINT {} {} {} {} {} {} {} {} {}\nSPOT {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
         sun.azimuth,
         sun.elevation,
         sun.intensity,
@@ -1285,7 +1548,7 @@ fn encode_scene_document(objects: &[Object], sun: SunSettings, point: PointSetti
     );
     for object in objects {
         let factors = object.pbr_override.unwrap_or([-1., -1.]);
-        let _ = writeln!(
+        let _ = write!(
             data,
             "{}\t{}\t{} {} {} {} {} {} {} {} {} {}\t{}\t{}\t{} {} {} {} {} {} {}",
             object.id,
@@ -1310,6 +1573,16 @@ fn encode_scene_document(objects: &[Object], sun: SunSettings, point: PointSetti
             factors[1],
             u8::from(object.dynamic_body)
         );
+        if scripted {
+            data.push('\t');
+            studio_script::encode(&object.script, &mut data);
+            if let Some(c) = object.camera {
+                let _ = write!(data, "\t{} {} {} {}", c.yaw, c.pitch, c.distance, c.fov);
+            } else {
+                data.push_str("\t-");
+            }
+        }
+        data.push('\n');
     }
     data
 }
@@ -1359,7 +1632,9 @@ fn load_scene_at(path: &std::path::Path) -> std::io::Result<SceneDocument> {
 fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
     let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     let (version, objects, has_point, has_spot) = if let Some(objects) = data
-        .strip_prefix("GVSC18\n")
+        .strip_prefix("GVSC19\n")
+        .or_else(|| data.strip_prefix("GVSC19\r\n"))
+        .or_else(|| data.strip_prefix("GVSC18\n"))
         .or_else(|| data.strip_prefix("GVSC18\r\n"))
         .or_else(|| data.strip_prefix("GVSC17\n"))
         .or_else(|| data.strip_prefix("GVSC17\r\n"))
@@ -1374,7 +1649,18 @@ fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
         .or_else(|| data.strip_prefix("GVSC12\n"))
         .or_else(|| data.strip_prefix("GVSC12\r\n"))
     {
-        (if data.starts_with("GVSC18") { "GVSC18" } else { "GVSC10" }, objects, true, true)
+        (
+            if data.starts_with("GVSC19") {
+                "GVSC19"
+            } else if data.starts_with("GVSC18") {
+                "GVSC18"
+            } else {
+                "GVSC10"
+            },
+            objects,
+            true,
+            true,
+        )
     } else if let Some(objects) = data.strip_prefix("GVSC11\n").or_else(|| data.strip_prefix("GVSC11\r\n")) {
         ("GVSC10", objects, true, false)
     } else if let Some(objects) = data.strip_prefix("GVSC10\n").or_else(|| data.strip_prefix("GVSC10\r\n")) {
@@ -1391,7 +1677,7 @@ fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
     };
     let (settings, objects) = objects.split_once('\n').ok_or_else(invalid)?;
     let expected = match data.lines().next() {
-        Some("GVSC18" | "GVSC17") => 9,
+        Some("GVSC19" | "GVSC18" | "GVSC17") => 9,
         Some("GVSC16") => 8,
         Some("GVSC15") => 7,
         Some("GVSC14") => 6,
@@ -1538,6 +1824,8 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
     let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     let mut lines = data.lines();
     let version = lines.next();
+    let scripted = version == Some("GVSC19");
+    let version = if scripted { Some("GVSC18") } else { version };
     if !matches!(
         version,
         Some("GVSC1" | "GVSC2" | "GVSC3" | "GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10" | "GVSC18")
@@ -1553,6 +1841,14 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
     let mut ids = std::collections::HashSet::new();
     ids.try_reserve(object_count).map_err(|_| std::io::Error::other("Unable to allocate scene object IDs"))?;
     for line in lines {
+        let (line, script, camera) = if scripted {
+            let (line, camera) = line.rsplit_once('\t').ok_or_else(invalid)?;
+            let camera = if camera == "-" { None } else { Some(PlayCamera::decode(camera).ok_or_else(invalid)?) };
+            let (line, script) = line.rsplit_once('\t').ok_or_else(invalid)?;
+            (line, studio_script::decode(script).ok_or_else(invalid)?, camera)
+        } else {
+            (line, Default::default(), None)
+        };
         let (id, line) =
             if matches!(version, Some("GVSC3" | "GVSC4" | "GVSC5" | "GVSC6" | "GVSC7" | "GVSC8" | "GVSC10" | "GVSC18"))
             {
@@ -1681,6 +1977,8 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
             material,
             pbr_override,
             dynamic_body,
+            script,
+            camera,
             mesh,
             rotation,
             id,
@@ -1700,7 +1998,7 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
             }
         }
     }
-    if objects.is_empty() || world_transforms(&objects).is_none() {
+    if objects.iter().filter(|o| o.camera.is_some()).count() > 1 || world_transforms(&objects).is_none() {
         return Err(invalid());
     }
     Ok(objects)
@@ -2030,77 +2328,20 @@ impl eframe::App for Studio {
                 }
             }
         }
-        if self.playing && (!self.paused || self.step_requested) {
-            let delta = if self.step_requested {
-                self.clock.state().fixed_delta
-            } else {
-                std::time::Duration::from_secs_f32(dt)
-            };
-            self.step_requested = false;
-            let frame = self.clock.advance(delta);
-            #[cfg(feature = "native")]
-            if let Some((physics, bodies)) = &mut self.physics {
-                for _ in 0..frame.fixed_steps {
-                    if !physics.step(128) {
-                        self.status = "Physics step failed".into();
-                        break;
-                    }
-                }
-                self.pose_positions.clear();
-                self.pose_rotations.clear();
-                if self.pose_positions.try_reserve(bodies.len()).is_err()
-                    || self.pose_rotations.try_reserve(bodies.len()).is_err()
-                {
-                    self.status = "Physics pose buffer allocation failed".into();
-                } else {
-                    let mut valid = true;
-                    for body in bodies.iter() {
-                        let (Some(position), Some(rotation)) = (physics.position(*body), physics.rotation(*body))
-                        else {
-                            valid = false;
-                            break;
-                        };
-                        self.pose_positions.push(position);
-                        self.pose_rotations.push(rotation);
-                    }
-                    if valid {
-                        set_world_poses(&mut self.objects, &self.pose_positions, &self.pose_rotations);
-                    }
-                }
-            }
-            #[cfg(not(feature = "native"))]
-            if let Some(physics) = &mut self.box_physics {
-                for _ in 0..frame.fixed_steps {
-                    if !physics.step(frame.fixed_delta.as_secs_f32()) {
-                        self.status = "Physics step failed".into();
-                        break;
-                    }
-                }
-                if let Some(transforms) = world_transforms(&self.objects) {
-                    let bodies = physics.bodies();
-                    self.pose_positions.clear();
-                    self.pose_rotations.clear();
-                    if bodies.len() != transforms.len() {
-                        self.status = "Physics body count does not match the scene".into();
-                    } else if self.pose_positions.try_reserve(bodies.len()).is_err()
-                        || self.pose_rotations.try_reserve(transforms.len()).is_err()
-                    {
-                        self.status = "Physics pose buffer allocation failed".into();
-                    } else {
-                        self.pose_positions.extend(bodies.iter().map(|body| body.position));
-                        self.pose_rotations.extend(transforms.iter().map(|transform| transform.rotation));
-                        set_world_poses(&mut self.objects, &self.pose_positions, &self.pose_rotations);
-                    }
-                }
-            }
+        if self.playing && !self.paused && self.shortcuts_available(&ctx) && ctx.input(|input| {
+            input.events.iter().any(|event| matches!(event, Event::Key { key: Key::Space, pressed: true, repeat: false, modifiers, .. } if modifiers.is_none()))
+        }) {
+            self.scripts.queue_space();
+        }
+        self.advance_play(dt);
+        if self.playing && !self.paused {
             ctx.request_repaint();
         }
         let pointer_down = ctx.input(|i| i.pointer.any_down());
         if !pointer_down {
             self.pointer_edit_recorded = false;
         }
-        let was_playing = self.playing;
-        let before = self.objects.clone();
+        let before = (!self.playing).then(|| self.objects.clone());
         let mut paste_to_selection = false;
         let mut restored = false;
         if !self.playing && self.shortcuts_available(&ctx) {
@@ -2119,17 +2360,9 @@ impl eframe::App for Studio {
                 && !self.extra_selection.is_empty()
                 && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
             if undo {
-                if let Some(scene) = self.undo.pop() {
-                    self.redo.push(std::mem::replace(&mut self.objects, scene));
-                    trim_history(&mut self.undo, &mut self.redo, HISTORY_MAX_ENTRIES, HISTORY_MAX_BYTES);
-                    restored = true;
-                }
+                restored = self.restore_edit(false);
             } else if redo {
-                if let Some(scene) = self.redo.pop() {
-                    self.undo.push(std::mem::replace(&mut self.objects, scene));
-                    trim_history(&mut self.undo, &mut self.redo, HISTORY_MAX_ENTRIES, HISTORY_MAX_BYTES);
-                    restored = true;
-                }
+                restored = self.restore_edit(true);
             } else if delete && delete_selection(&mut self.objects, self.selected, &self.extra_selection) {
                 self.extra_selection.clear();
                 self.selected = self.selected.min(self.objects.len() - 1);
@@ -2235,7 +2468,7 @@ impl eframe::App for Studio {
                             self.apply_renderer_payload_budget(preset);
                         }
                     }
-                    ui.small("Logical payload estimate. Admission covers screen targets, renderer meshes, water growth, and streamed mesh textures; other resource growth is not covered by this cap.");
+                    ui.small("Logical payload estimate. Admission covers screen targets, renderer meshes, water, environment, reflection probes, virtual materials, and streamed mesh textures; other resource growth is not covered by this cap.");
                     ui.label("Render quality");
                     for preset in StudioQuality::ALL {
                         if ui.selectable_label(self.render_quality == preset, preset.label()).clicked() {
@@ -2257,93 +2490,7 @@ impl eframe::App for Studio {
                 if ui.button(if self.playing { "Stop" } else { "Play" }).clicked()
                     || self.take_palette_command(StudioCommand::Play)
                 {
-                    if self.playing {
-                        #[cfg(feature = "native")]
-                        {
-                            self.physics = None;
-                        }
-                        #[cfg(not(feature = "native"))]
-                        {
-                            self.box_physics = None;
-                        }
-                        if let Some(snapshot) = self.snapshot.take() {
-                            self.objects = snapshot.objects;
-                            self.sun = snapshot.sun;
-                            self.point = snapshot.point;
-                            self.spot = snapshot.spot;
-                            self.selected =
-                                self.objects.iter().position(|object| object.id == snapshot.selected_id).unwrap_or(0);
-                            self.extra_selection = snapshot.extra_selection;
-                            self.focus = snapshot.focus;
-                            self.yaw = snapshot.yaw;
-                            self.pitch = snapshot.pitch;
-                            self.distance = snapshot.distance;
-                        }
-                        self.playing = false;
-                        self.paused = false;
-                        self.step_requested = false;
-                        self.status = "Stopped play session".into();
-                    } else {
-                        #[cfg(not(feature = "native"))]
-                        {
-                            self.box_physics = scene_box_world(&self.objects, &self.meshes);
-                            if self.box_physics.is_none() {
-                                self.status = "Invalid primitive physics geometry".into();
-                                return;
-                            }
-                        }
-                        #[cfg(feature = "native")]
-                        {
-                            let world = gv_jolt::Physics::new().and_then(|mut physics| {
-                                if !self.objects.iter().any(Object::is_terrain) {
-                                    physics.add_box(Vec3::new(0., -1., 0.), Vec3::new(100., 1., 100.), false)?;
-                                }
-                                let transforms = world_transforms(&self.objects)?;
-                                let bodies = transforms
-                                    .into_iter()
-                                    .zip(&self.objects)
-                                    .map(|(t, object)| {
-                                        if let Some(name) = &object.mesh {
-                                            let mesh = self.meshes.get(name)?;
-                                            let vertices: Vec<_> =
-                                                mesh.vertices.iter().map(|v| v.position * t.scale).collect();
-                                            physics.add_static_mesh(t.position, t.rotation, &vertices, &mesh.indices)
-                                        } else {
-                                            physics.add_rotated_box(
-                                                t.position,
-                                                t.scale * 0.5,
-                                                t.rotation,
-                                                object.dynamic_body,
-                                            )
-                                        }
-                                    })
-                                    .collect::<Option<Vec<_>>>()?;
-                                Some((physics, bodies))
-                            });
-                            if world.is_none() {
-                                self.status = "Could not create physics world".into();
-                                return;
-                            }
-                            self.physics = world;
-                        }
-                        self.clock = gv_core::FixedClock::new(std::time::Duration::from_nanos(7_812_500), 8);
-                        self.snapshot = Some(PlaySnapshot {
-                            objects: self.objects.clone(),
-                            sun: self.sun,
-                            point: self.point,
-                            spot: self.spot,
-                            selected_id: self.objects[self.selected].id,
-                            extra_selection: self.extra_selection.clone(),
-                            focus: self.focus,
-                            yaw: self.yaw,
-                            pitch: self.pitch,
-                            distance: self.distance,
-                        });
-                        self.playing = true;
-                        self.paused = false;
-                        self.step_requested = false;
-                        self.status = "Playing scene".into();
-                    }
+                    self.toggle_play();
                 }
                 if ui.add_enabled(self.playing, Button::new(if self.paused { "Resume" } else { "Pause" })).clicked() {
                     self.paused = !self.paused;
@@ -2401,22 +2548,12 @@ impl eframe::App for Studio {
                     if ui.add_enabled(!self.undo.is_empty(), Button::new("Undo")).clicked()
                         || self.take_palette_command(StudioCommand::Undo)
                     {
-                        if let Some(scene) = self.undo.pop() {
-                            self.redo.push(std::mem::replace(&mut self.objects, scene));
-                            trim_history(&mut self.undo, &mut self.redo, HISTORY_MAX_ENTRIES, HISTORY_MAX_BYTES);
-                            self.selected = self.selected.min(self.objects.len() - 1);
-                            restored = true;
-                        }
+                        restored = self.restore_edit(false);
                     }
                     if ui.add_enabled(!self.redo.is_empty(), Button::new("Redo")).clicked()
                         || self.take_palette_command(StudioCommand::Redo)
                     {
-                        if let Some(scene) = self.redo.pop() {
-                            self.undo.push(std::mem::replace(&mut self.objects, scene));
-                            trim_history(&mut self.undo, &mut self.redo, HISTORY_MAX_ENTRIES, HISTORY_MAX_BYTES);
-                            self.selected = self.selected.min(self.objects.len() - 1);
-                            restored = true;
-                        }
+                        restored = self.restore_edit(true);
                     }
                     if ui.add_enabled(self.objects.len() < 4096 && !self.playing, Button::new("+ Cube")).clicked()
                         || self.take_palette_command(StudioCommand::AddCube)
@@ -2431,6 +2568,8 @@ impl eframe::App for Studio {
                             material: DEFAULT_MATERIAL,
                             pbr_override: None,
                             dynamic_body: true,
+                            script: Default::default(),
+                            camera: None,
                             name: format!("Cube {:02}", self.objects.len() + 1),
                             position: self.focus + Vec3::Y,
                             size: Vec3::ONE,
@@ -2449,6 +2588,8 @@ impl eframe::App for Studio {
                             material: [0.35, 0.37, 0.33, 0.],
                             pbr_override: None,
                             dynamic_body: false,
+                            script: Default::default(),
+                            camera: None,
                             name: format!("Ground {:02}", self.objects.len() + 1),
                             position: Vec3::new(self.focus.x, -0.25, self.focus.z),
                             size: Vec3::new(10., 0.5, 10.),
@@ -2467,6 +2608,7 @@ impl eframe::App for Studio {
                         self.extra_selection.clear();
                         let mut copy = self.objects[self.selected].clone();
                         copy.id = uuid::Uuid::new_v4();
+                        copy.camera = None;
                         let base_name = copy.name.clone();
                         let mut suffix = 2;
                         loop {
@@ -2710,7 +2852,7 @@ impl eframe::App for Studio {
                                 budget as f64 / 1_048_576.,
                                 remaining as f64 / 1_048_576.
                             ));
-                            ui.small("Renderer subtotal excludes streamed-cache bytes; remaining headroom includes tracked streamed mesh textures. Other resource growth is not covered by this cap.");
+                            ui.small("Renderer subtotal excludes streamed-cache bytes; remaining headroom includes streamed mesh textures. Screen, mesh, water, environment, reflection-probe, and virtual-material growth are admitted against the combined budget.");
                         }
                         ui.small(format!(
                             "Box visibility and sprite buffers: {:.2} MiB",
@@ -2773,6 +2915,28 @@ impl eframe::App for Studio {
         Panel::right("inspector").default_size(224.).show(ui, |ui| {
             ScrollArea::vertical().show(ui, |ui| {
                 ui.heading("Inspector");
+                ui.add_enabled_ui(!self.playing, |ui| {
+                    if let Some(camera) = self.objects[self.selected].camera.as_mut() {
+                        ui.label("Play camera · follow");
+                        ui.add(Slider::new(&mut camera.fov, 15.0..=110.).text("FOV °"));
+                        ui.add(Slider::new(&mut camera.distance, 0.1..=5000.).logarithmic(true).text("Distance"));
+                        ui.add(Slider::new(&mut camera.pitch, -1.53..=1.53).text("Pitch"));
+                        ui.add(Slider::new(&mut camera.yaw, -std::f32::consts::PI..=std::f32::consts::PI).text("Yaw"));
+                        if ui.button("Remove Play camera").clicked() {
+                            self.objects[self.selected].camera = None;
+                        }
+                    } else if ui
+                        .button("Follow in Play")
+                        .on_hover_text("Use this object as the only Play camera target")
+                        .clicked()
+                    {
+                        self.attach_play_camera();
+                    }
+                });
+                let count = self.objects[self.selected].script.links().len();
+                if ui.button(format!("Visual scripting ({count})")).clicked() {
+                    self.script_open = true;
+                }
                 if !self.extra_selection.is_empty() {
                     ui.label(format!("{} selected · primary object", self.extra_selection.len() + 1));
                 }
@@ -3125,9 +3289,11 @@ impl eframe::App for Studio {
                 });
             });
         }
-        if world_transforms(&self.objects).is_none() {
-            self.objects = before.clone();
-            self.status = "Transform exceeds scene limits".into();
+        if let Some(previous) = &before {
+            if world_transforms(&self.objects).is_none() {
+                self.objects.clone_from(previous);
+                self.status = "Transform exceeds scene limits".into();
+            }
         }
         CentralPanel::default().show(ui, |ui| {
             let (r, p) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
@@ -3150,7 +3316,7 @@ impl eframe::App for Studio {
                     self.distance = distance;
                 }
             }
-            if r.hovered() {
+            if r.hovered() && !self.playing {
                 self.distance =
                     (self.distance * (-ctx.input(|i| i.smooth_scroll_delta.y) * 0.003).exp()).clamp(2., 5000.);
             }
@@ -3200,9 +3366,16 @@ impl eframe::App for Studio {
                     self.focus += (-right * pointer_delta.x + up * pointer_delta.y) * scale;
                 }
             }
-            let eye = self.focus
-                + self.distance
-                    * Vec3::new(self.yaw.sin() * self.pitch.cos(), self.pitch.sin(), self.yaw.cos() * self.pitch.cos());
+            if !world_transforms_into(&self.objects, &mut self.transform_scratch) {
+                self.status = "Could not resolve scene transforms".into();
+                return;
+            }
+            let active_camera = self.active_camera();
+            let (camera, target) = active_camera.unwrap_or((
+                PlayCamera { yaw: self.yaw, pitch: self.pitch, distance: self.distance, fov: 60. },
+                self.focus,
+            ));
+            let eye = camera.eye(target);
             if let Some(recording) = self.camera_recording.as_mut() {
                 if let Err(error) = recording.sample(eye.x, eye.z) {
                     self.camera_recording = None;
@@ -3211,16 +3384,18 @@ impl eframe::App for Studio {
                     ctx.request_repaint_after(std::time::Duration::from_millis(16));
                 }
             }
-            let view = Mat4::look_at_rh(eye, self.focus, Vec3::Y);
-            let distance = self.distance;
+            let view = Mat4::look_at_rh(eye, target, Vec3::Y);
+            let distance = camera.distance;
+            let fov = active_camera.map(|(camera, _)| camera.fov);
             let project = |v: Vec3| {
                 let q = view.transform_point3(v);
-                r.rect.center() + vec2(q.x, -q.y) * (r.rect.height() / distance * 0.85)
+                let factor = if let Some(fov) = fov {
+                    0.5 / ((0.5 * fov.to_radians()).tan() * (-q.z).max(0.01))
+                } else {
+                    0.85 / distance
+                };
+                r.rect.center() + vec2(q.x, -q.y) * (r.rect.height() * factor)
             };
-            if !world_transforms_into(&self.objects, &mut self.transform_scratch) {
-                self.status = "Could not resolve scene transforms".into();
-                return;
-            }
             let selected_transform = self.transform_scratch.output[self.selected];
             let selected_position = selected_transform.position;
             let origin = project(selected_position);
@@ -3230,7 +3405,7 @@ impl eframe::App for Studio {
                 let axis = if self.tool == Tool::Scale { selected_transform.rotation * a } else { a };
                 project(selected_position + axis * gizmo_len)
             });
-            let rings = (self.tool == Tool::Rotate).then(|| {
+            let rings = (!self.playing && self.tool == Tool::Rotate).then(|| {
                 axes.map(|axis| {
                     let u = if axis.x > 0.5 { Vec3::Y } else { Vec3::X };
                     let v = axis.cross(u);
@@ -3268,7 +3443,7 @@ impl eframe::App for Studio {
                         .map(|v| v.0);
                 }
             }
-            if r.dragged_by(PointerButton::Primary) && self.marquee_start.is_none() {
+            if !self.playing && r.dragged_by(PointerButton::Primary) && self.marquee_start.is_none() {
                 if let Some(i) = self.active_axis {
                     let d = ends[i] - origin;
                     let delta = r.drag_delta().dot(d) / d.length_sq().max(0.001) * gizmo_len;
@@ -3334,13 +3509,15 @@ impl eframe::App for Studio {
                 self.snap_remainder = 0.;
             }
             p.rect_filled(r.rect, 0., Color32::from_rgb(27, 37, 48));
-            for i in -30..=30 {
-                let x = i as f32;
-                for (a, b) in [(Vec3::X, Vec3::Z), (Vec3::Z, Vec3::X)] {
-                    p.line_segment(
-                        [project(a * x - b * 30.), project(a * x + b * 30.)],
-                        Stroke::new(1.0_f32, Color32::from_rgb(49, 66, 80)),
-                    );
+            if !self.playing {
+                for i in -30..=30 {
+                    let x = i as f32;
+                    for (a, b) in [(Vec3::X, Vec3::Z), (Vec3::Z, Vec3::X)] {
+                        p.line_segment(
+                            [project(a * x - b * 30.), project(a * x + b * 30.)],
+                            Stroke::new(1.0_f32, Color32::from_rgb(49, 66, 80)),
+                        );
+                    }
                 }
             }
             self.meshes.update(&self.objects, &self.transform_scratch.output);
@@ -3403,7 +3580,7 @@ impl eframe::App for Studio {
                     return;
                 }
                 let identity = [0., 0., 0., 1.];
-                if !self.objects.iter().any(Object::is_terrain) {
+                if !self.playing && !self.objects.iter().any(Object::is_terrain) {
                     self.viewport_boxes.push(BoxInstance {
                         center: [0., -0.07, 0.],
                         half_size: [30., 0.05, 30.],
@@ -3428,7 +3605,8 @@ impl eframe::App for Studio {
                     if self.meshes.bounds(&self.objects[i], *transform).is_some() {
                         continue;
                     }
-                    let selected = i == self.selected || self.extra_selection.contains(&self.objects[i].id);
+                    let selected =
+                        !self.playing && (i == self.selected || self.extra_selection.contains(&self.objects[i].id));
                     self.viewport_boxes.push(BoxInstance {
                         center: transform.position.to_array(),
                         half_size: (transform.scale * 0.5).to_array(),
@@ -3461,6 +3639,7 @@ impl eframe::App for Studio {
                 };
                 gpu.set_render_resolution(self.render_resolution.size());
                 gpu.set_render_quality(self.render_quality.0);
+                gpu.play_fov = fov;
                 match gpu.render(&ctx, &self.viewport_boxes, view, eye, [distance, aspect], lights) {
                     Ok(image) => gpu_image = image,
                     Err(error) => {
@@ -3477,16 +3656,21 @@ impl eframe::App for Studio {
             }
             if let Some(texture) = gpu_image {
                 p.image(texture, r.rect, Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)), Color32::WHITE);
+                if self.playing {
+                    return;
+                }
             }
-            let navigation_hint = Rect::from_min_size(r.rect.left_top() + vec2(8., 8.), vec2(540., 25.));
-            p.rect_filled(navigation_hint, 5., Color32::from_black_alpha(165));
-            p.text(
-                navigation_hint.left_center() + vec2(7., 0.),
-                Align2::LEFT_TOP,
-                "WASD move · Q/E lower/raise · Shift fast · RMB look · MMB pan · F frame · wheel zoom",
-                FontId::proportional(12.),
-                Color32::from_gray(190),
-            );
+            if !self.playing {
+                let navigation_hint = Rect::from_min_size(r.rect.left_top() + vec2(8., 8.), vec2(540., 25.));
+                p.rect_filled(navigation_hint, 5., Color32::from_black_alpha(165));
+                p.text(
+                    navigation_hint.left_center() + vec2(7., 0.),
+                    Align2::LEFT_TOP,
+                    "WASD move · Q/E lower/raise · Shift fast · RMB look · MMB pan · F frame · wheel zoom",
+                    FontId::proportional(12.),
+                    Color32::from_gray(190),
+                );
+            }
             if let Some(start) = self.marquee_start {
                 if let Some(pointer) = r.interact_pointer_pos().or_else(|| ui.input(|i| i.pointer.latest_pos())) {
                     let rect = Rect::from_two_pos(start, pointer);
@@ -3556,14 +3740,18 @@ impl eframe::App for Studio {
                     u[(axis + 1) % 3] = 1.;
                     let v = n.cross(u);
                     let c = bound.position + bound.rotation * (n * bound.scale * 0.5);
-                    let pts =
-                        [-u - v, u - v, u + v, -u + v].map(|d| project(c + bound.rotation * (d * bound.scale * 0.5)));
+                    let corners = [-u - v, u - v, u + v, -u + v].map(|d| c + bound.rotation * (d * bound.scale * 0.5));
+                    if fov.is_some() && corners.iter().any(|&point| view.transform_point3(point).z >= -0.01) {
+                        continue;
+                    }
+                    let pts = corners.map(project);
                     self.viewport_faces.push((view.transform_point3(c).z, i, axis, pts));
                 }
             }
             self.viewport_faces.sort_by(|a, b| a.0.total_cmp(&b.0));
             for &(_, i, axis, pts) in &self.viewport_faces {
-                let selected = i == self.selected || self.extra_selection.contains(&self.objects[i].id);
+                let selected =
+                    !self.playing && (i == self.selected || self.extra_selection.contains(&self.objects[i].id));
                 let color = if selected { Color32::from_rgb(255, 167, 60) } else { Color32::from_rgb(119, 176, 201) };
                 if gpu_image.is_none() {
                     p.add(Shape::convex_polygon(
@@ -3633,6 +3821,14 @@ impl eframe::App for Studio {
             }
         });
         self.draw_terrain_brush(&ctx);
+        if self.script_open {
+            studio_script::editor(
+                &ctx,
+                &mut self.script_open,
+                &mut self.objects[self.selected],
+                self.playing.then_some((&self.scripts, self.selected)),
+            );
+        }
         if paste_to_selection {
             if let Some((material, factors)) = self.material_clipboard {
                 for (index, object) in self.objects.iter_mut().enumerate() {
@@ -3643,13 +3839,8 @@ impl eframe::App for Studio {
                 }
             }
         }
-        if !was_playing && !self.playing && !restored && self.objects != before {
-            if !pointer_down || !self.pointer_edit_recorded {
-                self.undo.push(before);
-                self.pointer_edit_recorded = pointer_down;
-            }
-            self.redo.clear();
-            trim_history(&mut self.undo, &mut self.redo, HISTORY_MAX_ENTRIES, HISTORY_MAX_BYTES);
+        if let Some(previous) = before.filter(|_| !restored) {
+            self.record_edit(previous, pointer_down);
         }
         if restored {
             self.extra_selection.clear();
@@ -3668,7 +3859,7 @@ fn optional_studio_gpu_features(supported: wgpu::Features) -> wgpu::Features {
     supported & wgpu::Features::TIMESTAMP_QUERY
 }
 
-fn main() -> eframe::Result {
+fn initial_studio() -> Studio {
     let app = Studio {
         project: None,
         project_dialog: None,
@@ -3696,6 +3887,8 @@ fn main() -> eframe::Result {
                 material: DEFAULT_MATERIAL,
                 pbr_override: None,
                 dynamic_body: true,
+                script: Default::default(),
+                camera: None,
                 name: format!("Cube {:02}", i + 1),
                 position: Vec3::new(x, h / 2., 0.),
                 size: Vec3::new(2., h, 2.),
@@ -3747,6 +3940,8 @@ fn main() -> eframe::Result {
         frame_selection: false,
         frame_all: false,
         smoke: std::env::args().any(|s| s == "--smoke"),
+        script_open: false,
+        scripts: Default::default(),
         playing: false,
         snapshot: None,
         paused: false,
@@ -3761,6 +3956,11 @@ fn main() -> eframe::Result {
     };
     let mut app = app;
     app.saved_scene = Some(app.scene_document());
+    app
+}
+
+fn main() -> eframe::Result {
+    let mut app = initial_studio();
     let mut args = std::env::args_os().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--project" {
@@ -3891,10 +4091,144 @@ mod tests {
             material: DEFAULT_MATERIAL,
             pbr_override: None,
             dynamic_body: true,
+            script: Default::default(),
+            camera: None,
             name: "Cube".into(),
             position,
             size: Vec3::ONE,
         }
+    }
+
+    #[cfg(not(feature = "native"))]
+    #[test]
+    fn visual_script_project_edit_undo_reopen_play_step_and_stop() {
+        let mut studio = initial_studio();
+        studio.objects = starter_scene_objects();
+        studio.saved_scene = Some(studio.scene_document());
+        let before = studio.objects.clone();
+        let links = "start,tint,0.2,0.3,0.4;space,impulse,0,6,0;fixed,pulse,1;space,tint,0,1,0";
+        studio.objects[1].script = studio_script::decode(links).unwrap();
+        studio.record_edit(before.clone(), false);
+        assert!(studio.scene_is_dirty());
+        assert!(studio.restore_edit(false));
+        assert_eq!(studio.objects, before);
+        assert!(!studio.scene_is_dirty());
+        assert!(studio.restore_edit(true));
+        let authored = studio.objects.clone();
+        let root = std::env::temp_dir().join(format!("gv-script-{}", uuid::Uuid::new_v4()));
+        let text = encode_scene_document(&authored, studio.sun, studio.point, studio.spot);
+        assert!(text.starts_with("GVSC19\n"));
+        assert_eq!(decode_scene_document(&text.replace('\n', "\r\n")).unwrap().objects, authored);
+        studio_project::create(&root, &text).unwrap();
+        studio.project = Some(studio_project::open(&root).unwrap());
+        let path = studio.project_scene_path();
+        save_scene_at(&authored, studio.sun, studio.point, studio.spot, &path).unwrap();
+        studio.objects = before;
+        studio.load_scene_from(&path);
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(studio.objects, authored);
+        assert!(!studio.scene_is_dirty());
+        let selected = studio.selected;
+        for _ in 0..2 {
+            studio.toggle_play();
+            assert!(studio.playing);
+            studio.advance_play(1. / 128.);
+            assert_eq!(studio.objects[1].material[..3], [0.2, 0.3, 0.4]);
+            assert!(studio.objects[1].material[3] > 0.);
+            assert!(studio.objects[1].position.y < authored[1].position.y);
+            studio.scripts.queue_space();
+            studio.advance_play(0.);
+            assert_eq!(studio.objects[1].material[..3], [0.2, 0.3, 0.4]);
+            studio.advance_play(3. / 128.);
+            assert_eq!(studio.objects[1].material[..3], [0., 1., 0.]);
+            let vy = studio.box_physics.as_ref().unwrap().bodies()[1].velocity.y;
+            assert!((5.0..6.0).contains(&vy), "impulse fired more or less than once");
+            studio.paused = true;
+            let paused = studio.objects.clone();
+            studio.advance_play(0.04);
+            assert_eq!(studio.objects, paused);
+            studio.step_requested = true;
+            studio.advance_play(0.04);
+            assert!(studio.objects[1].position.y > paused[1].position.y);
+            let stepped = studio.objects.clone();
+            studio.advance_play(0.04);
+            assert_eq!(studio.objects, stepped);
+            assert!(!studio.scene_is_dirty());
+            studio.toggle_play();
+            assert!(!studio.playing && studio.snapshot.is_none() && studio.box_physics.is_none());
+            assert_eq!(studio.objects, authored);
+            assert_eq!(studio.selected, selected);
+        }
+    }
+
+    #[cfg(not(feature = "native"))]
+    #[test]
+    fn play_camera_persists_follows_and_restores_the_edit_view() {
+        let mut studio = initial_studio();
+        studio.objects = starter_scene_objects();
+        studio.selected = 0;
+        studio.attach_play_camera();
+        studio.selected = 1;
+        studio.attach_play_camera();
+        assert!(studio.objects[0].camera.is_none());
+        studio.objects[1].camera.as_mut().unwrap().fov = 72.;
+        studio.objects[1].script = studio_script::decode("start,impulse,0,6,0").unwrap();
+        let scene = encode_scene_document(&studio.objects, studio.sun, studio.point, studio.spot);
+        let mut duplicate = studio.objects.clone();
+        duplicate[0].camera = duplicate[1].camera;
+        assert!(
+            decode_scene_document(&encode_scene_document(&duplicate, studio.sun, studio.point, studio.spot)).is_err()
+        );
+        for invalid in ["NaN", "180", "60 45"] {
+            assert!(decode_scene_document(&scene.replace(" 72\n", &format!(" {invalid}\n"))).is_err());
+        }
+        let loaded = decode_scene_document(&scene).unwrap();
+        assert_eq!(loaded.objects, studio.objects);
+        studio.objects = loaded.objects;
+        studio.focus = Vec3::X;
+        studio.distance = 300.;
+        studio.selected = 0;
+        studio.toggle_play();
+        assert!(world_transforms_into(&studio.objects, &mut studio.transform_scratch));
+        let (camera, target) = studio.active_camera().unwrap();
+        assert_eq!(camera.fov, 72.);
+        assert_eq!(target, studio.objects[1].position);
+        studio.advance_play(0.03);
+        assert!(world_transforms_into(&studio.objects, &mut studio.transform_scratch));
+        let (_, moved) = studio.active_camera().unwrap();
+        assert!(moved.y > target.y);
+        assert!((camera.eye(moved) - camera.eye(target)).abs_diff_eq(moved - target, 0.00001));
+        studio.toggle_play();
+        assert!(studio.active_camera().is_none());
+        assert_eq!((studio.focus, studio.distance), (Vec3::X, 300.));
+        assert_eq!(studio.objects[1].position, target);
+    }
+
+    #[test]
+    fn script_errors_reject_invalid_data_and_block_incompatible_play_without_edits() {
+        let mut studio = initial_studio();
+        studio.objects = starter_scene_objects();
+        studio.objects[0].script = studio_script::decode("start,impulse,0,1,0").unwrap();
+        let before = studio.objects.clone();
+        studio.toggle_play();
+        assert!(!studio.playing && studio.snapshot.is_none());
+        assert!(studio.status.contains("Ground") && studio.status.contains("dynamic"));
+        assert_eq!(studio.objects, before);
+        let text = encode_scene_document(&before, studio.sun, studio.point, studio.spot);
+        for bad in [
+            "",
+            "start,pulse,2",
+            "space,emit,NaN",
+            "fixed,impulse,0,1,0",
+            "other,tint,1,0,0",
+            "space,emit,0.3,0",
+            "space,impulse,0,1",
+            "start,emit,1;",
+        ] {
+            assert!(decode_scene_document(&text.replace("start,impulse,0,1,0", bad)).is_err(), "{bad}");
+        }
+        assert!(studio_script::decode(&["start,emit,1"; 17].join(";")).is_none());
+        assert!(StudioCommand::VisualScript.matches("visual script"));
     }
 
     #[test]
@@ -4254,6 +4588,8 @@ mod tests {
             material: DEFAULT_MATERIAL,
             pbr_override: None,
             dynamic_body: true,
+            script: Default::default(),
+            camera: None,
             name: "Rock formation".into(),
             position: Vec3::new(1., 2., 3.),
             size: Vec3::new(2., 3., 4.),

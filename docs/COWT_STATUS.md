@@ -15,7 +15,7 @@
 | 11 Quality | Pending | Gate untested. |
 | 12 Vertical slice | Pending | Gate untested. |
 
-The current focus is Pillar 5. See [fog](VOLUMETRIC_FOG.md), [atmosphere](ATMOSPHERE.md) and [weather state](WEATHER_STATE.md). The Pillar 3 visual gate passed on the local adapter with zero differing pixels across eight fixed-camera captures and both references. Existing engine features require acceptance evidence before a pillar can be marked complete.
+Pillar 5 provides streaming evidence for the [integrated engine plan](ENGINE_INTEGRATION.md). See [fog](VOLUMETRIC_FOG.md), [atmosphere](ATMOSPHERE.md) and [weather state](WEATHER_STATE.md). The Pillar 3 visual gate passed on the local adapter with zero differing pixels across eight fixed-camera captures and both references. Existing engine features require acceptance evidence before a pillar can be marked complete.
 
 The local CPU baseline recorded p50 0.01485 ms, p95 0.0483 ms, p99 0.0551 ms and zero hitches over 120 steps at a 16.67 ms threshold. Peak tracked payload was 664230 bytes. See the benchmark page for measurement limits and the raw baseline.
 

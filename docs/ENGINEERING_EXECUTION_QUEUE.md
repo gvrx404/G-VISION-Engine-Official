@@ -1,6 +1,6 @@
-# Active engine execution queue
+# Renderer engineering queue
 
-This queue selects the next high-value slices from the full [production roadmap](PRODUCTION_ROADMAP.md) and [subsystem backlog](../tools/progress/backlog.txt). A slice is closed only after its integration evidence is recorded; this short queue does not replace the full inventory.
+The [integrated engine plan](ENGINE_INTEGRATION.md) sets the release order. The items below retain renderer-specific work, measurements and dependencies for the rendering and streaming phases.
 
 ## 1. Finish GPU capability diagnostics
 
@@ -14,7 +14,7 @@ This queue selects the next high-value slices from the full [production roadmap]
 
 **Dependencies:** capability diagnostics; existing timestamp query methods in `GpuContext` and `ForwardRenderer`.
 
-**State:** Opaque-to-tonemap and separate Studio water-pass timing are pushed in `b2fb7d6a`. COWT and progress workflows passed; CI is still running. Local Studio GPU coverage remains a no-water scene, while the renderer water-query benchmark passes; a Studio scene with water has not yet been exercised.
+**State:** Opaque-to-tonemap and separate Studio water-pass timing are pushed in `b2fb7d6a`. COWT and progress workflows passed; CI subsequently passed. Local Studio GPU coverage remains a no-water scene, while the renderer water-query benchmark passes; a Studio scene with water has not yet been exercised.
 
 **Deliverable:** An opt-in Studio profiling control and GPU interval display, with explicit unavailable state when the adapter or device does not support timestamp queries. Keep CPU submission time separate from GPU execution time.
 
@@ -22,13 +22,13 @@ This queue selects the next high-value slices from the full [production roadmap]
 
 ## 3. Add renderer-wide GPU budget admission
 
-**State:** Studio persists a logical payload cap and reports headroom after renderer and streamed mesh texture payloads. `ForwardRenderer` checks screen-target changes, projected mesh-buffer capacity, water-surface registration, water index growth, and streamed mesh texture cache growth before allocation. External texture bytes stay registered with the renderer so later renderer allocations include them in admission. The cache retains its independent eviction budget. Other renderer caches remain outside the combined admission path or use their own category limits. Next, connect remaining cache growth paths and add end-to-end preservation coverage.
+**State:** Studio persists a logical payload cap and reports headroom after renderer and streamed mesh texture payloads. `ForwardRenderer` checks screen-target changes, projected mesh-buffer capacity, GPU culling enablement, water-surface registration, water index growth, imported sky panoramas and generated atmosphere cycles, environment and reflection-probe replacement, indexed and virtual-material replacement, streamed mesh texture cache growth, clustered-light/point-shadow replacement, cascade replacement, and frame foliage scheduling. External texture bytes stay registered with the renderer so later renderer allocations include them in admission; scheduled foliage is included when the frame accepts its draw list. The cache retains its independent eviction budget. Other renderer growth paths still need review for retained-capacity expansion and rollback coverage.
 
 **Dependencies:** consolidated renderer, attachment, water, environment, material and streamed-texture accounting.
 
 **Deliverable:** A documented logical-payload budget with overflow-safe admission and rollback for controlled renderer allocations. Preserve category budgets where they protect separate caches; show the combined tracked estimate and remaining budget in Studio.
 
-**Evidence:** pure exact-fit, underflow and overflow replacement-math tests, including combined renderer/cache admission and projected cache replacement; GPU-backed over-budget mesh rejection with old-buffer preservation, water-surface registration rejection, water index-growth rejection, and target-preservation coverage; full workspace tests and workspace clippy pass; the docs and Studio UI state that logical payload is not driver-reported VRAM usage.
+**Evidence:** pure exact-fit, underflow and overflow replacement-math tests, including combined renderer/cache/foliage admission, clustered-light and GPU-culling buffer estimates, projected cache replacement, environment, imported sky, atmosphere-cycle, and point/cascade shadow replacement estimates; GPU-backed over-budget mesh rejection with old-buffer preservation, GPU culling, water-surface registration, water index-growth, environment, reflection-probe, indexed/virtual-material, clustered-light, cascade, point-shadow, sky panorama, atmosphere and scheduled-foliage rejection before publish, and target-preservation coverage; full workspace tests and workspace clippy pass; the docs and Studio UI state that logical payload is not driver-reported VRAM usage. Indexed tables and foliage assets are supplied as already-created GPU resources, so their caller-side construction is outside renderer admission.
 
 ## 4. Complete open-world streaming stress evidence
 
@@ -36,9 +36,9 @@ This queue selects the next high-value slices from the full [production roadmap]
 
 **Deliverable:** A paced, repeatable large-world workload that measures residency, upload/decode pressure, terrain and mesh-cache behavior, memory ceilings and frame-time percentiles across camera traversal.
 
-**State:** Four sequential release runs are captured for the default workload, a 512-byte mesh-cache plus all-screen-effects case, four mesh variants with bounded background decode/upload staging, and all screen effects with a 32 MiB renderer payload cap. The cap-enabled run completed and reported 24,262,328 peak renderer GPU payload bytes under the cap. The workload remains a fixed synthetic 16-instance test, so this does not close production-scale stress evidence.
+**State:** The benchmark now accepts `--route-regions` (2–32) and scales the generated partition grid, mesh instances, and camera frames together; `--water-surfaces` (0–32) adds registered renderer water geometry. The default remains the existing 4×4 grid, 80 frames and no water. A 6×6 run covers 36 mesh instances over 120 frames with four streamed variants and bounded background decode/upload staging. It remains a synthetic workload, not production-scale stress evidence.
 
-**Evidence:** [`integrated-world-stress-rtx3050-20261226.json`](../benchmarks/results/integrated-world-stress-rtx3050-20261226.json) stores machine-readable outputs, commands, configuration, and limitations. The fifth run exercised a 32 MiB payload cap while streaming the material-texture cache: 64 cache bytes were admitted alongside 22,165,220 renderer bytes (22,165,284 combined peak), with 0.99 ms wall p95 on this run. A separate run with a cap one byte below the combined renderer/cache peak rejected the renderer mesh growth. The earlier default run reports 1.105 ms and 22,165,284 tracked GPU bytes; constrained all-effects reports 1.309 ms and 24,262,328 bytes; bounded background decode reports 1.025 ms and 22,165,476 bytes; all-effects with cap reports 1.638 ms and 24,262,328 renderer bytes. These single-machine timings are workload observations, not performance claims. The current 80-frame camera route crosses a small fixed partition; next increase region count and route length, capture repeated runs per configuration, and add water geometry coverage.
+**Evidence:** [`integrated-world-stress-rtx3050-20261226.json`](../benchmarks/results/integrated-world-stress-rtx3050-20261226.json) stores machine-readable outputs, commands, configuration, and limitations. A 32 MiB cap run admitted a 64-byte streamed texture cache alongside 22,165,220 renderer bytes (22,165,284 combined peak); a separate run with a cap one byte below the measured peak rejected renderer mesh growth. Three sequential 6×6/36-instance/120-frame runs without water and with bounded decode measured 0.916, 0.961, and 0.933 ms wall p95 (median 0.933 ms), each with 22,165,476 tracked GPU bytes. The 2×2 lower-bound smoke completed with 40 frames and four instances. A 2×2/40-frame run registered two water surfaces and recorded 360 water geometry bytes, 976 parameter bytes, 21,970,068 tracked GPU bytes and 0.396 ms wall p95. A 6×6/120-frame run with eight water surfaces and bounded decode recorded 1,440 geometry bytes, 3,904 parameter bytes, 22,695,100 tracked GPU bytes and 1.157 ms wall p95. A repeat after the shadow and cluster accounting fixes recorded the same tracked GPU peak and 1.143 ms wall p95 over 115 measured frames. The earlier default run reports 1.105 ms; constrained all-effects reports 1.309 ms; all-effects with cap reports 1.638 ms. These single-machine timings are workload observations, not performance claims. Next add water surfaces that follow streamed cell activation/unload, then repeat water/no-water routes.
 
 ## 5. Define device-loss and resource recreation behavior
 

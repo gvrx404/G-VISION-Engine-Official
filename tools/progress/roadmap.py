@@ -1,6 +1,5 @@
 """Read the reviewed prototype milestones and production backlog."""
 import json
-from collections import OrderedDict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,30 +41,10 @@ def parse_backlog(text):
     return groups
 
 
-def summary(phases, groups):
-    areas = OrderedDict()
-    for group in groups:
-        area = areas.setdefault(group["area"], {"name": group["area"], "total": 0, "done": 0, "partial": 0, "groups": 0})
-        area["groups"] += 1
-        area["total"] += len(group["items"])
-        area["done"] += sum(i["status"] == "done" for i in group["items"])
-        area["partial"] += sum(i["status"] == "partial" for i in group["items"])
-    items = [i for p in phases for i in p["items"]] + [i for g in groups for i in g["items"]]
-    priority = ["Direct GPU texture sharing", "Mesh import", "Asset browser indexing", "Material editor canvas", "Terrain brush panel"]
-    available = {i["name"]: i["status"] for i in items}
-    return {
-        "total": len(items), "done": sum(i["status"] == "done" for i in items),
-        "partial": sum(i["status"] == "partial" for i in items),
-        "productionTotal": sum(len(g["items"]) for g in groups),
-        "areas": list(areas.values()),
-        "next": [name for name in priority if available.get(name) != "done"],
-    }
-
-
 def markdown(phases, groups):
     lines = [
-        "# G-VISION production roadmap", "",
-        "This is a planning inventory, not a promise of commercial engine parity. Each checkbox is a scoped deliverable or verification task.",
+        "# G-VISION subsystem inventory", "",
+        "See the [production plan](ENGINE_INTEGRATION.md) for the active release sequence. This detailed inventory is separate from the public integration score.",
         "Prototype milestones are tracked separately in [the milestone manifest](../tools/progress/milestones.json).",
         "Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). A checked box requires implementation and verification.",
         "",

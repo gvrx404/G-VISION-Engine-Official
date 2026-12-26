@@ -5,7 +5,8 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from roadmap import ROOT, parse_backlog, summary
+from integration import TRACKED, counts, load
+from roadmap import ROOT
 
 
 def git(*args):
@@ -14,31 +15,17 @@ def git(*args):
 
 
 def collect():
+    # Never backfill the chart with pre-reset subsystem counts.
+    series = load()["series"]
     days = {}
-    for line in git("log", "--first-parent", "--format=%H %ct").splitlines():
+    for line in git("log", "--first-parent", "--format=%H %ct", "--", TRACKED).splitlines():
         commit, stamp = line.split()
+        snapshot = json.loads(git("show", f"{commit}:{TRACKED}"))
+        if snapshot["series"] != series:
+            break
         day = datetime.fromtimestamp(int(stamp), timezone.utc).date().isoformat()
-        days.setdefault(day, commit)
-    points = []
-    for day, commit in sorted(days.items()):
-        try:
-            phases = json.loads(git("show", f"{commit}:tools/progress/milestones.json"))["phases"]
-            groups = parse_backlog(git("show", f"{commit}:tools/progress/backlog.txt"))
-        except (subprocess.CalledProcessError, KeyError, ValueError):
-            continue
-        paths = set(git("ls-tree", "-r", "-t", "--name-only", commit).splitlines())
-        for phase in phases:
-            for item in phase["items"]:
-                if not all(path.rstrip("/") in paths for path in item["paths"]):
-                    item["status"] = "planned"
-        prototype = [i for p in phases for i in p["items"]]
-        production = [i for g in groups for i in g["items"]]
-        def counts(items):
-            return {"done": sum(i["status"] == "done" for i in items),
-                    "partial": sum(i["status"] == "partial" for i in items), "total": len(items)}
-        points.append({"date": day, "prototype": counts(prototype), "production": counts(production),
-                       "overall": counts(prototype + production)})
-    return points
+        days.setdefault(day, {"date": day, "production": counts(snapshot["groups"])})
+    return [days[day] for day in sorted(days)]
 
 
 def chart(points, key, title):
@@ -46,6 +33,8 @@ def chart(points, key, title):
     maximum = max((v["total"] for v in values), default=1) or 1
     dates = [datetime.fromisoformat(p["date"]).toordinal() for p in points]
     def x(i):
+        if len(dates) == 1:
+            return 458
         return 54 + 808 * (dates[i] - dates[0]) / max(1, dates[-1] - dates[0])
     def y(value):
         return 180 - 150 * value / maximum
@@ -60,7 +49,9 @@ def chart(points, key, title):
     for i, value in enumerate(values):
         tip = html.escape(f'{points[i]["date"]} · {value["done"]}/{value["total"]} complete · {value["partial"]} in progress')
         lines.append(f'<circle cx="{x(i):.2f}" cy="{y(value["done"]):.2f}" r="4" fill="#30c96b" tabindex="0"><title>{tip}</title></circle>')
-    if points:
+    if len(points) == 1:
+        lines.append(f'<text x="458" y="207" text-anchor="middle" fill="#aaa" font-size="12">{points[0]["date"]}</text>')
+    elif points:
         lines.append(f'<text x="54" y="207" fill="#aaa" font-size="12">{points[0]["date"]}</text>'
                      f'<text x="862" y="207" text-anchor="end" fill="#aaa" font-size="12">{points[-1]["date"]}</text>')
     lines.append('</svg>')
@@ -68,13 +59,12 @@ def chart(points, key, title):
 
 
 def page(points):
-    charts = "".join(chart(points, key, title) for key, title in [
-        ("overall", "All tracked deliverables"), ("production", "Production roadmap"), ("prototype", "Prototype milestones")])
+    charts = chart(points, "production", "Integrated engine workflows")
     rows = []
     for i in range(len(points)-1, -1, -1):
         point = points[i]
-        value = point["overall"]
-        delta = f'{value["done"] - points[i-1]["overall"]["done"]:+d}' if i else "—"
+        value = point["production"]
+        delta = f'{value["done"] - points[i-1]["production"]["done"]:+d}' if i else "—"
         pct = 100 * value["done"] / value["total"] if value["total"] else 0
         rows.append(f'<tr><td>{point["date"]}</td><td>{value["done"]}/{value["total"]}</td>'
                     f'<td>{pct:.1f}%</td><td>{value["partial"]}</td><td>{delta}</td></tr>')
@@ -90,12 +80,12 @@ table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:
 td:first-child,th:first-child{text-align:left}.scroll{overflow:auto}small{color:#aaa}
 </style></head><body><main>
 <a href="./progress.html">← Current progress</a><h1>Progress history</h1>
-<p>Daily UTC snapshots from the last first-parent commit of each day. Each panel uses its own count scale. Hover over a point for details.</p>
+<p>Each point shows the last checklist revision on a day with changes (UTC). Hover for details.</p>
 <p class="legend"><span class="complete">━ Complete</span> · <span>┄ Tracked total</span> · <span class="progress">In progress shown in table</span></p>
 ''' + charts + '''<section><h2>Daily totals</h2><div class="scroll"><table>
 <thead><tr><th>Date</th><th>Complete / total</th><th>Percent</th><th>In progress</th><th>Change</th></tr></thead><tbody>
 ''' + "\n".join(rows) + '''</tbody></table></div></section>
-<small>Counts follow the milestone manifest and production backlog at each snapshot. Changes in scope can change percentages.</small>
+<small>Only verified integration checks count toward completion. Changes to scope can change percentages.</small>
 </main></body></html>
 '''
 

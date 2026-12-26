@@ -31,6 +31,8 @@ struct BenchmarkOptions {
     mesh_upload_byte_budget: Option<usize>,
     instance_scratch_budget: Option<usize>,
     mesh_variants: usize,
+    route_regions: usize,
+    water_surfaces: usize,
     background_decode: bool,
     all_screen_effects: bool,
     renderer_payload_budget_bytes: Option<u64>,
@@ -44,6 +46,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut mesh_upload_byte_budget = None;
     let mut instance_scratch_budget = None;
     let mut mesh_variants = 1usize;
+    let mut route_regions = 4usize;
+    let mut water_surfaces = 0usize;
     let mut background_decode = false;
     let mut all_screen_effects = false;
     let mut renderer_payload_budget_bytes = None;
@@ -72,6 +76,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--mesh-variants" => {
                 mesh_variants = args.next().ok_or("--mesh-variants requires COUNT")?.parse::<usize>()?.clamp(1, 16);
             }
+            "--route-regions" => {
+                route_regions = args.next().ok_or("--route-regions requires COUNT")?.parse::<usize>()?.clamp(2, 32);
+            }
+            "--water-surfaces" => {
+                water_surfaces = args.next().ok_or("--water-surfaces requires COUNT")?.parse::<usize>()?.clamp(0, 32);
+            }
             "--background-decode" => background_decode = true,
             "--all-screen-effects" => all_screen_effects = true,
             "--renderer-payload-budget" => {
@@ -79,7 +89,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 renderer_payload_budget_bytes = Some(bytes.parse::<u64>()?);
             }
             _ => {
-                return Err("usage: integrated_world_benchmark [--mesh-cache-budget BYTES] [--mesh-gpu-texture-cache-budget BYTES] [--decode-staging-budget BYTES] [--mesh-upload-byte-budget BYTES] [--instance-scratch-budget BYTES] [--mesh-variants COUNT] [--background-decode] [--all-screen-effects] [--renderer-payload-budget BYTES]".into())
+                return Err("usage: integrated_world_benchmark [--mesh-cache-budget BYTES] [--mesh-gpu-texture-cache-budget BYTES] [--decode-staging-budget BYTES] [--mesh-upload-byte-budget BYTES] [--instance-scratch-budget BYTES] [--mesh-variants COUNT] [--route-regions COUNT] [--water-surfaces COUNT] [--background-decode] [--all-screen-effects] [--renderer-payload-budget BYTES]".into())
             }
         }
     }
@@ -96,6 +106,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         mesh_upload_byte_budget,
         instance_scratch_budget,
         mesh_variants,
+        route_regions,
+        water_surfaces,
         background_decode,
         all_screen_effects,
         renderer_payload_budget_bytes,
@@ -113,6 +125,8 @@ fn run(path: &std::path::Path, options: BenchmarkOptions) -> Result<(), Box<dyn 
         mesh_upload_byte_budget,
         instance_scratch_budget,
         mesh_variants,
+        route_regions,
+        water_surfaces,
         background_decode,
         all_screen_effects,
         renderer_payload_budget_bytes,
@@ -124,20 +138,20 @@ fn run(path: &std::path::Path, options: BenchmarkOptions) -> Result<(), Box<dyn 
     for name in &mesh_asset_names {
         entries.insert(name.clone(), mesh_bytes.clone());
     }
-    for z in 0..4 {
-        for x in 0..4 {
-            let id = RegionId(IVec2Compat { x, y: z });
+    for z in 0..route_regions {
+        for x in 0..route_regions {
+            let id = RegionId(IVec2Compat { x: x as i32, y: z as i32 });
             let mut region = TerrainRegion::new(id, UVec2::splat(17));
             for (i, h) in region.heights.iter_mut().enumerate() {
-                let wx = x * 16 + (i % 17) as i32;
-                let wz = z * 16 + (i / 17) as i32;
+                let wx = x as i32 * 16 + (i % 17) as i32;
+                let wz = z as i32 * 16 + (i / 17) as i32;
                 *h = (wx as f32 * 0.1).sin() + (wz as f32 * 0.1).cos();
             }
             let name = format!("terrain_{x}_{z}");
             entries.insert(name.clone(), region_codec::encode(&region).ok_or("encode")?);
-            let variant = (z as usize * 4 + x as usize) % mesh_asset_names.len();
+            let variant = (z * route_regions + x) % mesh_asset_names.len();
             cells.push((
-                Cell { x, z },
+                Cell { x: x as i32, z: z as i32 },
                 CellManifest { assets: vec![name, mesh_asset_names[variant].clone()], ..Default::default() },
             ));
         }
@@ -189,6 +203,14 @@ fn run(path: &std::path::Path, options: BenchmarkOptions) -> Result<(), Box<dyn 
     if let Some(budget) = renderer_payload_budget_bytes {
         renderer.set_tracked_gpu_payload_budget(Some(budget))?;
     }
+    let water_mesh = gv_terrain::water::WaterMesh {
+        positions: vec![[0., 0., 0.], [4., 0., 0.], [0., 0., 4.]],
+        normals: vec![[0., 1., 0.]; 3],
+        indices: vec![0, 2, 1],
+    };
+    for surface in 0..water_surfaces {
+        renderer.add_water(&water_mesh, [0.04, 0.12, 0.18, 0.8], surface as f32 * 0.05)?;
+    }
     let mut scene = PartitionScene::default();
     if let Some(budget) = mesh_cache_budget {
         scene.set_mesh_cache_budget(budget);
@@ -210,8 +232,8 @@ fn run(path: &std::path::Path, options: BenchmarkOptions) -> Result<(), Box<dyn 
     }
     let mut world = World::new();
     let mut mesh_instances = 0;
-    for z in 0..4 {
-        for x in 0..4 {
+    for z in 0..route_regions {
+        for x in 0..route_regions {
             let entity = world.spawn();
             let _ = world.insert(
                 entity,
@@ -220,7 +242,7 @@ fn run(path: &std::path::Path, options: BenchmarkOptions) -> Result<(), Box<dyn 
                     ..Default::default()
                 },
             );
-            let variant = (z as usize * 4 + x as usize) % mesh_asset_names.len();
+            let variant = (z * route_regions + x) % mesh_asset_names.len();
             let _ = world.insert(entity, MeshAsset(mesh_asset_names[variant].clone()));
             mesh_instances += 1;
         }
@@ -295,7 +317,8 @@ fn run(path: &std::path::Path, options: BenchmarkOptions) -> Result<(), Box<dyn 
     let mut mesh_cache_evictions = 0;
     let mut instance_cache_evictions = 0;
     let mut terrain_cache_evictions = 0;
-    for frame_index in 0..80 {
+    let frame_count = route_regions * 20;
+    for frame_index in 0..frame_count {
         let start = Instant::now();
         let x = (frame_index / 20) as f64 * 16. + 8.;
         let z = 8. + (frame_index % 20) as f64 * 2.;
@@ -488,7 +511,7 @@ fn run(path: &std::path::Path, options: BenchmarkOptions) -> Result<(), Box<dyn 
     let scene_p95 = p95(&mut scene_samples);
     let render_p95 = p95(&mut render_samples);
     println!(
-        "{{\"frames\":80,\"measured_frames\":{},\"mesh_instances\":{mesh_instances},\"mesh_variants\":{mesh_variants},\"mesh_uploads\":{mesh_uploads},\"mesh_cache_evictions\":{mesh_cache_evictions},\"instance_cache_evictions\":{instance_cache_evictions},\"terrain_cache_evictions\":{terrain_cache_evictions},\"mesh_cache_budget_bytes\":{},\"mesh_gpu_texture_cache_budget_bytes\":{},\"decoded_mesh_staging_budget_bytes\":{},\"mesh_upload_payload_budget_bytes\":{},\"peak_mesh_upload_payload_bytes_per_sync\":{peak_mesh_upload_payload_bytes},\"instance_cache_budget_bytes\":{instance_cache_budget_bytes},\"terrain_cache_budget_bytes\":{terrain_cache_budget_bytes},\"scene_snapshot_budget_bytes\":{scene_snapshot_budget_bytes},\"scene_instance_scratch_budget_bytes\":{scene_instance_scratch_budget_bytes},\"background_decode\":{background_decode},\"all_screen_effects\":{all_screen_effects},\"renderer_payload_budget_bytes\":{},\"screen_effect_toggle_smoke\":{all_screen_effects},\"effect_budget_rejection_smoke\":{all_screen_effects},\"peak_pending_mesh_decodes\":{peak_pending_mesh_decodes},\"peak_deferred_mesh_decodes\":{peak_deferred_mesh_decodes},\"peak_decoded_mesh_staging_bytes\":{peak_decoded_mesh_staging_bytes},\"peak_mesh_gpu_buffer_bytes\":{peak_mesh_gpu_buffer_bytes},\"peak_fallback_mesh_texture_bytes\":{peak_fallback_mesh_texture_bytes},\"peak_visibility_gpu_bytes\":{peak_visibility_gpu_bytes},\"peak_visibility_cpu_bytes\":{peak_visibility_cpu_bytes},\"peak_virtual_material_gpu_bytes\":{peak_virtual_material_gpu_bytes},\"peak_virtual_material_cpu_bytes\":{peak_virtual_material_cpu_bytes},\"peak_cached_mesh_gpu_texture_bytes\":{peak_cached_mesh_gpu_texture_bytes},\"peak_screen_attachment_bytes\":{peak_screen_attachment_bytes},\"peak_sky_texture_bytes\":{peak_sky_texture_bytes},\"peak_shadow_texture_bytes\":{peak_shadow_texture_bytes},\"peak_shadow_buffer_bytes\":{peak_shadow_buffer_bytes},\"peak_shadow_cpu_buffer_bytes\":{peak_shadow_cpu_buffer_bytes},\"peak_bloom_cpu_bytes\":{peak_bloom_cpu_bytes},\"peak_water_geometry_buffer_bytes\":{peak_water_geometry_buffer_bytes},\"peak_water_parameter_buffer_bytes\":{peak_water_parameter_buffer_bytes},\"peak_clustered_light_gpu_bytes\":{peak_clustered_light_gpu_bytes},\"peak_environment_gpu_bytes\":{peak_environment_gpu_bytes},\"peak_renderer_parameter_buffer_bytes\":{peak_renderer_parameter_buffer_bytes},\"peak_renderer_gpu_bytes\":{peak_renderer_gpu_bytes},\"peak_renderer_cpu_bytes\":{peak_renderer_cpu_bytes},\"peak_renderer_shader_source_bytes\":{peak_renderer_shader_source_bytes},\"peak_tracked_gpu_bytes\":{peak_tracked_gpu_bytes},\"peak_previous_scene_instances_bytes\":{peak_previous_scene_instances_bytes},\"peak_scene_instance_scratch_bytes\":{peak_scene_instance_scratch_bytes},\"peak_active_asset_scratch_bytes\":{peak_active_asset_scratch_bytes},\"peak_asset_name_cache_bytes\":{peak_asset_name_cache_bytes},\"collision_hits\":{hits},\"collider_installs\":{installs},\"scene_rebuilds\":{scene_rebuilds},\"scene_full_uploads\":{scene_full_uploads},\"scene_full_upload_bytes\":{scene_full_upload_bytes},\"scene_partial_upload_bytes\":{scene_partial_upload_bytes},\"scene_vertex_updates\":{scene_vertex_updates},\"scene_index_updates\":{scene_index_updates},\"scene_unchanged_frames\":{scene_unchanged},\"peak_stream_bytes\":{peak_stream_bytes},\"peak_stream_capacity_bytes\":{peak_stream_capacity_bytes},\"peak_stream_retained_evicted_bytes\":{peak_stream_retained_evicted_bytes},\"peak_stream_retained_evicted_capacity_bytes\":{peak_stream_retained_evicted_capacity_bytes},\"peak_stream_retired_metadata_capacity_bytes\":{peak_stream_retired_metadata_capacity_bytes},\"peak_stream_manifest_bytes\":{peak_stream_manifest_bytes},\"peak_stream_accounted_bytes\":{peak_stream_accounted_bytes},\"peak_terrain_cache_bytes\":{peak_terrain_cache_bytes},\"peak_snapshot_bytes\":{peak_snapshot_bytes},\"peak_scene_cpu_bytes\":{peak_scene_cpu_bytes},\"peak_mesh_cache_bytes\":{peak_mesh_cache_bytes},\"peak_instance_cache_bytes\":{peak_instance_cache_bytes},\"peak_process_rss_bytes\":{},\"wall_p95_ms\":{wall_p95:.3},\"stream_p95_ms\":{stream_p95:.3},\"physics_p95_ms\":{physics_p95:.3},\"scene_p95_ms\":{scene_p95:.3},\"render_p95_ms\":{render_p95:.3},\"wall_max_ms\":{:.3}}}",
+        "{{\"frames\":{frame_count},\"route_regions\":{route_regions},\"water_surfaces\":{water_surfaces},\"measured_frames\":{},\"mesh_instances\":{mesh_instances},\"mesh_variants\":{mesh_variants},\"mesh_uploads\":{mesh_uploads},\"mesh_cache_evictions\":{mesh_cache_evictions},\"instance_cache_evictions\":{instance_cache_evictions},\"terrain_cache_evictions\":{terrain_cache_evictions},\"mesh_cache_budget_bytes\":{},\"mesh_gpu_texture_cache_budget_bytes\":{},\"decoded_mesh_staging_budget_bytes\":{},\"mesh_upload_payload_budget_bytes\":{},\"peak_mesh_upload_payload_bytes_per_sync\":{peak_mesh_upload_payload_bytes},\"instance_cache_budget_bytes\":{instance_cache_budget_bytes},\"terrain_cache_budget_bytes\":{terrain_cache_budget_bytes},\"scene_snapshot_budget_bytes\":{scene_snapshot_budget_bytes},\"scene_instance_scratch_budget_bytes\":{scene_instance_scratch_budget_bytes},\"background_decode\":{background_decode},\"all_screen_effects\":{all_screen_effects},\"renderer_payload_budget_bytes\":{},\"screen_effect_toggle_smoke\":{all_screen_effects},\"effect_budget_rejection_smoke\":{all_screen_effects},\"peak_pending_mesh_decodes\":{peak_pending_mesh_decodes},\"peak_deferred_mesh_decodes\":{peak_deferred_mesh_decodes},\"peak_decoded_mesh_staging_bytes\":{peak_decoded_mesh_staging_bytes},\"peak_mesh_gpu_buffer_bytes\":{peak_mesh_gpu_buffer_bytes},\"peak_fallback_mesh_texture_bytes\":{peak_fallback_mesh_texture_bytes},\"peak_visibility_gpu_bytes\":{peak_visibility_gpu_bytes},\"peak_visibility_cpu_bytes\":{peak_visibility_cpu_bytes},\"peak_virtual_material_gpu_bytes\":{peak_virtual_material_gpu_bytes},\"peak_virtual_material_cpu_bytes\":{peak_virtual_material_cpu_bytes},\"peak_cached_mesh_gpu_texture_bytes\":{peak_cached_mesh_gpu_texture_bytes},\"peak_screen_attachment_bytes\":{peak_screen_attachment_bytes},\"peak_sky_texture_bytes\":{peak_sky_texture_bytes},\"peak_shadow_texture_bytes\":{peak_shadow_texture_bytes},\"peak_shadow_buffer_bytes\":{peak_shadow_buffer_bytes},\"peak_shadow_cpu_buffer_bytes\":{peak_shadow_cpu_buffer_bytes},\"peak_bloom_cpu_bytes\":{peak_bloom_cpu_bytes},\"peak_water_geometry_buffer_bytes\":{peak_water_geometry_buffer_bytes},\"peak_water_parameter_buffer_bytes\":{peak_water_parameter_buffer_bytes},\"peak_clustered_light_gpu_bytes\":{peak_clustered_light_gpu_bytes},\"peak_environment_gpu_bytes\":{peak_environment_gpu_bytes},\"peak_renderer_parameter_buffer_bytes\":{peak_renderer_parameter_buffer_bytes},\"peak_renderer_gpu_bytes\":{peak_renderer_gpu_bytes},\"peak_renderer_cpu_bytes\":{peak_renderer_cpu_bytes},\"peak_renderer_shader_source_bytes\":{peak_renderer_shader_source_bytes},\"peak_tracked_gpu_bytes\":{peak_tracked_gpu_bytes},\"peak_previous_scene_instances_bytes\":{peak_previous_scene_instances_bytes},\"peak_scene_instance_scratch_bytes\":{peak_scene_instance_scratch_bytes},\"peak_active_asset_scratch_bytes\":{peak_active_asset_scratch_bytes},\"peak_asset_name_cache_bytes\":{peak_asset_name_cache_bytes},\"collision_hits\":{hits},\"collider_installs\":{installs},\"scene_rebuilds\":{scene_rebuilds},\"scene_full_uploads\":{scene_full_uploads},\"scene_full_upload_bytes\":{scene_full_upload_bytes},\"scene_partial_upload_bytes\":{scene_partial_upload_bytes},\"scene_vertex_updates\":{scene_vertex_updates},\"scene_index_updates\":{scene_index_updates},\"scene_unchanged_frames\":{scene_unchanged},\"peak_stream_bytes\":{peak_stream_bytes},\"peak_stream_capacity_bytes\":{peak_stream_capacity_bytes},\"peak_stream_retained_evicted_bytes\":{peak_stream_retained_evicted_bytes},\"peak_stream_retained_evicted_capacity_bytes\":{peak_stream_retained_evicted_capacity_bytes},\"peak_stream_retired_metadata_capacity_bytes\":{peak_stream_retired_metadata_capacity_bytes},\"peak_stream_manifest_bytes\":{peak_stream_manifest_bytes},\"peak_stream_accounted_bytes\":{peak_stream_accounted_bytes},\"peak_terrain_cache_bytes\":{peak_terrain_cache_bytes},\"peak_snapshot_bytes\":{peak_snapshot_bytes},\"peak_scene_cpu_bytes\":{peak_scene_cpu_bytes},\"peak_mesh_cache_bytes\":{peak_mesh_cache_bytes},\"peak_instance_cache_bytes\":{peak_instance_cache_bytes},\"peak_process_rss_bytes\":{},\"wall_p95_ms\":{wall_p95:.3},\"stream_p95_ms\":{stream_p95:.3},\"physics_p95_ms\":{physics_p95:.3},\"scene_p95_ms\":{scene_p95:.3},\"render_p95_ms\":{render_p95:.3},\"wall_max_ms\":{:.3}}}",
         samples.len(),
         mesh_cache_budget.map_or("null".to_owned(), |n| n.to_string()),
         mesh_gpu_texture_cache_budget_bytes.map_or("null".to_owned(), |n| n.to_string()),

@@ -792,6 +792,111 @@ fn check_external_payload_budget(
     Ok(())
 }
 
+fn check_foliage_payload_budget(
+    budget: Option<u64>,
+    renderer_bytes: u64,
+    registered_external_bytes: u64,
+    foliage_bytes: u64,
+) -> Result<(), GpuError> {
+    if budget.is_none() {
+        return Ok(());
+    }
+    let external = registered_external_bytes
+        .checked_add(foliage_bytes)
+        .ok_or(GpuError::Frame("renderer GPU payload size overflow"))?;
+    check_external_payload_budget(budget, renderer_bytes, external)
+}
+
+fn point_shadow_payload_bytes(config: Option<PointShadowConfig>, light_count: usize) -> Result<u64, GpuError> {
+    let size = u64::from(config.map_or(2, |value| value.atlas_size));
+    let texture = size
+        .checked_mul(size)
+        .and_then(|value| value.checked_mul(4))
+        .ok_or(GpuError::Frame("point shadow payload size overflow"))?;
+    let records =
+        (light_count.max(1) as u64).checked_mul(124 * 4).ok_or(GpuError::Frame("point shadow record size overflow"))?;
+    let face_buffers = if config.is_some() {
+        (light_count as u64).checked_mul(6 * 448).ok_or(GpuError::Frame("point shadow face size overflow"))?
+    } else {
+        0
+    };
+    texture
+        .checked_add(records)
+        .and_then(|value| value.checked_add(face_buffers))
+        .and_then(|value| value.checked_add(std::mem::size_of::<BoxInstance>() as u64))
+        .ok_or(GpuError::Frame("point shadow payload size overflow"))
+}
+
+fn cascade_payload_bytes(config: Option<CascadeConfig>) -> Result<u64, GpuError> {
+    let (count, resolution) = config.map_or((1, 2), |value| (value.count, value.resolution));
+    let count = u64::from(count);
+    let resolution = u64::from(resolution);
+    let texture = resolution
+        .checked_mul(resolution)
+        .and_then(|value| value.checked_mul(count))
+        .and_then(|value| value.checked_mul(4))
+        .ok_or(GpuError::Frame("cascade texture size overflow"))?;
+    let caster_buffers = count
+        .checked_mul(LIMIT as u64)
+        .and_then(|value| value.checked_mul(std::mem::size_of::<BoxInstance>() as u64))
+        .ok_or(GpuError::Frame("cascade caster size overflow"))?;
+    // The fallback retains one matrix and no per-cascade draw uniforms.
+    let uniforms = if config.is_some() { 64 + 448 } else { 64 };
+    let receiver_and_frames = 352u64
+        .checked_add(count.checked_mul(uniforms).ok_or(GpuError::Frame("cascade frame size overflow"))?)
+        .ok_or(GpuError::Frame("cascade buffer size overflow"))?;
+    texture
+        .checked_add(caster_buffers)
+        .and_then(|value| value.checked_add(receiver_and_frames))
+        .ok_or(GpuError::Frame("cascade payload size overflow"))
+}
+
+fn sky_panorama_payload_bytes(size: [u32; 2]) -> Result<u64, GpuError> {
+    u64::from(size[0])
+        .checked_mul(u64::from(size[1]))
+        .and_then(|value| value.checked_mul(8))
+        .and_then(|value| value.checked_add(8))
+        .ok_or(GpuError::Frame("sky panorama payload size overflow"))
+}
+
+fn sky_atmosphere_payload_bytes(samples: u32) -> Result<u64, GpuError> {
+    if !(1..=48).contains(&samples) {
+        return Err(GpuError::Frame("invalid atmosphere sky sample count"));
+    }
+    128u64
+        .checked_mul(64)
+        .and_then(|value| value.checked_mul(u64::from(samples)))
+        .and_then(|value| value.checked_mul(8))
+        .ok_or(GpuError::Frame("atmosphere sky payload size overflow"))
+}
+
+fn clustered_light_payload_bytes(
+    config: Option<gv_render::light_clusters::ClusterConfig>,
+    light_count: usize,
+) -> Result<u64, GpuError> {
+    let (clusters, links, lights) = if let Some(config) = config {
+        let (_, cells) = config.layout().map_err(|_| GpuError::Frame("invalid cluster configuration"))?;
+        let links =
+            u64::try_from(config.max_links.max(1)).map_err(|_| GpuError::Frame("cluster payload size overflow"))?;
+        (cells as u64 + 1, links, light_count.max(1) as u64)
+    } else {
+        (2, 1, 1)
+    };
+    96u64
+        .checked_add(clusters.checked_mul(4).ok_or(GpuError::Frame("cluster payload size overflow"))?)
+        .and_then(|value| value.checked_add(links.checked_mul(4)?))
+        .and_then(|value| value.checked_add(lights.checked_mul(32)?))
+        .ok_or(GpuError::Frame("cluster payload size overflow"))
+}
+
+fn gpu_culling_payload_bytes(capacity: usize) -> Result<u64, GpuError> {
+    let capacity = u64::try_from(capacity).map_err(|_| GpuError::Frame("culling payload size overflow"))?;
+    capacity
+        .checked_mul(std::mem::size_of::<BoxInstance>() as u64 + 32 + 4)
+        .and_then(|value| value.checked_add(96))
+        .ok_or(GpuError::Frame("culling payload size overflow"))
+}
+
 impl Attachments {
     fn new(
         device: &Device,
@@ -1648,6 +1753,7 @@ impl ForwardRenderer {
             return Ok(());
         }
         if enabled {
+            self.check_tracked_gpu_payload_replacement(0, gpu_culling_payload_bytes(LIMIT)?)?;
             let boxes = BoxCompaction::new(&self.gpu.device, LIMIT as u32, &self.visible_instances)
                 .map_err(|_| GpuError::Frame("GPU culling capacity unsupported"))?;
             boxes
@@ -3036,6 +3142,10 @@ impl ForwardRenderer {
     /// Set a linear HDR equirectangular sky. Pixels are row-major, north pole first,
     /// with longitude zero at +Z and increasing toward +X. Environment lighting is configured separately.
     pub fn set_sky_panorama(&mut self, size: [u32; 2], pixels: &[[f32; 4]]) -> Result<(), GpuError> {
+        if u64::from(size[0]).checked_mul(u64::from(size[1])) != Some(pixels.len() as u64) {
+            return Err(GpuError::Frame("invalid HDR sky panorama"));
+        }
+        self.check_tracked_gpu_payload_replacement(self.sky_texture_bytes(), sky_panorama_payload_bytes(size)?)?;
         self.sky.set_panorama(&self.gpu, size, pixels)?;
         self.sync_water_sky();
         self.temporal_aa.scene_changed();
@@ -3048,6 +3158,9 @@ impl ForwardRenderer {
         &mut self,
         config: Option<(gv_render::atmosphere::Atmosphere, f64, glam::DVec3)>,
     ) -> Result<(), GpuError> {
+        if config.is_some() {
+            self.check_tracked_gpu_payload_replacement(self.sky_texture_bytes(), sky_atmosphere_payload_bytes(1)?)?;
+        }
         self.sky.configure(&self.gpu, config)?;
         self.sync_water_sky();
         if config.is_none() && self.clouds.enabled() {
@@ -3067,6 +3180,12 @@ impl ForwardRenderer {
         declination: f64,
         samples: u32,
     ) -> Result<(), GpuError> {
+        if (2..=48).contains(&samples) {
+            self.check_tracked_gpu_payload_replacement(
+                self.sky_texture_bytes(),
+                sky_atmosphere_payload_bytes(samples)?,
+            )?;
+        }
         self.sky.configure_cycle(&self.gpu, atmosphere, altitude, latitude, declination, samples)?;
         self.sync_water_sky();
         self.temporal_aa.scene_changed();
@@ -3431,6 +3550,19 @@ impl ForwardRenderer {
         bake: Option<&gv_render::environment::EnvironmentBake>,
         intensity: f32,
     ) -> Result<(), GpuError> {
+        if self.tracked_gpu_payload_budget.is_some() {
+            let current = self
+                .tracked_gpu_memory_bytes()?
+                .checked_add(self.tracked_external_gpu_payload_bytes)
+                .ok_or(GpuError::Frame("renderer GPU payload size overflow"))?;
+            let next = self.environment.estimated_replacement_memory_bytes(bake);
+            check_payload_replacement_budget(
+                self.tracked_gpu_payload_budget,
+                current,
+                self.environment.memory_bytes(),
+                next,
+            )?;
+        }
         self.temporal_aa.scene_changed();
         let mut environment = EnvironmentLighting::new(&self.gpu, bake, intensity)?;
         environment.preserve_probes_from(&self.environment);
@@ -3458,6 +3590,19 @@ impl ForwardRenderer {
 
     /// Replace the local box-projected reflection probes. All bakes must have the same face size.
     pub fn set_reflection_probes(&mut self, probes: &[crate::ReflectionProbe<'_>]) -> Result<(), GpuError> {
+        if self.tracked_gpu_payload_budget.is_some() {
+            let current = self
+                .tracked_gpu_memory_bytes()?
+                .checked_add(self.tracked_external_gpu_payload_bytes)
+                .ok_or(GpuError::Frame("renderer GPU payload size overflow"))?;
+            let next = self.environment.estimated_probe_replacement_bytes(probes)?;
+            check_payload_replacement_budget(
+                self.tracked_gpu_payload_budget,
+                current,
+                self.environment.local_probe_memory_bytes(),
+                next,
+            )?;
+        }
         self.temporal_aa.scene_changed();
         self.environment.set_probes(&self.gpu, probes)?;
         self.refresh_foliage_lighting();
@@ -3567,6 +3712,18 @@ impl ForwardRenderer {
         if self.clustered_lights.config() == config && self.clustered_lights.lights().len() == lights.len() {
             return self.update_clustered_lights(&lights);
         }
+        let current_clustered = self.clustered_lights.memory_usage_bytes().0;
+        let current_points =
+            self.point_shadows.shadow_texture_bytes().saturating_add(self.point_shadows.buffer_bytes());
+        let next_points = if config.is_none() {
+            point_shadow_payload_bytes(None, 0)?
+        } else {
+            point_shadow_payload_bytes(self.point_shadows.config, self.point_shadows.indices.len())?
+        };
+        let next_total = clustered_light_payload_bytes(config, lights.len())?
+            .checked_add(next_points)
+            .ok_or(GpuError::Frame("clustered light payload size overflow"))?;
+        self.check_tracked_gpu_payload_replacement(current_clustered.saturating_add(current_points), next_total)?;
         let points = if config.is_none() {
             PointShadows::new(&self.gpu, None, &[], &lights, &self.shadow, &self.mesh_shadow)?
         } else {
@@ -3636,6 +3793,10 @@ impl ForwardRenderer {
         if self.point_shadows.config == config && self.point_shadows.indices == light_indices {
             return Ok(());
         }
+        self.check_tracked_gpu_payload_replacement(
+            self.point_shadows.shadow_texture_bytes().saturating_add(self.point_shadows.buffer_bytes()),
+            point_shadow_payload_bytes(config, light_indices.len())?,
+        )?;
         let points = PointShadows::new(
             &self.gpu,
             config,
@@ -3694,6 +3855,10 @@ impl ForwardRenderer {
         if self.cascades.config == config && self.cascades.blend == blend {
             return Ok(());
         }
+        self.check_tracked_gpu_payload_replacement(
+            self.cascades.maps.allocated_bytes().saturating_add(self.cascades.buffer_bytes()),
+            cascade_payload_bytes(config)?,
+        )?;
         let mut cascades = ForwardCascades::new(&self.gpu, config, blend, &self.shadow, &self.mesh_shadow)?;
         cascades.culling = self.cascades.culling;
         let sun_read = self.clustered_lights.bind(
@@ -3967,6 +4132,19 @@ impl ForwardRenderer {
         &mut self,
         texture: Option<crate::virtual_texture::VirtualTexture>,
     ) -> Result<(), GpuError> {
+        if self.tracked_gpu_payload_budget.is_some() {
+            let current = self
+                .tracked_gpu_memory_bytes()?
+                .checked_add(self.tracked_external_gpu_payload_bytes)
+                .ok_or(GpuError::Frame("renderer GPU payload size overflow"))?;
+            let next = texture.as_ref().map_or(0, crate::virtual_texture::VirtualTexture::memory_bytes);
+            check_payload_replacement_budget(
+                self.tracked_gpu_payload_budget,
+                current,
+                self.virtual_material_memory_bytes(),
+                next,
+            )?;
+        }
         if self.mesh_buffers.is_some() || self.indexed_materials.is_some() {
             return Err(GpuError::Frame("clear mesh and indexed materials before switching virtual texture"));
         }
@@ -4113,10 +4291,14 @@ impl ForwardRenderer {
 
     /// Switch mesh shading to a shared indexed color table. Clear the mesh batch before switching.
     pub fn set_indexed_materials(&mut self, table: Option<MaterialTable>) -> Result<(), GpuError> {
-        self.temporal_aa.scene_changed();
         if self.mesh_buffers.is_some() || self.virtual_material.is_some() {
             return Err(GpuError::Frame("clear mesh batch before changing material tables"));
         }
+        self.check_tracked_gpu_payload_replacement(
+            self.indexed_material_storage_bytes(),
+            table.as_ref().map_or(0, MaterialTable::estimated_gpu_storage_bytes),
+        )?;
+        self.temporal_aa.scene_changed();
         let source = if table.is_some() {
             let sample = "textureSample(mesh_base_color, mesh_sampler, s.uv)";
             if self.scene_source.matches(sample).count() != 2 {
@@ -5092,6 +5274,13 @@ impl<'a> Frame<'a> {
         }
         // Empty meshes cannot contribute to geometry or any shadow pass.
         meshes.retain(|mesh| mesh.has_instances());
+        let foliage_bytes = crate::saturating_payload_sum(meshes.iter().map(|mesh| mesh.gpu_memory_bytes()));
+        check_foliage_payload_budget(
+            self.renderer.tracked_gpu_payload_budget,
+            self.renderer.tracked_gpu_memory_bytes()?,
+            self.renderer.tracked_external_gpu_payload_bytes,
+            foliage_bytes,
+        )?;
         self.foliage = meshes;
         Ok(())
     }
@@ -5902,6 +6091,232 @@ mod frustum_tests {
     }
 
     #[test]
+    fn foliage_admission_combines_renderer_stream_cache_and_frame_assets() {
+        assert!(check_foliage_payload_budget(Some(100), 60, 25, 15).is_ok());
+        assert!(check_foliage_payload_budget(Some(100), 60, 25, 16).is_err());
+        assert!(check_foliage_payload_budget(Some(u64::MAX), 0, u64::MAX, 1).is_err());
+        assert!(check_foliage_payload_budget(None, u64::MAX, u64::MAX, u64::MAX).is_ok());
+    }
+
+    #[test]
+    fn shadow_payload_estimates_match_resource_layouts() {
+        let box_bytes = std::mem::size_of::<BoxInstance>() as u64;
+        assert_eq!(point_shadow_payload_bytes(None, 0).unwrap(), 16 + 124 * 4 + box_bytes);
+        let point = PointShadowConfig::default();
+        assert_eq!(
+            point_shadow_payload_bytes(Some(point), 2).unwrap(),
+            u64::from(point.atlas_size).pow(2) * 4 + 2 * 124 * 4 + 12 * 448 + box_bytes
+        );
+        assert_eq!(cascade_payload_bytes(None).unwrap(), 16 + LIMIT as u64 * box_bytes + 352 + 64);
+        let cascades =
+            CascadeConfig { near: 0.1, far: 100., count: 3, resolution: 512, split_lambda: 0.5, caster_padding: 5. };
+        assert_eq!(
+            cascade_payload_bytes(Some(cascades)).unwrap(),
+            3 * 512 * 512 * 4 + 3 * LIMIT as u64 * box_bytes + 352 + 3 * (64 + 448)
+        );
+    }
+
+    #[test]
+    fn sky_panorama_payload_estimate_checks_dimensions() {
+        assert_eq!(sky_panorama_payload_bytes([2, 2]).unwrap(), 40);
+        assert!(sky_panorama_payload_bytes([u32::MAX, u32::MAX]).is_err());
+        assert_eq!(sky_atmosphere_payload_bytes(1).unwrap(), 65_536);
+        assert_eq!(sky_atmosphere_payload_bytes(48).unwrap(), 3_145_728);
+        assert!(sky_atmosphere_payload_bytes(u32::MAX).is_err());
+    }
+
+    #[test]
+    fn clustered_light_payload_estimate_matches_buffer_layout() {
+        let config = gv_render::light_clusters::ClusterConfig {
+            width: 32,
+            height: 32,
+            tile_size: 16,
+            depth_slices: 8,
+            near: 0.1,
+            far: 100.,
+            max_links: 256,
+        };
+        let grid =
+            gv_render::light_clusters::LightClusters::build(config, glam::Mat4::IDENTITY, glam::Mat4::IDENTITY, &[])
+                .unwrap();
+        assert_eq!(
+            clustered_light_payload_bytes(Some(config), 3).unwrap(),
+            96 + grid.offsets.len() as u64 * 4 + 256 * 4 + 3 * 32
+        );
+        assert_eq!(clustered_light_payload_bytes(None, 0).unwrap(), 96 + 2 * 4 + 4 + 32);
+    }
+
+    #[test]
+    fn gpu_culling_payload_estimate_matches_buffer_layout() {
+        assert_eq!(
+            gpu_culling_payload_bytes(2).unwrap(),
+            2 * (std::mem::size_of::<BoxInstance>() as u64 + 32 + 4) + 96
+        );
+        assert!(gpu_culling_payload_bytes(usize::MAX).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn tracked_renderer_budget_rejects_cascade_growth_before_publish() {
+        let mut renderer =
+            ForwardRenderer::new(GpuContext::headless().unwrap(), TextureFormat::Rgba8Unorm, 32, 32).unwrap();
+        assert_eq!(
+            cascade_payload_bytes(None).unwrap(),
+            renderer.cascades.maps.allocated_bytes() + renderer.cascades.buffer_bytes()
+        );
+        let previous = renderer.shadow_texture_bytes().saturating_add(renderer.shadow_buffer_bytes());
+        let current = renderer.tracked_gpu_memory_bytes().unwrap();
+        renderer.set_tracked_gpu_payload_budget(Some(current + 1)).unwrap();
+        let config =
+            CascadeConfig { near: 0.1, far: 100., count: 4, resolution: 1024, split_lambda: 0.5, caster_padding: 5. };
+        assert!(renderer.set_cascaded_shadows(Some(config), 0.1).is_err());
+        assert_eq!(renderer.cascades.config, None);
+        assert_eq!(renderer.shadow_texture_bytes().saturating_add(renderer.shadow_buffer_bytes()), previous);
+        assert_eq!(renderer.tracked_gpu_payload_budget_remaining().unwrap(), Some(1));
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn tracked_renderer_budget_rejects_point_shadow_growth_before_publish() {
+        let mut renderer =
+            ForwardRenderer::new(GpuContext::headless().unwrap(), TextureFormat::Rgba8Unorm, 32, 32).unwrap();
+        let config = gv_render::light_clusters::ClusterConfig {
+            width: 32,
+            height: 32,
+            tile_size: 16,
+            depth_slices: 8,
+            near: 0.1,
+            far: 100.,
+            max_links: 256,
+        };
+        let light = PointLight { position: Vec3::new(0., 2., 0.), radius: 8., radiance: Vec3::ONE };
+        renderer.set_clustered_lights(Some(config), vec![light]).unwrap();
+        let previous = renderer.shadow_texture_bytes().saturating_add(renderer.shadow_buffer_bytes());
+        let current = renderer.tracked_gpu_memory_bytes().unwrap();
+        renderer.set_tracked_gpu_payload_budget(Some(current + 1)).unwrap();
+        assert!(renderer.set_point_shadows(Some(PointShadowConfig::default()), &[0]).is_err());
+        assert_eq!(renderer.point_shadows.config, None);
+        assert!(renderer.point_shadows.indices.is_empty());
+        assert_eq!(renderer.shadow_texture_bytes().saturating_add(renderer.shadow_buffer_bytes()), previous);
+        assert_eq!(renderer.tracked_gpu_payload_budget_remaining().unwrap(), Some(1));
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn tracked_renderer_budget_rejects_sky_panorama_growth_before_publish() {
+        let mut renderer =
+            ForwardRenderer::new(GpuContext::headless().unwrap(), TextureFormat::Rgba8Unorm, 32, 32).unwrap();
+        let previous = renderer.sky_texture_bytes();
+        let current = renderer.tracked_gpu_memory_bytes().unwrap();
+        renderer.set_tracked_gpu_payload_budget(Some(current + 1)).unwrap();
+        let pixels = vec![[0.25; 4]; 16 * 8];
+        assert!(renderer.set_sky_panorama([16, 8], &pixels).is_err());
+        assert_eq!(renderer.sky_texture_bytes(), previous);
+        assert_eq!(renderer.tracked_gpu_payload_budget_remaining().unwrap(), Some(1));
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn tracked_renderer_budget_rejects_atmosphere_growth_before_bake_or_publish() {
+        let mut renderer =
+            ForwardRenderer::new(GpuContext::headless().unwrap(), TextureFormat::Rgba8Unorm, 32, 32).unwrap();
+        let previous = renderer.sky_texture_bytes();
+        let current = renderer.tracked_gpu_memory_bytes().unwrap();
+        renderer.set_tracked_gpu_payload_budget(Some(current + 1)).unwrap();
+        let atmosphere = gv_render::atmosphere::Atmosphere::default();
+        assert!(renderer.set_atmosphere(Some((atmosphere, 100., Vec3::Y.as_dvec3()))).is_err());
+        assert!(renderer.set_atmosphere_cycle(atmosphere, 100., 0., 0., 48).is_err());
+        assert_eq!(renderer.sky_texture_bytes(), previous);
+        assert_eq!(renderer.tracked_gpu_payload_budget_remaining().unwrap(), Some(1));
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn tracked_renderer_budget_rejects_indexed_material_replacement_before_publish() {
+        let mut renderer =
+            ForwardRenderer::new(GpuContext::headless().unwrap(), TextureFormat::Rgba8Unorm, 32, 32).unwrap();
+        let previous = renderer.indexed_material_storage_bytes();
+        let current = renderer.tracked_gpu_memory_bytes().unwrap();
+        renderer.set_tracked_gpu_payload_budget(Some(current + 1)).unwrap();
+        let table = MaterialTable::new(&renderer.gpu.device, 128, 128, 128, 4).unwrap();
+        assert!(renderer.set_indexed_materials(Some(table)).is_err());
+        assert_eq!(renderer.indexed_material_storage_bytes(), previous);
+        assert_eq!(renderer.tracked_gpu_payload_budget_remaining().unwrap(), Some(1));
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn tracked_renderer_budget_rejects_scheduled_foliage_growth() {
+        use crate::instanced_mesh::{InstanceVertex, InstancedMesh, MeshInstance};
+        let mut renderer =
+            ForwardRenderer::new(GpuContext::headless().unwrap(), TextureFormat::Rgba8Unorm, 32, 32).unwrap();
+        let vertices = [[-0.5, -0.5, 0.], [0.5, -0.5, 0.], [0., 0.5, 0.]].map(|position| InstanceVertex {
+            position,
+            normal: [0., 0., 1.],
+            color: [1.; 4],
+            uv: [0.5, 0.5],
+        });
+        let mut mesh = InstancedMesh::new(&renderer.gpu, &vertices, &[0, 1, 2], 1, HDR, DEPTH).unwrap();
+        mesh.upload(&renderer.gpu.queue, &[MeshInstance { position: [0.; 3], scale: 1., rotation: [0., 0., 0., 1.] }])
+            .unwrap();
+        let output = renderer.gpu.device.create_texture(&TextureDescriptor {
+            label: None,
+            size: Extent3d { width: 32, height: 32, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = output.create_view(&Default::default());
+        let current = renderer.tracked_gpu_memory_bytes().unwrap();
+        renderer.set_tracked_gpu_payload_budget(Some(current + 1)).unwrap();
+        let mut frame = renderer.frame(&view);
+        assert!(frame.set_foliage([&mesh]).is_err());
+        assert!(frame.foliage.is_empty());
+        assert_eq!(frame.tracked_gpu_memory_bytes().unwrap(), current);
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn tracked_renderer_budget_rejects_clustered_light_growth_before_publish() {
+        let mut renderer =
+            ForwardRenderer::new(GpuContext::headless().unwrap(), TextureFormat::Rgba8Unorm, 32, 32).unwrap();
+        let previous = renderer.clustered_light_memory_bytes().0;
+        let current = renderer.tracked_gpu_memory_bytes().unwrap();
+        renderer.set_tracked_gpu_payload_budget(Some(current + 1)).unwrap();
+        let config = gv_render::light_clusters::ClusterConfig {
+            width: 32,
+            height: 32,
+            tile_size: 16,
+            depth_slices: 8,
+            near: 0.1,
+            far: 100.,
+            max_links: 256,
+        };
+        let light = PointLight { position: Vec3::new(0., 2., 0.), radius: 8., radiance: Vec3::ONE };
+        assert!(renderer.set_clustered_lights(Some(config), vec![light]).is_err());
+        assert_eq!(renderer.clustered_lights.config(), None);
+        assert_eq!(renderer.clustered_lights.lights().len(), 0);
+        assert_eq!(renderer.clustered_light_memory_bytes().0, previous);
+        assert_eq!(renderer.tracked_gpu_payload_budget_remaining().unwrap(), Some(1));
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn tracked_renderer_budget_rejects_gpu_culling_growth_before_publish() {
+        let mut renderer =
+            ForwardRenderer::new(GpuContext::headless().unwrap(), TextureFormat::Rgba8Unorm, 32, 32).unwrap();
+        let current = renderer.tracked_gpu_memory_bytes().unwrap();
+        renderer.set_tracked_gpu_payload_budget(Some(current + 1)).unwrap();
+        assert!(renderer.set_gpu_culling(true).is_err());
+        assert!(renderer.gpu_boxes.is_none());
+        assert_eq!(renderer.tracked_gpu_memory_bytes().unwrap(), current);
+        assert_eq!(renderer.tracked_gpu_payload_budget_remaining().unwrap(), Some(1));
+    }
+
+    #[test]
     #[ignore = "requires a GPU adapter"]
     fn resize_preserves_targets_on_same_size_or_budget_failure() {
         let mut renderer =
@@ -5938,6 +6353,66 @@ mod frustum_tests {
         renderer.set_external_gpu_payload_bytes(0).unwrap();
         renderer.set_tracked_gpu_payload_budget(None).unwrap();
         renderer.resize(128, 128).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn tracked_renderer_budget_rejects_environment_replacement_before_publish() {
+        let mut renderer =
+            ForwardRenderer::new(GpuContext::headless().unwrap(), TextureFormat::Rgba8Unorm, 32, 32).unwrap();
+        let previous_environment = renderer.environment_memory_bytes();
+        let current = renderer.tracked_gpu_memory_bytes().unwrap();
+        renderer.set_tracked_gpu_payload_budget(Some(current + 128)).unwrap();
+        let bake = gv_render::environment::EnvironmentBake::from_fn(
+            gv_render::environment::EnvironmentConfig { face_size: 32, brdf_size: 16, samples: 32 },
+            |_| Vec3::ONE,
+        )
+        .unwrap();
+        assert!(renderer.set_environment(Some(&bake), 1.).is_err());
+        assert_eq!(renderer.environment_memory_bytes(), previous_environment);
+        assert_eq!(renderer.tracked_gpu_payload_budget_remaining().unwrap(), Some(128));
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn tracked_renderer_budget_rejects_reflection_probe_growth_before_publish() {
+        let mut renderer =
+            ForwardRenderer::new(GpuContext::headless().unwrap(), TextureFormat::Rgba8Unorm, 32, 32).unwrap();
+        let bake = gv_render::environment::EnvironmentBake::from_fn(
+            gv_render::environment::EnvironmentConfig { face_size: 32, brdf_size: 16, samples: 32 },
+            |_| Vec3::ONE,
+        )
+        .unwrap();
+        let current = renderer.tracked_gpu_memory_bytes().unwrap();
+        renderer.set_tracked_gpu_payload_budget(Some(current + 128)).unwrap();
+        let previous_environment = renderer.environment_memory_bytes();
+        let probe = crate::ReflectionProbe {
+            volume: gv_render::reflection_probes::ReflectionVolume {
+                min: Vec3::splat(-1.),
+                max: Vec3::splat(1.),
+                capture: Vec3::ZERO,
+                blend_distance: 0.1,
+            },
+            bake: &bake,
+            intensity: 1.,
+        };
+        assert!(renderer.set_reflection_probes(&[probe]).is_err());
+        assert_eq!(renderer.environment_memory_bytes(), previous_environment);
+        assert_eq!(renderer.tracked_gpu_payload_budget_remaining().unwrap(), Some(128));
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn tracked_renderer_budget_rejects_virtual_material_growth_before_publish() {
+        let mut renderer =
+            ForwardRenderer::new(GpuContext::headless().unwrap(), TextureFormat::Rgba8Unorm, 32, 32).unwrap();
+        let current = renderer.tracked_gpu_memory_bytes().unwrap();
+        renderer.set_tracked_gpu_payload_budget(Some(current + 128)).unwrap();
+        let root = vec![255; 32 * 32 * 4];
+        let virtual_texture = crate::virtual_texture::VirtualTexture::new(&renderer.gpu, 4, 8, 32, &root).unwrap();
+        assert!(renderer.set_virtual_material(Some(virtual_texture)).is_err());
+        assert_eq!(renderer.virtual_material_memory_bytes(), 0);
+        assert_eq!(renderer.tracked_gpu_payload_budget_remaining().unwrap(), Some(128));
     }
 
     #[test]
