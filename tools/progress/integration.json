@@ -148,10 +148,11 @@
           "id": "assets",
           "name": "Import a mesh and textures, move the project and reopen it without broken references",
           "status": "partial",
-          "verification": "studio_import_repairs_missing_project_mesh_after_relocation; project_import_remains_loadable_after_moving_project_root; project_gltf_import_embeds_external_buffer_and_survives_relocation; asset_index_scans_saves_ids_and_reopens_after_project_relocation; local_gltf_source_embeds_sidecars_on_reload. Full Studio process reopen is still unverified.",
+          "verification": "studio_import_repairs_missing_project_mesh_after_relocation; project_import_remains_loadable_after_moving_project_root; project_gltf_import_embeds_external_buffer_and_survives_relocation; asset_index_scans_saves_ids_and_reopens_after_project_relocation; fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes; fresh_studio_process_rejects_a_corrupted_referenced_mesh; fresh_studio_process_rejects_a_corrupted_project_scene; local_gltf_source_embeds_sidecars_on_reload. Interactive GPU-window reopen and full export remain unverified.",
           "paths": [
             "apps/editor/src/studio_mesh.rs",
             "apps/editor/src/bin/gv-studio.rs",
+            "apps/editor/tests/project_reopen.rs",
             "docs/STUDIO_PHASES.md"
           ]
         },

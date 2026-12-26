@@ -37,6 +37,8 @@ For a mesh object, the Inspector’s **Material** section edits color and emissi
 
 Choose **Preflight referenced assets** in the Assets panel to check scene mesh filenames against the active project catalog and inspect JSON glTF sidecars for missing files or unsafe dependency paths. The report lists unique issues. Missing scene references can be mapped to an existing project mesh; replacements apply to all matching objects and support undo and redo. A complete packaged export preflight remains unimplemented.
 
+For a headless fresh-process startup check, run `gv-studio --check-project <project-folder>`. Studio opens the descriptor and scene, binds the relocated project asset libraries, and decodes every mesh referenced by the scene; invalid referenced assets return a nonzero exit code with the asset preflight report. This verifies project loading and mesh dependencies without opening a GPU window.
+
 ## Physics contact event
 
 In **Visual scripting**, connect **On contact** to a typed action. The default box-physics Play backend reports unique overlapping body pairs after each fixed step. Studio delivers the event to each participant on the next script tick; it is consumed once for that tick. Scene object indices are the physics body identities, so a loaded scene routes contacts back to its owning objects. Contact detection is bounded to 16,384 reported pairs; if a step exceeds that limit or cannot reserve memory, Studio pauses with a processing error. The native Jolt backend does not expose integrated contact callbacks yet; Play blocks scripts that use **On contact** in native builds.
@@ -92,5 +94,7 @@ The GPU viewport shares the UI device and displays the render texture directly. 
 From the workspace root run `cargo run -p gv-editor --bin gv-studio --features native`.
 
 To reopen a project directly, add `-- --project C:\\path\\to\\project`. Studio also offers New project and Open project in the toolbar.
+
+To check project descriptor and scene loading in a fresh, headless Studio process, run `cargo run --locked -p gv-editor --bin gv-studio -- --check-project "C:\\path\\to\\project"`. The command exits nonzero and prints a diagnostic if the descriptor or scene cannot be opened; on success it reports the resolved project path and loaded scene and mesh counts.
 
 Use Ctrl/Command+N to create a new starter scene, Ctrl/Command+S to save and Ctrl/Command+L to load. Loading or creating a scene asks before discarding edits. Ctrl/Command+Z and Ctrl/Command+Shift+Z undo and redo; Ctrl/Command+A selects all, Ctrl/Command+D duplicates the primary object and Delete removes selected objects. Escape clears extra selection. Delete is also available in the command palette. Use Ctrl/Command+click for multi-selection and Shift+drag for a selection rectangle. **Frame selection** or F fits the camera to selected objects; **Frame all** or Home fits the whole scene. Hover the viewport for WASD movement, Q/E vertical movement, Shift to move faster, right-drag to look, middle-drag to pan and wheel to zoom. Primary drag edits the active gizmo or draws a Shift marquee. Choose Move, Scale or Rotate to edit. Snap uses the grid step for movement and 15-degree increments for rotation. Assets opens the mesh and scene library.
