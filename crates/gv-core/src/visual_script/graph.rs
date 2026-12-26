@@ -243,7 +243,7 @@ pub struct Instance {
 }
 
 /// In-progress event dispatch. Keep this value to pause and resume at a node.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct DispatchCursor {
     event: Event,
     elapsed: Duration,
