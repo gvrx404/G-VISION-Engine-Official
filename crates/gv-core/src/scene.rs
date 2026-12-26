@@ -117,16 +117,24 @@ impl SceneObject {
     }
 }
 
-/// Validate unique IDs, parent references, cycles, and finite composed transforms.
-/// This is renderer-independent scene structure policy shared by project and runtime hosts.
-pub fn validate_hierarchy(objects: &[SceneObject]) -> bool {
+/// Composed scene transform shared by editor and runtime hosts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SceneTransform {
+    pub position: Vec3,
+    pub rotation: Quat,
+    pub scale: Vec3,
+}
+
+/// Compose object transforms in storage order, rejecting duplicate IDs, missing parents,
+/// cycles, invalid local transforms, and invalid composed transforms.
+pub fn scene_world_transforms(objects: &[SceneObject]) -> Option<Vec<SceneTransform>> {
     let mut indices = std::collections::HashMap::new();
     if indices.try_reserve(objects.len()).is_err() {
-        return false;
+        return None;
     }
     for (index, object) in objects.iter().enumerate() {
         if indices.insert(object.id, index).is_some() {
-            return false;
+            return None;
         }
     }
 
@@ -134,7 +142,7 @@ pub fn validate_hierarchy(objects: &[SceneObject]) -> bool {
     let mut world = vec![None; objects.len()];
     let mut chain = Vec::new();
     if chain.try_reserve_exact(objects.len()).is_err() {
-        return false;
+        return None;
     }
     for start in 0..objects.len() {
         chain.clear();
@@ -144,27 +152,26 @@ pub fn validate_hierarchy(objects: &[SceneObject]) -> bool {
                 break;
             }
             if states[index] == 1 {
-                return false;
+                return None;
             }
             states[index] = 1;
             chain.push(index);
             cursor = match objects[index].parent {
                 Some(parent) => match indices.get(&parent) {
                     Some(&parent_index) => Some(parent_index),
-                    None => return false,
+                    None => return None,
                 },
                 None => None,
             };
         }
         for &index in chain.iter().rev() {
             let object = &objects[index];
-            let (parent_position, parent_rotation, parent_scale) = match object.parent {
+            let parent = match object.parent {
                 Some(parent) => {
-                    let Some(parent_index) = indices.get(&parent).copied() else { return false };
-                    let Some(transform) = world[parent_index] else { return false };
-                    transform
+                    let parent_index = indices.get(&parent).copied()?;
+                    world[parent_index]?
                 }
-                None => (Vec3::ZERO, Quat::IDENTITY, Vec3::ONE),
+                None => SceneTransform { position: Vec3::ZERO, rotation: Quat::IDENTITY, scale: Vec3::ONE },
             };
             if !object.position.is_finite()
                 || object.position.abs().max_element() > 1_000_000.
@@ -174,11 +181,11 @@ pub fn validate_hierarchy(objects: &[SceneObject]) -> bool {
                 || !object.rotation.is_finite()
                 || (object.rotation.length_squared() - 1.).abs() > 0.001
             {
-                return false;
+                return None;
             }
-            let position = parent_position + parent_rotation * (object.position * parent_scale);
-            let rotation = (parent_rotation * object.rotation).normalize();
-            let scale = parent_scale * object.size;
+            let position = parent.position + parent.rotation * (object.position * parent.scale);
+            let rotation = (parent.rotation * object.rotation).normalize();
+            let scale = parent.scale * object.size;
             if !position.is_finite()
                 || !rotation.is_finite()
                 || !scale.is_finite()
@@ -186,13 +193,18 @@ pub fn validate_hierarchy(objects: &[SceneObject]) -> bool {
                 || scale.min_element() < 0.000001
                 || scale.max_element() > 1_000_000.
             {
-                return false;
+                return None;
             }
-            world[index] = Some((position, rotation, scale));
+            world[index] = Some(SceneTransform { position, rotation, scale });
             states[index] = 2;
         }
     }
-    true
+    world.into_iter().collect()
+}
+
+/// Validate unique IDs, parent references, cycles, and finite composed transforms.
+pub fn validate_hierarchy(objects: &[SceneObject]) -> bool {
+    scene_world_transforms(objects).is_some()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -945,8 +957,13 @@ mod tests {
         };
         let parent_id = Uuid::from_u128(1);
         let child_id = Uuid::from_u128(2);
-        let valid = vec![make_object(1, None), make_object(2, Some(parent_id))];
+        let mut valid = vec![make_object(1, None), make_object(2, Some(parent_id))];
+        valid[0].size = Vec3::splat(2.);
+        valid[1].position = Vec3::Y;
         assert!(validate_hierarchy(&valid));
+        let world = scene_world_transforms(&valid).unwrap();
+        assert_eq!(world[1].position, Vec3::new(0., 2., 0.));
+        assert_eq!(world[1].scale, Vec3::splat(2.));
 
         let missing = vec![make_object(2, Some(Uuid::from_u128(3)))];
         assert!(!validate_hierarchy(&missing));

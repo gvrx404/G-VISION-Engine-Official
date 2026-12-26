@@ -5,6 +5,7 @@ use gv_core::scene::{
 };
 use gv_project as studio_project;
 use gv_render_wgpu::{PointLight, SpotLight, ToneMapper};
+use gv_viewport::{GpuViewport, ViewportLights};
 #[path = "../camera_recording.rs"]
 mod camera_recording;
 #[path = "../studio_animation.rs"]
@@ -12,8 +13,6 @@ mod studio_animation;
 #[cfg(all(windows, feature = "audio"))]
 #[path = "../studio_audio.rs"]
 mod studio_audio;
-#[path = "../studio_gpu.rs"]
-mod studio_gpu;
 #[path = "../studio_mesh.rs"]
 mod studio_mesh;
 #[path = "../studio_recovery.rs"]
@@ -514,7 +513,7 @@ struct Studio {
     render_quality: StudioQuality,
     screen_attachment_budget: ScreenAttachmentBudget,
     renderer_payload_budget: RendererPayloadBudget,
-    gpu: Option<studio_gpu::GpuViewport>,
+    gpu: Option<GpuViewport>,
     gpu_state: Option<egui_wgpu::RenderState>,
     gpu_failed: bool,
     assets_open: bool,
@@ -3584,7 +3583,7 @@ impl eframe::App for Studio {
                     .gpu_state
                     .as_ref()
                     .ok_or_else(|| "Studio GPU renderer unavailable".to_string())
-                    .and_then(studio_gpu::GpuViewport::new)
+                    .and_then(GpuViewport::new)
                 {
                     Ok(mut gpu) => {
                         if let Err(error) = gpu.set_screen_attachment_budget(self.screen_attachment_budget.bytes()) {
@@ -3674,7 +3673,7 @@ impl eframe::App for Studio {
                     elevation.cos() * azimuth.sin(),
                     self.sun.intensity,
                 ];
-                let lights = studio_gpu::ViewportLights {
+                let lights = ViewportLights {
                     sun,
                     ambient: self.sun.ambient,
                     shadow_bias: self.sun.shadow_bias,
@@ -4504,6 +4503,27 @@ mod tests {
         }
         assert!(studio_script::decode(&["start,emit,1"; 17].join(";")).is_none());
         assert!(StudioCommand::VisualScript.matches("visual script"));
+    }
+
+    #[test]
+    fn editor_world_transforms_match_shared_runtime_scene_composition() {
+        let mut objects = starter_scene_objects();
+        objects[0].position = Vec3::new(3., -2., 1.);
+        objects[0].size = Vec3::new(2., 3., 0.5);
+        objects[0].rotation = Quat::from_rotation_y(0.4);
+        objects[1].parent = Some(objects[0].id);
+        objects[1].position = Vec3::new(-1., 4., 2.);
+        objects[1].size = Vec3::new(0.5, 2., 1.5);
+        objects[1].rotation = Quat::from_rotation_x(-0.2);
+
+        let editor = world_transforms(&objects).unwrap();
+        let shared = gv_core::scene::scene_world_transforms(&objects).unwrap();
+        assert_eq!(editor.len(), shared.len());
+        for (editor, shared) in editor.into_iter().zip(shared) {
+            assert!(editor.position.abs_diff_eq(shared.position, 0.00001));
+            assert!(editor.rotation.abs_diff_eq(shared.rotation, 0.00001));
+            assert!(editor.scale.abs_diff_eq(shared.scale, 0.00001));
+        }
     }
 
     #[test]

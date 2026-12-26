@@ -1,10 +1,10 @@
-use glam::{IVec3, UVec2, Vec2, Vec3};
-use gv_assets::mesh::{Mesh, Vertex};
+use glam::{IVec3, UVec2, Vec3};
+use gv_assets::mesh::Mesh;
 use gv_terrain::{IVec2Compat, RegionId, TerrainRegion};
 use gv_voxel::{ChunkId, VoxelChunk, VoxelMode};
 
-pub const SIDE: u32 = 32;
-pub const BLOCK_COLOR: Vec3 = Vec3::new(0.72, 0.43, 0.18);
+pub const SIDE: u32 = gv_terrain::cell::CELL_SIDE;
+pub const BLOCK_COLOR: Vec3 = gv_terrain::cell::BLOCK_COLOR;
 
 #[derive(Clone)]
 pub struct Cell {
@@ -35,59 +35,12 @@ pub enum Tool {
 
 impl Cell {
     pub fn surface_color(&self, index: usize) -> Vec3 {
-        let [grass, stone, _, _] = self.terrain.control[index];
-        let grass = f32::from(grass) / 255.;
-        let stone = f32::from(stone) / 255.;
-        let weight = (grass + stone).max(1.);
-        Vec3::new(0.29, 0.32, 0.27) * (1. - grass - stone).max(0.)
-            + (Vec3::new(0.15, 0.36, 0.12) * grass + Vec3::new(0.44, 0.46, 0.5) * stone) / weight
+        gv_terrain::cell::surface_color(&self.terrain, index)
     }
 
     /// Build the sculpted surface and exposed block faces for Studio rendering and collision.
     pub fn mesh(&self) -> Option<Mesh> {
-        let (positions, faces) = self.terrain.geometry();
-        let mut mesh = Mesh {
-            vertices: Vec::new(),
-            indices: Vec::new(),
-            bounds_min: Vec3::splat(f32::INFINITY),
-            bounds_max: Vec3::splat(f32::NEG_INFINITY),
-            sections: Vec::new(),
-        };
-        let mut append = |points: [Vec3; 3], color: Vec3| {
-            let normal = (points[1] - points[0]).cross(points[2] - points[0]).normalize_or_zero();
-            for position in points {
-                mesh.indices.push(mesh.vertices.len() as u32);
-                mesh.vertices.push(Vertex {
-                    position,
-                    normal,
-                    uv: Vec2::new(position.x, position.z),
-                    uv_mr: Vec2::new(position.x, position.z),
-                    uv_emissive: Vec2::new(position.x, position.z),
-                    uv_normal: Vec2::new(position.x, position.z),
-                    uv_occlusion: Vec2::new(position.x, position.z),
-                    map_factors: [0., 0.],
-                    color,
-                    alpha: [1., 0.],
-                    double_sided: false,
-                    emissive: Vec3::ZERO,
-                    pbr: [0., 1.],
-                });
-                mesh.bounds_min = mesh.bounds_min.min(position);
-                mesh.bounds_max = mesh.bounds_max.max(position);
-            }
-        };
-        for face in faces {
-            append(face.map(|index| Vec3::from(positions[index as usize])), self.surface_color(face[0] as usize));
-        }
-        let mut world = gv_voxel::VoxelWorld::default();
-        let id = self.blocks.id;
-        world.insert(self.blocks.clone());
-        world.faces(id, |quad, _| {
-            let [a, b, c, d] = quad.map(Vec3::from);
-            append([a, b, c], BLOCK_COLOR);
-            append([a, c, d], BLOCK_COLOR);
-        });
-        (!mesh.indices.is_empty()).then_some(mesh)
+        gv_terrain::cell::build_mesh(&self.terrain, &self.blocks)
     }
 
     pub fn block(&self, p: UVec2) -> bool {
@@ -141,32 +94,12 @@ impl Cell {
 
     /// One editable layer of block columns. Ten bytes per sample, little endian.
     pub fn encode(&self) -> Vec<u8> {
-        let mut data = b"GVC1".to_vec();
-        for i in 0..SIDE * SIDE {
-            data.extend(self.terrain.heights[i as usize].to_le_bytes());
-            data.extend(self.terrain.control[i as usize]);
-            data.push(self.terrain.holes[i as usize] as u8);
-            data.push(self.block(UVec2::new(i % SIDE, i / SIDE)) as u8);
-        }
-        data
+        gv_terrain::cell::encode(&self.terrain, &self.blocks)
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() != 4 + 10 * (SIDE * SIDE) as usize || &bytes[..4] != b"GVC1" {
-            return None;
-        }
-        let mut cell = Self::default();
-        for (i, s) in bytes[4..].as_chunks::<10>().0.iter().enumerate() {
-            let h = f32::from_le_bytes(s[..4].try_into().ok()?);
-            if !(-8.0..=8.0).contains(&h) || s[8] > 1 || s[9] > 1 {
-                return None;
-            }
-            cell.terrain.heights[i] = h;
-            cell.terrain.control[i].copy_from_slice(&s[4..8]);
-            cell.terrain.holes[i] = s[8] != 0;
-            cell.blocks.set(IVec3::new(i as i32 % 32, 0, i as i32 / 32), s[9] as i16);
-        }
-        Some(cell)
+        let (terrain, blocks) = gv_terrain::cell::decode(bytes)?;
+        Some(Self { terrain, blocks })
     }
 
     #[cfg(feature = "native")]
