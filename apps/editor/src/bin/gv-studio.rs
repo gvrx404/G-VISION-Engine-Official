@@ -3,6 +3,7 @@ use glam::{EulerRot, Mat4, Quat, Vec3};
 use gv_core::scene::{
     PlayCamera, PointSettings, SceneDocument, SceneObject as Object, SceneToneMapper, SpotSettings, SunSettings,
 };
+use gv_project as studio_project;
 use gv_render_wgpu::{PointLight, SpotLight, ToneMapper};
 #[path = "../camera_recording.rs"]
 mod camera_recording;
@@ -15,8 +16,6 @@ mod studio_audio;
 mod studio_gpu;
 #[path = "../studio_mesh.rs"]
 mod studio_mesh;
-#[path = "../studio_project.rs"]
-mod studio_project;
 #[path = "../studio_recovery.rs"]
 mod studio_recovery;
 #[path = "../studio_script.rs"]
@@ -1348,15 +1347,9 @@ impl Studio {
                     PointSettings::default(),
                     SpotSettings::default(),
                 );
-                studio_project::create(path, &scene).and_then(|root| {
-                    let startup =
-                        load_scene_at(&studio_project::scene_path(&root)).map_err(|error| error.to_string())?;
-                    Ok((root, startup))
-                })
+                studio_project::create(path, &scene).and_then(|root| open_project_scene(&root))
             } else {
-                studio_project::open_validated(path, |scene_path| {
-                    load_scene_at(scene_path).map_err(|error| error.to_string())
-                })
+                open_project_scene(path)
             };
             match result {
                 Ok((root, scene)) => {
@@ -1759,46 +1752,10 @@ fn encode_scene(objects: &[Object]) -> String {
 }
 
 fn encode_scene_document(objects: &[Object], sun: SunSettings, point: PointSettings, spot: SpotSettings) -> String {
-    let encoded_objects = gv_core::scene::encode_objects(objects);
-    let (version, object_records) = encoded_objects.split_once('\n').expect("GVSC encoder emits a version line");
-    let mut data = format!(
-        "{version}\nSUN {} {} {} {} {} {} {} {}\nPOINT {} {} {} {} {} {} {} {} {}\nSPOT {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
-        sun.azimuth,
-        sun.elevation,
-        sun.intensity,
-        sun.ambient,
-        sun.shadow_bias,
-        sun.shadow_radius,
-        sun.exposure_ev,
-        sun.tone_mapper as u32,
-        u8::from(point.enabled),
-        point.position.x,
-        point.position.y,
-        point.position.z,
-        point.color.x,
-        point.color.y,
-        point.color.z,
-        point.intensity,
-        point.radius,
-        u8::from(spot.enabled),
-        spot.position.x,
-        spot.position.y,
-        spot.position.z,
-        spot.azimuth,
-        spot.elevation,
-        spot.color.x,
-        spot.color.y,
-        spot.color.z,
-        spot.intensity,
-        spot.range,
-        spot.inner_angle,
-        spot.outer_angle
-    );
-    data.push_str(object_records);
-    data
+    gv_core::scene::encode_document(&SceneDocument { objects: objects.to_vec(), sun, point, spot })
 }
 
-const MAX_SCENE_BYTES: u64 = 1_000_000;
+const MAX_SCENE_BYTES: u64 = gv_core::scene::MAX_SCENE_DOCUMENT_BYTES as u64;
 
 fn save_scene_at(
     objects: &[Object],
@@ -1941,187 +1898,24 @@ fn load_scene_at(path: &std::path::Path) -> std::io::Result<SceneDocument> {
     decode_scene_document(data)
 }
 
+fn open_project_scene(path: &std::path::Path) -> Result<(std::path::PathBuf, SceneDocument), String> {
+    let project = studio_project::open_document(path)?;
+    let scene = validate_scene_document(project.scene).map_err(|error| error.to_string())?;
+    Ok((project.root, scene))
+}
+
 fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
-    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
-    let (version, objects, has_point, has_spot) = if let Some(objects) = data
-        .strip_prefix("GVSC21\n")
-        .or_else(|| data.strip_prefix("GVSC21\r\n"))
-        .or_else(|| data.strip_prefix("GVSC20\n"))
-        .or_else(|| data.strip_prefix("GVSC20\r\n"))
-        .or_else(|| data.strip_prefix("GVSC19\n"))
-        .or_else(|| data.strip_prefix("GVSC19\r\n"))
-        .or_else(|| data.strip_prefix("GVSC18\n"))
-        .or_else(|| data.strip_prefix("GVSC18\r\n"))
-        .or_else(|| data.strip_prefix("GVSC17\n"))
-        .or_else(|| data.strip_prefix("GVSC17\r\n"))
-        .or_else(|| data.strip_prefix("GVSC16\n"))
-        .or_else(|| data.strip_prefix("GVSC16\r\n"))
-        .or_else(|| data.strip_prefix("GVSC15\n"))
-        .or_else(|| data.strip_prefix("GVSC15\r\n"))
-        .or_else(|| data.strip_prefix("GVSC14\n"))
-        .or_else(|| data.strip_prefix("GVSC14\r\n"))
-        .or_else(|| data.strip_prefix("GVSC13\n"))
-        .or_else(|| data.strip_prefix("GVSC13\r\n"))
-        .or_else(|| data.strip_prefix("GVSC12\n"))
-        .or_else(|| data.strip_prefix("GVSC12\r\n"))
-    {
-        (
-            if data.starts_with("GVSC21") {
-                "GVSC21"
-            } else if data.starts_with("GVSC20") {
-                "GVSC20"
-            } else if data.starts_with("GVSC19") {
-                "GVSC19"
-            } else if data.starts_with("GVSC18") {
-                "GVSC18"
-            } else {
-                "GVSC10"
-            },
-            objects,
-            true,
-            true,
-        )
-    } else if let Some(objects) = data.strip_prefix("GVSC11\n").or_else(|| data.strip_prefix("GVSC11\r\n")) {
-        ("GVSC10", objects, true, false)
-    } else if let Some(objects) = data.strip_prefix("GVSC10\n").or_else(|| data.strip_prefix("GVSC10\r\n")) {
-        ("GVSC10", objects, false, false)
-    } else if let Some(objects) = data.strip_prefix("GVSC9\n").or_else(|| data.strip_prefix("GVSC9\r\n")) {
-        ("GVSC8", objects, false, false)
-    } else {
-        return Ok(SceneDocument {
-            objects: decode_scene_objects(data)?,
-            sun: SunSettings::default(),
-            point: PointSettings::default(),
-            spot: SpotSettings::default(),
-        });
-    };
-    let (settings, objects) = objects.split_once('\n').ok_or_else(invalid)?;
-    let expected = match data.lines().next() {
-        Some("GVSC21" | "GVSC20" | "GVSC19" | "GVSC18" | "GVSC17") => 9,
-        Some("GVSC16") => 8,
-        Some("GVSC15") => 7,
-        Some("GVSC14") => 6,
-        Some("GVSC13") => 5,
-        _ => 4,
-    };
-    if settings.split_whitespace().count() != expected {
-        return Err(invalid());
-    }
-    let settings = settings.split_whitespace().collect::<Vec<_>>();
-    if settings.len() != expected || settings[0] != "SUN" {
-        return Err(invalid());
-    }
-    let values =
-        settings[1..].iter().map(|value| value.parse::<f32>()).collect::<Result<Vec<_>, _>>().map_err(|_| invalid())?;
-    if !(-180. ..=180.).contains(&values[0])
-        || !(-89. ..=89.).contains(&values[1])
-        || !(0. ..=5.).contains(&values[2])
-        || values.get(3).is_some_and(|v| !(0. ..=10.).contains(v))
-        || values.get(4).is_some_and(|v| !(0. ..=0.02).contains(v))
-        || values.get(5).is_some_and(|v| !(0. ..=3.).contains(v) || v.fract() != 0.)
-        || values.get(6).is_some_and(|v| !(-10. ..=10.).contains(v))
-        || values.get(7).is_some_and(|v| !(0. ..=2.).contains(v) || v.fract() != 0.)
-        || values.iter().any(|value| !value.is_finite())
-    {
-        return Err(invalid());
-    }
-    let (point, objects) = if has_point {
-        let (settings, objects) = objects.split_once('\n').ok_or_else(invalid)?;
-        (decode_point_settings(settings)?, objects)
-    } else {
-        (PointSettings::default(), objects)
-    };
-    let (spot, objects) = if has_spot {
-        let (settings, objects) = objects.split_once('\n').ok_or_else(invalid)?;
-        (decode_spot_settings(settings)?, objects)
-    } else {
-        (SpotSettings::default(), objects)
-    };
-    let body = format!("{version}\n{objects}");
-    Ok(SceneDocument {
-        objects: decode_scene_objects(&body)?,
-        sun: SunSettings {
-            azimuth: values[0],
-            elevation: values[1],
-            intensity: values[2],
-            ambient: values.get(3).copied().unwrap_or(1.),
-            shadow_bias: values.get(4).copied().unwrap_or(0.00065),
-            shadow_radius: values.get(5).copied().unwrap_or(1.) as u32,
-            exposure_ev: values.get(6).copied().unwrap_or(0.),
-            tone_mapper: match values.get(7).copied().unwrap_or(0.) as u32 {
-                1 => SceneToneMapper::Reinhard,
-                2 => SceneToneMapper::Linear,
-                _ => SceneToneMapper::Filmic,
-            },
-        },
-        point,
-        spot,
-    })
+    validate_scene_document(gv_core::scene::decode_document(data)?)
 }
 
-fn decode_point_settings(line: &str) -> std::io::Result<PointSettings> {
-    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
-    if line.split_whitespace().count() != 10 {
-        return Err(invalid());
-    }
-    let tokens = line.split_whitespace().collect::<Vec<_>>();
-    if tokens.len() != 10 || tokens[0] != "POINT" || !matches!(tokens[1], "0" | "1") {
-        return Err(invalid());
-    }
-    let values =
-        tokens[2..].iter().map(|value| value.parse::<f32>()).collect::<Result<Vec<_>, _>>().map_err(|_| invalid())?;
-    if values.iter().any(|value| !value.is_finite())
-        || values[..3].iter().any(|value| value.abs() > 1_000.)
-        || values[3..6].iter().any(|value| !(0. ..=1.).contains(value))
-        || !(0. ..=20.).contains(&values[6])
-        || !(0.1..=100.).contains(&values[7])
+fn validate_scene_document(scene: SceneDocument) -> std::io::Result<SceneDocument> {
+    if scene.objects.iter().filter(|object| object.camera.is_some()).count() > 1
+        || !gv_core::scene::validate_hierarchy(&scene.objects)
+        || world_transforms(&scene.objects).is_none()
     {
-        return Err(invalid());
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidData));
     }
-    Ok(PointSettings {
-        enabled: tokens[1] == "1",
-        position: Vec3::from_array([values[0], values[1], values[2]]),
-        color: Vec3::from_array([values[3], values[4], values[5]]),
-        intensity: values[6],
-        radius: values[7],
-    })
-}
-
-fn decode_spot_settings(line: &str) -> std::io::Result<SpotSettings> {
-    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
-    if line.split_whitespace().count() != 14 {
-        return Err(invalid());
-    }
-    let tokens = line.split_whitespace().collect::<Vec<_>>();
-    if tokens.len() != 14 || tokens[0] != "SPOT" || !matches!(tokens[1], "0" | "1") {
-        return Err(invalid());
-    }
-    let values =
-        tokens[2..].iter().map(|value| value.parse::<f32>()).collect::<Result<Vec<_>, _>>().map_err(|_| invalid())?;
-    if values.iter().any(|value| !value.is_finite())
-        || values[..3].iter().any(|value| value.abs() > 1_000.)
-        || !(-180. ..=180.).contains(&values[3])
-        || !(-89. ..=89.).contains(&values[4])
-        || values[5..8].iter().any(|value| !(0. ..=1.).contains(value))
-        || !(0. ..=20.).contains(&values[8])
-        || !(0.1..=100.).contains(&values[9])
-        || !(1. ..=84.).contains(&values[10])
-        || values[11] < values[10] + 1.
-        || values[11] > 85.
-    {
-        return Err(invalid());
-    }
-    Ok(SpotSettings {
-        enabled: tokens[1] == "1",
-        position: Vec3::from_array([values[0], values[1], values[2]]),
-        azimuth: values[3],
-        elevation: values[4],
-        color: Vec3::from_array([values[5], values[6], values[7]]),
-        intensity: values[8],
-        range: values[9],
-        inner_angle: values[10],
-        outer_angle: values[11],
-    })
+    Ok(scene)
 }
 
 fn scene_asset_path(name: &str) -> Option<std::path::PathBuf> {
@@ -2138,15 +1932,6 @@ fn scene_asset_path(name: &str) -> Option<std::path::PathBuf> {
 #[cfg(test)]
 fn decode_scene(data: &str) -> std::io::Result<Vec<Object>> {
     decode_scene_document(data).map(|scene| scene.objects)
-}
-
-fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
-    let objects = gv_core::scene::decode_objects(data)?;
-    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
-    if objects.iter().filter(|object| object.camera.is_some()).count() > 1 || world_transforms(&objects).is_none() {
-        return Err(invalid());
-    }
-    Ok(objects)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -4267,9 +4052,7 @@ fn main() -> eframe::Result {
     while let Some(arg) = args.next() {
         if arg == "--project" {
             let result = args.next().ok_or_else(|| "Missing project folder".to_owned()).and_then(|path| {
-                let (root, scene) = studio_project::open_validated(std::path::Path::new(&path), |scene_path| {
-                    load_scene_at(scene_path).map_err(|error| error.to_string())
-                })?;
+                let (root, scene) = open_project_scene(std::path::Path::new(&path))?;
                 app.activate_project(root, scene)
             });
             if let Err(error) = result {
@@ -4406,9 +4189,7 @@ fn count_project_files(root: &std::path::Path) -> Result<usize, String> {
 }
 
 fn check_project_startup(path: &std::path::Path) -> Result<String, String> {
-    let (root, scene) = studio_project::open_validated(path, |scene_path| {
-        load_scene_at(scene_path).map_err(|error| error.to_string())
-    })?;
+    let (root, scene) = open_project_scene(path)?;
     let mut app = initial_studio();
     app.activate_project(root.clone(), scene)?;
     let asset_issues = app.asset_index.export_asset_preflight(&app.objects);
@@ -4832,11 +4613,14 @@ mod tests {
         let mut studio = initial_studio();
         let mut first = object(Vec3::ZERO, None);
         first.mesh = Some("old-name.obj".into());
+        first.dynamic_body = false;
         let mut second = object(Vec3::X, None);
         second.mesh = Some("old-name.obj".into());
+        second.dynamic_body = false;
         studio.objects = vec![first, second];
         studio.saved_scene = Some(studio.scene_document());
         let saved_text = encode_scene_document(&studio.objects, studio.sun, studio.point, studio.spot);
+        assert!(gv_core::scene::decode_document(&saved_text).is_ok(), "{saved_text}");
         studio_project::create(&project, &saved_text).unwrap();
         studio.project = Some(project.clone());
         studio.bind_project_asset_libraries(project);

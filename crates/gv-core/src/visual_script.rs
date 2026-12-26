@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 pub mod codec;
 pub mod graph;
+pub mod playback;
 
 pub const MAX_ACTIONS: usize = 16;
 

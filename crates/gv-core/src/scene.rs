@@ -117,6 +117,84 @@ impl SceneObject {
     }
 }
 
+/// Validate unique IDs, parent references, cycles, and finite composed transforms.
+/// This is renderer-independent scene structure policy shared by project and runtime hosts.
+pub fn validate_hierarchy(objects: &[SceneObject]) -> bool {
+    let mut indices = std::collections::HashMap::new();
+    if indices.try_reserve(objects.len()).is_err() {
+        return false;
+    }
+    for (index, object) in objects.iter().enumerate() {
+        if indices.insert(object.id, index).is_some() {
+            return false;
+        }
+    }
+
+    let mut states = vec![0_u8; objects.len()];
+    let mut world = vec![None; objects.len()];
+    let mut chain = Vec::new();
+    if chain.try_reserve_exact(objects.len()).is_err() {
+        return false;
+    }
+    for start in 0..objects.len() {
+        chain.clear();
+        let mut cursor = Some(start);
+        while let Some(index) = cursor {
+            if world[index].is_some() {
+                break;
+            }
+            if states[index] == 1 {
+                return false;
+            }
+            states[index] = 1;
+            chain.push(index);
+            cursor = match objects[index].parent {
+                Some(parent) => match indices.get(&parent) {
+                    Some(&parent_index) => Some(parent_index),
+                    None => return false,
+                },
+                None => None,
+            };
+        }
+        for &index in chain.iter().rev() {
+            let object = &objects[index];
+            let (parent_position, parent_rotation, parent_scale) = match object.parent {
+                Some(parent) => {
+                    let Some(parent_index) = indices.get(&parent).copied() else { return false };
+                    let Some(transform) = world[parent_index] else { return false };
+                    transform
+                }
+                None => (Vec3::ZERO, Quat::IDENTITY, Vec3::ONE),
+            };
+            if !object.position.is_finite()
+                || object.position.abs().max_element() > 1_000_000.
+                || !object.size.is_finite()
+                || object.size.min_element() < 0.000001
+                || object.size.max_element() > 1_000_000.
+                || !object.rotation.is_finite()
+                || (object.rotation.length_squared() - 1.).abs() > 0.001
+            {
+                return false;
+            }
+            let position = parent_position + parent_rotation * (object.position * parent_scale);
+            let rotation = (parent_rotation * object.rotation).normalize();
+            let scale = parent_scale * object.size;
+            if !position.is_finite()
+                || !rotation.is_finite()
+                || !scale.is_finite()
+                || position.abs().max_element() > 1_000_000.
+                || scale.min_element() < 0.000001
+                || scale.max_element() > 1_000_000.
+            {
+                return false;
+            }
+            world[index] = Some((position, rotation, scale));
+            states[index] = 2;
+        }
+    }
+    true
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum SceneToneMapper {
@@ -210,6 +288,246 @@ pub struct SceneDocument {
     pub sun: SunSettings,
     pub point: PointSettings,
     pub spot: SpotSettings,
+}
+
+pub const MAX_SCENE_DOCUMENT_BYTES: usize = 1_000_000;
+
+/// Encode a scene document with the current GVSC object-record version.
+/// Filesystem replacement and migration backup policy belong to the host.
+pub fn encode_document(document: &SceneDocument) -> String {
+    let encoded_objects = encode_objects(&document.objects);
+    let (version, object_records) = encoded_objects.split_once('\n').expect("GVSC encoder emits a version line");
+    let sun = document.sun;
+    let point = document.point;
+    let spot = document.spot;
+    let mut data = format!(
+        "{version}\nSUN {} {} {} {} {} {} {} {}\nPOINT {} {} {} {} {} {} {} {} {}\nSPOT {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
+        sun.azimuth,
+        sun.elevation,
+        sun.intensity,
+        sun.ambient,
+        sun.shadow_bias,
+        sun.shadow_radius,
+        sun.exposure_ev,
+        sun.tone_mapper as u32,
+        u8::from(point.enabled),
+        point.position.x,
+        point.position.y,
+        point.position.z,
+        point.color.x,
+        point.color.y,
+        point.color.z,
+        point.intensity,
+        point.radius,
+        u8::from(spot.enabled),
+        spot.position.x,
+        spot.position.y,
+        spot.position.z,
+        spot.azimuth,
+        spot.elevation,
+        spot.color.x,
+        spot.color.y,
+        spot.color.z,
+        spot.intensity,
+        spot.range,
+        spot.inner_angle,
+        spot.outer_angle
+    );
+    data.push_str(object_records);
+    data
+}
+
+/// Decode every supported GVSC scene document version without host hierarchy policy.
+/// Hosts should validate object relationships before installing the result.
+pub fn decode_document(data: &str) -> std::io::Result<SceneDocument> {
+    use std::io::{Error, ErrorKind};
+    let invalid = || Error::from(ErrorKind::InvalidData);
+    if data.len() > MAX_SCENE_DOCUMENT_BYTES {
+        return Err(invalid());
+    }
+    let Some((header, after_header)) = data.split_once('\n') else {
+        return Ok(SceneDocument {
+            objects: decode_objects(data)?,
+            sun: SunSettings::default(),
+            point: PointSettings::default(),
+            spot: SpotSettings::default(),
+        });
+    };
+    let header = header.trim_end_matches('\r');
+    let Some(version_number) = header.strip_prefix("GVSC").and_then(|v| v.parse::<u32>().ok()) else {
+        return Ok(SceneDocument {
+            objects: decode_objects(data)?,
+            sun: SunSettings::default(),
+            point: PointSettings::default(),
+            spot: SpotSettings::default(),
+        });
+    };
+    if version_number == 9 {
+        let (sun_line, object_records) = after_header.split_once('\n').ok_or_else(invalid)?;
+        let values = sun_line
+            .split_whitespace()
+            .skip(1)
+            .map(str::parse::<f32>)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| invalid())?;
+        let tokens = sun_line.split_whitespace().collect::<Vec<_>>();
+        if tokens.len() != 4
+            || tokens[0] != "SUN"
+            || values.len() != 3
+            || !(-180. ..=180.).contains(&values[0])
+            || !(-89. ..=89.).contains(&values[1])
+            || !(0. ..=5.).contains(&values[2])
+            || values.iter().any(|value| !value.is_finite())
+        {
+            return Err(invalid());
+        }
+        let legacy = format!("GVSC8\n{object_records}");
+        return Ok(SceneDocument {
+            objects: decode_objects(&legacy)?,
+            sun: SunSettings {
+                azimuth: values[0],
+                elevation: values[1],
+                intensity: values[2],
+                ..SunSettings::default()
+            },
+            point: PointSettings::default(),
+            spot: SpotSettings::default(),
+        });
+    }
+    if version_number <= 8 {
+        return Ok(SceneDocument {
+            objects: decode_objects(data)?,
+            sun: SunSettings::default(),
+            point: PointSettings::default(),
+            spot: SpotSettings::default(),
+        });
+    }
+    if !(10..=21).contains(&version_number) {
+        return Err(invalid());
+    }
+    let expected = match version_number {
+        17..=21 => 9,
+        16 => 8,
+        15 => 7,
+        14 => 6,
+        13 => 5,
+        _ => 4,
+    };
+    let (settings_line, mut object_records) = after_header.split_once('\n').ok_or_else(invalid)?;
+    let tokens = settings_line.split_whitespace().collect::<Vec<_>>();
+    if tokens.len() != expected || tokens.first().copied() != Some("SUN") {
+        return Err(invalid());
+    }
+    let values =
+        tokens[1..].iter().map(|value| value.parse::<f32>()).collect::<Result<Vec<_>, _>>().map_err(|_| invalid())?;
+    if !(-180. ..=180.).contains(&values[0])
+        || !(-89. ..=89.).contains(&values[1])
+        || !(0. ..=5.).contains(&values[2])
+        || values.get(3).is_some_and(|v| !(0. ..=10.).contains(v))
+        || values.get(4).is_some_and(|v| !(0. ..=0.02).contains(v))
+        || values.get(5).is_some_and(|v| !(0. ..=3.).contains(v) || v.fract() != 0.)
+        || values.get(6).is_some_and(|v| !(-10. ..=10.).contains(v))
+        || values.get(7).is_some_and(|v| !(0. ..=2.).contains(v) || v.fract() != 0.)
+        || values.iter().any(|value| !value.is_finite())
+    {
+        return Err(invalid());
+    }
+    let point = if version_number >= 11 {
+        let (line, remaining) = object_records.split_once('\n').ok_or_else(invalid)?;
+        object_records = remaining;
+        decode_point_settings(line)?
+    } else {
+        PointSettings::default()
+    };
+    let spot = if version_number >= 12 {
+        let (line, remaining) = object_records.split_once('\n').ok_or_else(invalid)?;
+        object_records = remaining;
+        decode_spot_settings(line)?
+    } else {
+        SpotSettings::default()
+    };
+    let object_version = if version_number >= 18 { header } else { "GVSC10" };
+    let objects = decode_objects(&format!("{object_version}\n{object_records}"))?;
+    Ok(SceneDocument {
+        objects,
+        sun: SunSettings {
+            azimuth: values[0],
+            elevation: values[1],
+            intensity: values[2],
+            ambient: values.get(3).copied().unwrap_or(1.),
+            shadow_bias: values.get(4).copied().unwrap_or(0.00065),
+            shadow_radius: values.get(5).copied().unwrap_or(1.) as u32,
+            exposure_ev: values.get(6).copied().unwrap_or(0.),
+            tone_mapper: match values.get(7).copied().unwrap_or(0.) as u32 {
+                1 => SceneToneMapper::Reinhard,
+                2 => SceneToneMapper::Linear,
+                _ => SceneToneMapper::Filmic,
+            },
+        },
+        point,
+        spot,
+    })
+}
+
+fn decode_point_settings(line: &str) -> std::io::Result<PointSettings> {
+    use std::io::{Error, ErrorKind};
+    let invalid = || Error::from(ErrorKind::InvalidData);
+    let tokens = line.split_whitespace().collect::<Vec<_>>();
+    if tokens.len() != 10 || tokens[0] != "POINT" || !matches!(tokens[1], "0" | "1") {
+        return Err(invalid());
+    }
+    let values =
+        tokens[2..].iter().map(|value| value.parse::<f32>()).collect::<Result<Vec<_>, _>>().map_err(|_| invalid())?;
+    if values.iter().any(|value| !value.is_finite())
+        || values[..3].iter().any(|value| value.abs() > 1_000.)
+        || values[3..6].iter().any(|value| !(0. ..=1.).contains(value))
+        || !(0. ..=20.).contains(&values[6])
+        || !(0.1..=100.).contains(&values[7])
+    {
+        return Err(invalid());
+    }
+    Ok(PointSettings {
+        enabled: tokens[1] == "1",
+        position: Vec3::from_array([values[0], values[1], values[2]]),
+        color: Vec3::from_array([values[3], values[4], values[5]]),
+        intensity: values[6],
+        radius: values[7],
+    })
+}
+
+fn decode_spot_settings(line: &str) -> std::io::Result<SpotSettings> {
+    use std::io::{Error, ErrorKind};
+    let invalid = || Error::from(ErrorKind::InvalidData);
+    let tokens = line.split_whitespace().collect::<Vec<_>>();
+    if tokens.len() != 14 || tokens[0] != "SPOT" || !matches!(tokens[1], "0" | "1") {
+        return Err(invalid());
+    }
+    let values =
+        tokens[2..].iter().map(|value| value.parse::<f32>()).collect::<Result<Vec<_>, _>>().map_err(|_| invalid())?;
+    if values.iter().any(|value| !value.is_finite())
+        || values[..3].iter().any(|value| value.abs() > 1_000.)
+        || !(-180. ..=180.).contains(&values[3])
+        || !(-89. ..=89.).contains(&values[4])
+        || values[5..8].iter().any(|value| !(0. ..=1.).contains(value))
+        || !(0. ..=20.).contains(&values[8])
+        || !(0.1..=100.).contains(&values[9])
+        || !(1. ..=84.).contains(&values[10])
+        || values[11] < values[10] + 1.
+        || values[11] > 85.
+    {
+        return Err(invalid());
+    }
+    Ok(SpotSettings {
+        enabled: tokens[1] == "1",
+        position: Vec3::from_array([values[0], values[1], values[2]]),
+        azimuth: values[3],
+        elevation: values[4],
+        color: Vec3::from_array([values[5], values[6], values[7]]),
+        intensity: values[8],
+        range: values[9],
+        inner_angle: values[10],
+        outer_angle: values[11],
+    })
 }
 
 pub const DEFAULT_SCENE_MATERIAL: [f32; 4] = [0.22, 0.48, 0.63, 0.];
@@ -554,5 +872,90 @@ mod tests {
         };
         assert_eq!(document.sun.tone_mapper, SceneToneMapper::Filmic);
         assert_eq!(document, document.clone());
+    }
+
+    #[test]
+    fn document_encoder_keeps_the_scene_header_and_object_version_together() {
+        let document = SceneDocument {
+            objects: Vec::new(),
+            sun: SunSettings::default(),
+            point: PointSettings::default(),
+            spot: SpotSettings::default(),
+        };
+        let encoded = encode_document(&document);
+        assert!(encoded.starts_with("GVSC18\nSUN 142.6 49.4 1 1 0.00065 1 0 0\nPOINT 0 2 3 2 1 0.75 0.5 8 8\nSPOT 0 0 4 4 -90 -45 1 1 0.8 10 12 20 35\n"));
+    }
+
+    #[test]
+    fn shared_document_codec_roundtrips_and_rejects_invalid_headers_and_settings() {
+        let document = SceneDocument {
+            objects: vec![SceneObject {
+                id: Uuid::from_u128(92),
+                parent: None,
+                name: "Codec object".into(),
+                position: Vec3::new(2., 0., -1.),
+                size: Vec3::ONE,
+                rotation: Quat::IDENTITY,
+                mesh: None,
+                material: DEFAULT_SCENE_MATERIAL,
+                pbr_override: None,
+                dynamic_body: true,
+                script: SceneProgram::default(),
+                camera: None,
+            }],
+            sun: SunSettings { tone_mapper: SceneToneMapper::Linear, exposure_ev: 2.5, ..SunSettings::default() },
+            point: PointSettings { enabled: true, intensity: 4., ..PointSettings::default() },
+            spot: SpotSettings { enabled: true, outer_angle: 42., ..SpotSettings::default() },
+        };
+        let encoded = encode_document(&document);
+        assert_eq!(decode_document(&encoded).unwrap(), document);
+        assert_eq!(decode_document(&encoded.replace('\n', "\r\n")).unwrap(), document);
+        assert!(decode_objects(
+            "GVSC8\n00000000-0000-0000-0000-000000000001\t-\t0 0 0 1 1 1 0 0 0 1\tLegacy\t-\t0.22 0.48 0.63 0\n"
+        )
+        .is_ok());
+        assert_eq!(
+            decode_document(
+                "GVSC9\nSUN -65 22.5 2.25\n00000000-0000-0000-0000-000000000001\t-\t0 0 0 1 1 1 0 0 0 1\tLegacy\t-\t0.22 0.48 0.63 0\n"
+            )
+            .unwrap()
+            .sun,
+            SunSettings { azimuth: -65., elevation: 22.5, intensity: 2.25, ..SunSettings::default() }
+        );
+        assert!(decode_document(&encoded.replace("POINT 1 ", "POINT 2 ")).is_err());
+        assert!(decode_document(&encoded.replace("GVSC18", "GVSC99")).is_err());
+        assert!(decode_document(&"x".repeat(MAX_SCENE_DOCUMENT_BYTES + 1)).is_err());
+    }
+
+    #[test]
+    fn scene_hierarchy_validation_rejects_missing_parents_cycles_and_invalid_transforms() {
+        let make_object = |id, parent| SceneObject {
+            id: Uuid::from_u128(id),
+            parent,
+            name: format!("Object {id}"),
+            position: Vec3::ZERO,
+            size: Vec3::ONE,
+            rotation: Quat::IDENTITY,
+            mesh: None,
+            material: DEFAULT_SCENE_MATERIAL,
+            pbr_override: None,
+            dynamic_body: true,
+            script: SceneProgram::default(),
+            camera: None,
+        };
+        let parent_id = Uuid::from_u128(1);
+        let child_id = Uuid::from_u128(2);
+        let valid = vec![make_object(1, None), make_object(2, Some(parent_id))];
+        assert!(validate_hierarchy(&valid));
+
+        let missing = vec![make_object(2, Some(Uuid::from_u128(3)))];
+        assert!(!validate_hierarchy(&missing));
+        let cycle = vec![make_object(1, Some(child_id)), make_object(2, Some(parent_id))];
+        assert!(!validate_hierarchy(&cycle));
+        let duplicate = vec![make_object(1, None), make_object(1, None)];
+        assert!(!validate_hierarchy(&duplicate));
+        let mut invalid_transform = valid;
+        invalid_transform[1].size.x = f32::NAN;
+        assert!(!validate_hierarchy(&invalid_transform));
     }
 }
