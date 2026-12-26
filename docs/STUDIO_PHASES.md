@@ -59,6 +59,7 @@ In **Visual scripting**, connect **On contact** to a typed action. The default b
 
 ## Implemented
 
+- Authored scene object, camera and visual program types, plus script program encoding, are defined in `gv-core` and used by Studio. The outer scene file encoding and decoding still live in the editor.
 - Studio shell, scene outliner and numeric transform inspector.
 - Scene save/load through GVSC21 with persistent object IDs, lighting and exposure settings, mesh material overrides, rigid-body roles, conditional visual scripts and a follow camera. Older scene versions remain readable.
 - Play/Stop with native Jolt boxes and static mesh colliders.

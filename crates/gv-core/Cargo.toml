@@ -8,5 +8,6 @@ rust-version.workspace = true
 [dependencies]
 gv-ecs = { path = "../gv-ecs" }
 glam.workspace = true
+uuid.workspace = true
 thiserror.workspace = true
 

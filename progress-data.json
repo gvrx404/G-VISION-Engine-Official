@@ -44,9 +44,10 @@
           "id": "migration",
           "name": "Upgrade and back up an older project through Studio with rollback on failure",
           "status": "partial",
-          "verification": "legacy_and_invalid_scenes; scene_lights_round_trip_and_legacy_default; conditional_script_scene_round_trips_and_legacy_script_version_stays_readable; saving_a_legacy_scene_creates_one_synced_pre_migration_backup; legacy_project_descriptor_migrates_only_after_scene_validation_and_keeps_backup; invalid_legacy_project_is_not_migrated_and_conflicting_backup_blocks_upgrade; project_open_uses_the_descriptor_selected_startup_scene; fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes. GVPJ1 project descriptors upgrade to GVPJ2 after startup-scene validation, preserve the original descriptor, and reject unsafe startup paths. Scene-format migration and full export packaging remain.",
+          "verification": "legacy_and_invalid_scenes; scene_lights_round_trip_and_legacy_default; conditional_script_scene_round_trips_and_legacy_script_version_stays_readable; saving_a_legacy_scene_creates_one_synced_pre_migration_backup; current_object_records_roundtrip_shared_scene_data; legacy_project_descriptor_migrates_only_after_scene_validation_and_keeps_backup; invalid_legacy_project_is_not_migrated_and_conflicting_backup_blocks_upgrade; project_open_uses_the_descriptor_selected_startup_scene; fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes. Studio retains outer scene and lighting document validation while GVSC object record encoding and decoding is shared in gv-core. GVPJ1 descriptors upgrade to GVPJ2 after startup-scene validation, preserve the original descriptor and reject unsafe startup paths. Scene-format migration and full export packaging remain.",
           "paths": [
             "apps/editor/src/bin/gv-studio.rs",
+            "crates/gv-core/src/scene.rs",
             "apps/editor/src/studio_project.rs",
             "docs/STUDIO_PHASES.md"
           ]
@@ -86,7 +87,7 @@
             "crates/gv-core/src/visual_script.rs",
             "crates/gv-core/src/visual_script/graph.rs",
             "apps/editor/src/studio_script.rs",
-            "apps/editor/src/studio_script/codec.rs",
+            "crates/gv-core/src/visual_script/codec.rs",
             "apps/editor/src/studio_script/graph_ui.rs",
             "apps/editor/src/bin/gv-studio.rs"
           ]
@@ -342,7 +343,7 @@
       ]
     }
   ],
-  "branch": "main",
+  "branch": "dev/shared-scene-runtime",
   "dirty": false,
-  "head": "1a85c72"
+  "head": "177f5b2d"
 }

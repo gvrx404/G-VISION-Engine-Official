@@ -1,71 +1,15 @@
 use super::Object;
 use eframe::egui::{self, Color32, ComboBox, Context, DragValue, Ui};
 use glam::Vec3;
+pub use gv_core::scene::SceneProgram as Program;
 use gv_core::visual_script::graph::{DispatchCursor, Graph, Instance, Op, Step};
 use gv_core::visual_script::{Action, Condition, Effect, Event, Link, Script, MAX_ACTIONS};
 use std::time::Duration;
 
-#[path = "studio_script/codec.rs"]
-mod codec;
 #[path = "studio_script/graph_ui.rs"]
 mod graph_ui;
-pub use codec::{decode, encode};
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Program {
-    Links(Script),
-    Graph(Graph),
-}
-
-impl Default for Program {
-    fn default() -> Self {
-        Self::Links(Script::default())
-    }
-}
-
-impl Program {
-    pub fn links(&self) -> &[Link] {
-        match self {
-            Self::Links(script) => script.links(),
-            Self::Graph(_) => &[],
-        }
-    }
-
-    pub fn len(&self) -> usize {
-        match self {
-            Self::Links(script) => script.links().len(),
-            Self::Graph(graph) => graph.nodes().len(),
-        }
-    }
-
-    pub fn history_bytes(&self) -> usize {
-        match self {
-            Self::Links(script) => std::mem::size_of_val(script.links()),
-            Self::Graph(graph) => std::mem::size_of_val(graph.nodes()) + std::mem::size_of_val(graph.defaults()),
-        }
-    }
-
-    fn uses_contact(&self) -> bool {
-        match self {
-            Self::Links(s) => s.links().iter().any(|l| l.event == Event::Contact),
-            Self::Graph(g) => g.nodes().iter().any(|n| n.event == Event::Contact),
-        }
-    }
-
-    fn uses_impulse(&self) -> bool {
-        match self {
-            Self::Links(s) => s.links().iter().any(|l| matches!(l.action, Action::Impulse(_))),
-            Self::Graph(g) => g.nodes().iter().any(|n| matches!(n.op, Op::Act { action: Action::Impulse(_), .. })),
-        }
-    }
-
-    fn graph(&self) -> Graph {
-        match self {
-            Self::Links(script) => Graph::from_script(script),
-            Self::Graph(graph) => graph.clone(),
-        }
-    }
-}
+#[cfg(test)]
+pub use gv_core::visual_script::codec::{decode, encode};
 
 struct Target {
     state: Instance,
@@ -127,7 +71,7 @@ impl Playback {
             if cfg!(feature = "native") && object.script.uses_contact() {
                 return Err(format!("{} · {CONTACT_HINT}", object.name));
             }
-            if object.script.len() > 0 {
+            if !object.script.is_empty() {
                 playback.targets.push(Target {
                     index,
                     hits: [0; MAX_ACTIONS],
