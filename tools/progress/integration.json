@@ -89,7 +89,13 @@
         {
           "id": "debug",
           "name": "Pause at a selected node, inspect values and resume without losing state",
-          "status": "planned"
+          "status": "partial",
+          "verification": "dispatch_cursor_pauses_before_a_node_and_resumes_with_branch_and_variable_state; gv-core visual_script::graph tests. Core can retain and step one event node at a time with event timing, branch successor, emission and variables intact. Studio breakpoints, paused event delivery and integrated resume/step controls remain.",
+          "paths": [
+            "crates/gv-core/src/visual_script/graph.rs",
+            "apps/editor/src/studio_script.rs",
+            "apps/editor/src/studio_script/graph_ui.rs"
+          ]
         }
       ]
     },
