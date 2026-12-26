@@ -552,6 +552,7 @@ pub(super) fn show(ui: &mut Ui, object: &mut Object, playing: bool, trace: Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::{PointerButton, RawInput};
 
     fn draft(nodes: Vec<Node>) -> Draft {
         Draft {
@@ -562,6 +563,35 @@ mod tests {
             pending_connection: None,
             connection_error: None,
             drag_origin: None,
+        }
+    }
+
+    fn canvas_frame(ctx: &egui::Context, draft: &mut Draft, events: Vec<egui::Event>) -> Pos2 {
+        let mut origin = Pos2::ZERO;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800., 600.))),
+            events,
+            ..Default::default()
+        };
+        ctx.run_pass(input, |ctx| {
+            egui::Window::new("Graph canvas test").fixed_pos(Pos2::ZERO).show(ctx, |ui| {
+                origin = ui.cursor().min;
+                draw_canvas(ui, draft);
+            });
+        })
+        .drop_without_applying_deltas();
+        origin
+    }
+
+    fn click_canvas(ctx: &egui::Context, draft: &mut Draft, pos: Pos2) {
+        for pressed in [true, false] {
+            let event = egui::Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            canvas_frame(ctx, draft, vec![egui::Event::PointerMoved(pos), event]);
         }
     }
 
@@ -617,5 +647,57 @@ mod tests {
         assert_eq!(output_target(draft.nodes[0], Port::Next), Some(1));
         assert!(Graph::compile(&[], &draft.nodes).is_ok());
         assert!(Graph::compile(&[], &[]).is_ok());
+    }
+
+    #[test]
+    fn canvas_pointer_input_connects_pins_and_moves_a_node() {
+        let mut draft = draft(vec![
+            Node {
+                event: Event::Start,
+                op: Op::Act { condition: Condition::Always, action: Action::Emission(0.5), next: None },
+            },
+            Node {
+                event: Event::Start,
+                op: Op::Act { condition: Condition::Always, action: Action::Emission(0.2), next: None },
+            },
+        ]);
+        let ctx = egui::Context::default();
+        let origin = canvas_frame(&ctx, &mut draft, vec![]);
+        canvas_frame(&ctx, &mut draft, vec![]);
+
+        let output = origin + draft.positions[0].to_vec2() + Vec2::new(190., 29.);
+        let input = origin + draft.positions[1].to_vec2() + Vec2::new(0., 35.);
+        click_canvas(&ctx, &mut draft, output);
+        click_canvas(&ctx, &mut draft, input);
+        assert_eq!(output_target(draft.nodes[0], Port::Next), Some(1));
+        assert!(draft.connection_error.is_none());
+
+        let start = origin + draft.positions[1].to_vec2() + Vec2::new(80., 12.);
+        let end = start + Vec2::new(65., 34.);
+        canvas_frame(
+            &ctx,
+            &mut draft,
+            vec![
+                egui::Event::PointerMoved(start),
+                egui::Event::PointerButton {
+                    pos: start,
+                    button: PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        canvas_frame(&ctx, &mut draft, vec![egui::Event::PointerMoved(end)]);
+        canvas_frame(
+            &ctx,
+            &mut draft,
+            vec![egui::Event::PointerButton {
+                pos: end,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(draft.positions[1].distance(Pos2::new(238., 18.)) > 50.);
     }
 }
