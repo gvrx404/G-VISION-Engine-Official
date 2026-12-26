@@ -39,9 +39,10 @@
           "id": "migration",
           "name": "Upgrade and back up an older project through Studio with rollback on failure",
           "status": "partial",
-          "verification": "legacy_and_invalid_scenes; scene_lights_round_trip_and_legacy_default; conditional_script_scene_round_trips_and_legacy_script_version_stays_readable; saving_a_legacy_scene_creates_one_synced_pre_migration_backup. Supported GVSC versions load and save in the current format with a synced pre-migration backup and atomic replacement. Project descriptor migrations and backup restore UI remain.",
+          "verification": "legacy_and_invalid_scenes; scene_lights_round_trip_and_legacy_default; conditional_script_scene_round_trips_and_legacy_script_version_stays_readable; saving_a_legacy_scene_creates_one_synced_pre_migration_backup; current_object_records_roundtrip_shared_scene_data. Studio retains outer scene and lighting document validation while GVSC object record encoding and decoding is shared in gv-core. Supported GVSC versions load and save with a synced pre-migration backup and atomic replacement. Project descriptor migration and backup restore UI remain.",
           "paths": [
             "apps/editor/src/bin/gv-studio.rs",
+            "crates/gv-core/src/scene.rs",
             "apps/editor/src/studio_project.rs",
             "docs/STUDIO_PHASES.md"
           ]
