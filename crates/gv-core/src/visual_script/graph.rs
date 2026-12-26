@@ -6,6 +6,7 @@
 //! Compile once, then start an independent instance for each Play session.
 
 use super::{Action, Condition, Effect, Event, Link, Script, MAX_ACTIONS};
+use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
 
@@ -165,10 +166,10 @@ impl Node {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Graph {
-    defaults: Box<[Value]>,
-    nodes: Box<[Node]>,
+    defaults: Arc<[Value]>,
+    nodes: Arc<[Node]>,
 }
 
 impl Graph {
@@ -216,23 +217,56 @@ impl Graph {
                 Node { event: link.event, op: Op::Act { condition: link.condition, action: link.action, next } }
             })
             .collect();
-        Self { defaults: Box::default(), nodes }
+        Self { defaults: Arc::default(), nodes }
     }
 
-    pub fn start(&self) -> Instance<'_> {
+    pub fn defaults(&self) -> &[Value] {
+        &self.defaults
+    }
+
+    pub fn nodes(&self) -> &[Node] {
+        &self.nodes
+    }
+
+    /// Share the immutable program so the play session can outlive its source object.
+    pub fn start(&self) -> Instance {
         let mut values = [Value::Bool(false); MAX_VARIABLES];
         values[..self.defaults.len()].copy_from_slice(&self.defaults);
-        Instance { graph: self, values }
+        Instance { graph: self.clone(), values }
     }
 }
 
 /// Per-object state. Discard on Stop. Dispatch performs no heap allocations.
-pub struct Instance<'a> {
-    graph: &'a Graph,
+pub struct Instance {
+    graph: Graph,
     values: [Value; MAX_VARIABLES],
 }
 
-impl Instance<'_> {
+/// In-progress event dispatch. Keep this value to pause and resume at a node.
+#[derive(Debug, PartialEq)]
+pub struct DispatchCursor {
+    event: Event,
+    elapsed: Duration,
+    emission: f32,
+    next_node: Option<usize>,
+}
+
+impl DispatchCursor {
+    /// Authored node that will execute on the next call to `Instance::step`.
+    pub fn next_node(&self) -> Option<usize> {
+        self.next_node
+    }
+}
+
+/// An executed operation. An action with a false guard produces no step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Step {
+    Set,
+    Branch(bool),
+    Effect(Effect),
+}
+
+impl Instance {
     pub fn variables(&self) -> &[Value] {
         &self.values[..self.graph.defaults.len()]
     }
@@ -243,40 +277,85 @@ impl Instance<'_> {
         &mut self,
         event: Event,
         elapsed: Duration,
-        mut emission: f32,
+        emission: f32,
         mut emit: impl FnMut(usize, Effect),
     ) -> Result<(), InvalidEmission> {
+        self.dispatch_while(event, elapsed, emission, |index, step| {
+            if let Step::Effect(effect) = step {
+                emit(index, effect);
+            }
+            true
+        })
+        .map(|_| ())
+    }
+
+    /// Observe assignments, branch choices and applied effects in execution order.
+    /// Returning false from the visitor interrupts the dispatch immediately and
+    /// returns Ok(false). Earlier operations remain committed.
+    pub fn dispatch_while(
+        &mut self,
+        event: Event,
+        elapsed: Duration,
+        emission: f32,
+        mut visit: impl FnMut(usize, Step) -> bool,
+    ) -> Result<bool, InvalidEmission> {
+        let mut cursor = self.begin_dispatch(event, elapsed, emission)?;
+        while let Some((index, step)) = self.step(&mut cursor)? {
+            if !visit(index, step) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Begin an event at its first authored node. The cursor owns event-local
+    /// timing and emission state and can be retained while execution is paused.
+    pub fn begin_dispatch(
+        &self,
+        event: Event,
+        elapsed: Duration,
+        emission: f32,
+    ) -> Result<DispatchCursor, InvalidEmission> {
         if !emission.is_finite() {
             return Err(InvalidEmission);
         }
-        let nodes = &self.graph.nodes;
-        let mut cursor = nodes.iter().position(|n| n.event == event);
-        while let Some(index) = cursor {
-            cursor = match nodes[index].op {
+        Ok(DispatchCursor {
+            event,
+            elapsed,
+            emission,
+            next_node: self.graph.nodes.iter().position(|n| n.event == event),
+        })
+    }
+
+    /// Execute one effective node, retaining the selected successor and event
+    /// state in `cursor`. False action guards are skipped internally.
+    pub fn step(&mut self, cursor: &mut DispatchCursor) -> Result<Option<(usize, Step)>, InvalidEmission> {
+        loop {
+            let Some(index) = cursor.next_node else { return Ok(None) };
+            let node = self.graph.nodes[index];
+            match node.op {
                 Op::Set { slot, value, next } => {
-                    self.values[slot] = value.read(&self.values, emission);
-                    next
+                    self.values[slot] = value.read(&self.values, cursor.emission);
+                    cursor.next_node = next;
+                    return Ok(Some((index, Step::Set)));
                 }
                 Op::Branch { left, compare, right, yes, no } => {
-                    if compare.test(left.read(&self.values, emission), right.read(&self.values, emission)) {
-                        yes
-                    } else {
-                        no
-                    }
+                    let taken = compare
+                        .test(left.read(&self.values, cursor.emission), right.read(&self.values, cursor.emission));
+                    cursor.next_node = if taken { yes } else { no };
+                    return Ok(Some((index, Step::Branch(taken))));
                 }
                 Op::Act { condition, action, next } => {
-                    let link = Link { event, condition, action };
-                    if let Some(effect) = link.effect(event, elapsed, emission) {
-                        if let Effect::Emission(value) = effect {
-                            emission = value;
-                        }
-                        emit(index, effect);
+                    cursor.next_node = next;
+                    let link = Link { event: cursor.event, condition, action };
+                    let Some(effect) = link.effect(cursor.event, cursor.elapsed, cursor.emission) else { continue };
+                    if let Effect::Emission(value) = effect {
+                        cursor.emission = value;
                     }
-                    next
+                    return Ok(Some((index, Step::Effect(effect))));
                 }
-            };
+            }
         }
-        Ok(())
     }
 }
 

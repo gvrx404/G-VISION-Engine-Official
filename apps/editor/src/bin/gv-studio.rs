@@ -451,7 +451,7 @@ struct Object {
     material: [f32; 4],
     pbr_override: Option<[f32; 2]>,
     dynamic_body: bool,
-    script: gv_core::visual_script::Script,
+    script: studio_script::Program,
     camera: Option<PlayCamera>,
 }
 
@@ -502,7 +502,7 @@ const HISTORY_MAX_BYTES: usize = 64 * 1024 * 1024;
 fn history_bytes(scene: &Vec<Object>) -> usize {
     scene.iter().fold(scene.capacity().saturating_mul(std::mem::size_of::<Object>()), |bytes, object| {
         bytes
-            .saturating_add(std::mem::size_of_val(object.script.links()))
+            .saturating_add(object.script.history_bytes())
             .saturating_add(object.name.capacity())
             .saturating_add(object.mesh.as_ref().map_or(0, String::capacity))
     })
@@ -838,8 +838,9 @@ impl Studio {
     }
 
     fn advance_play(&mut self, dt: f32) {
-        if self.playing && (!self.paused || self.step_requested) {
-            let delta = if self.step_requested {
+        let node_step_requested = self.scripts.take_node_step_request();
+        if self.playing && (!self.paused || self.step_requested || node_step_requested) {
+            let delta = if self.step_requested || node_step_requested {
                 self.clock.state().fixed_delta
             } else {
                 std::time::Duration::from_secs_f32(dt)
@@ -849,10 +850,24 @@ impl Studio {
             #[cfg(feature = "native")]
             if let Some((physics, bodies)) = &mut self.physics {
                 for _ in 0..frame.fixed_steps {
-                    if !self.scripts.tick(&mut self.objects, frame.fixed_delta, |_, _| false) || !physics.step(128) {
-                        self.paused = true;
-                        self.status = "Script or physics step failed. Stop to restore the authored scene.".into();
-                        break;
+                    match self.scripts.tick_debug(&mut self.objects, frame.fixed_delta, |_, _| false) {
+                        studio_script::TickResult::PausedAt { object, node } => {
+                            self.paused = true;
+                            self.status =
+                                format!("Paused at script node #{node} on object {}", self.objects[object].name);
+                            break;
+                        }
+                        studio_script::TickResult::Failed => {
+                            self.paused = true;
+                            self.status = "Script or physics step failed. Stop to restore the authored scene.".into();
+                            break;
+                        }
+                        studio_script::TickResult::Complete if physics.step(128) => {}
+                        studio_script::TickResult::Complete => {
+                            self.paused = true;
+                            self.status = "Script or physics step failed. Stop to restore the authored scene.".into();
+                            break;
+                        }
                     }
                 }
                 self.pose_positions.clear();
@@ -880,17 +895,32 @@ impl Studio {
             #[cfg(not(feature = "native"))]
             if let Some(physics) = &mut self.box_physics {
                 for _ in 0..frame.fixed_steps {
-                    if !self
-                        .scripts
-                        .tick(&mut self.objects, frame.fixed_delta, |index, value| physics.apply_impulse(index, value))
-                        || !physics.step(frame.fixed_delta.as_secs_f32())
-                        || !physics.contact_pairs(&mut self.contact_pairs)
-                        || !self.scripts.queue_contacts(&self.contact_pairs)
-                    {
-                        self.paused = true;
-                        self.status =
-                            "Script, physics, or contact processing failed. Stop to restore the authored scene.".into();
-                        break;
+                    match self.scripts.tick_debug(&mut self.objects, frame.fixed_delta, |index, value| {
+                        physics.apply_impulse(index, value)
+                    }) {
+                        studio_script::TickResult::PausedAt { object, node } => {
+                            self.paused = true;
+                            self.status =
+                                format!("Paused at script node #{node} on object {}", self.objects[object].name);
+                            break;
+                        }
+                        studio_script::TickResult::Failed => {
+                            self.paused = true;
+                            self.status =
+                                "Script, physics, or contact processing failed. Stop to restore the authored scene."
+                                    .into();
+                            break;
+                        }
+                        studio_script::TickResult::Complete => {
+                            if !physics.step(frame.fixed_delta.as_secs_f32())
+                                || !physics.contact_pairs(&mut self.contact_pairs)
+                                || !self.scripts.queue_contacts(&self.contact_pairs)
+                            {
+                                self.paused = true;
+                                self.status = "Script, physics, or contact processing failed. Stop to restore the authored scene.".into();
+                                break;
+                            }
+                        }
                     }
                 }
                 if let Some(transforms) = world_transforms(&self.objects) {
@@ -1856,11 +1886,14 @@ fn encode_scene(objects: &[Object]) -> String {
 
 fn encode_scene_document(objects: &[Object], sun: SunSettings, point: PointSettings, spot: SpotSettings) -> String {
     use std::fmt::Write as _;
-    let scripted = objects.iter().any(|object| object.camera.is_some() || !object.script.links().is_empty());
+    let graphs = objects.iter().any(|object| matches!(object.script, studio_script::Program::Graph(_)));
+    let scripted = graphs || objects.iter().any(|object| object.camera.is_some() || !object.script.links().is_empty());
     let conditional = objects.iter().any(|object| {
         object.script.links().iter().any(|link| !matches!(link.condition, gv_core::visual_script::Condition::Always))
     });
-    let version = if conditional {
+    let version = if graphs {
+        "GVSC21"
+    } else if conditional {
         "GVSC20"
     } else if scripted {
         "GVSC19"
@@ -2087,7 +2120,9 @@ fn load_scene_at(path: &std::path::Path) -> std::io::Result<SceneDocument> {
 fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
     let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     let (version, objects, has_point, has_spot) = if let Some(objects) = data
-        .strip_prefix("GVSC20\n")
+        .strip_prefix("GVSC21\n")
+        .or_else(|| data.strip_prefix("GVSC21\r\n"))
+        .or_else(|| data.strip_prefix("GVSC20\n"))
         .or_else(|| data.strip_prefix("GVSC20\r\n"))
         .or_else(|| data.strip_prefix("GVSC19\n"))
         .or_else(|| data.strip_prefix("GVSC19\r\n"))
@@ -2107,7 +2142,9 @@ fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
         .or_else(|| data.strip_prefix("GVSC12\r\n"))
     {
         (
-            if data.starts_with("GVSC20") {
+            if data.starts_with("GVSC21") {
+                "GVSC21"
+            } else if data.starts_with("GVSC20") {
                 "GVSC20"
             } else if data.starts_with("GVSC19") {
                 "GVSC19"
@@ -2136,7 +2173,7 @@ fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
     };
     let (settings, objects) = objects.split_once('\n').ok_or_else(invalid)?;
     let expected = match data.lines().next() {
-        Some("GVSC20" | "GVSC19" | "GVSC18" | "GVSC17") => 9,
+        Some("GVSC21" | "GVSC20" | "GVSC19" | "GVSC18" | "GVSC17") => 9,
         Some("GVSC16") => 8,
         Some("GVSC15") => 7,
         Some("GVSC14") => 6,
@@ -2283,7 +2320,8 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
     let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     let mut lines = data.lines();
     let version = lines.next();
-    let scripted = matches!(version, Some("GVSC19" | "GVSC20"));
+    let graphs = version == Some("GVSC21");
+    let scripted = graphs || matches!(version, Some("GVSC19" | "GVSC20"));
     let version = if scripted { Some("GVSC18") } else { version };
     if !matches!(
         version,
@@ -2304,7 +2342,11 @@ fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
             let (line, camera) = line.rsplit_once('\t').ok_or_else(invalid)?;
             let camera = if camera == "-" { None } else { Some(PlayCamera::decode(camera).ok_or_else(invalid)?) };
             let (line, script) = line.rsplit_once('\t').ok_or_else(invalid)?;
-            (line, studio_script::decode(script).ok_or_else(invalid)?, camera)
+            let script = studio_script::decode(script).ok_or_else(invalid)?;
+            if !graphs && matches!(script, studio_script::Program::Graph(_)) {
+                return Err(invalid());
+            }
+            (line, script, camera)
         } else {
             (line, Default::default(), None)
         };
@@ -2958,10 +3000,16 @@ impl eframe::App for Studio {
                     self.toggle_play();
                 }
                 if ui.add_enabled(self.playing, Button::new(if self.paused { "Resume" } else { "Pause" })).clicked() {
+                    if self.paused && self.scripts.paused_at().is_some() {
+                        self.scripts.continue_from_breakpoint();
+                    }
                     self.paused = !self.paused;
                     self.status = if self.paused { "Simulation paused" } else { "Simulation resumed" }.into();
                 }
                 if ui.add_enabled(self.playing && self.paused, Button::new("Step")).clicked() {
+                    if self.scripts.paused_at().is_some() {
+                        self.scripts.continue_from_breakpoint();
+                    }
                     self.step_requested = true;
                 }
                 let save_shortcut = !self.playing
@@ -3421,7 +3469,7 @@ impl eframe::App for Studio {
                         }
                     });
                 });
-                let count = self.objects[self.selected].script.links().len();
+                let count = self.objects[self.selected].script.len();
                 if ui.button(format!("Visual scripting ({count})")).clicked() {
                     self.script_open = true;
                 }
@@ -4396,7 +4444,7 @@ impl eframe::App for Studio {
                 &ctx,
                 &mut self.script_open,
                 &mut self.objects[self.selected],
-                self.playing.then_some((&self.scripts, self.selected)),
+                self.playing.then_some((&mut self.scripts, self.selected)),
             );
         }
         if paste_to_selection {
@@ -4770,6 +4818,66 @@ mod tests {
             assert_eq!(studio.objects, authored);
             assert_eq!(studio.selected, selected);
         }
+    }
+
+    #[cfg(not(feature = "native"))]
+    #[test]
+    fn script_breakpoint_and_node_step_hold_physics_until_fixed_tick_resumes() {
+        use gv_core::visual_script::graph::{Comparison, Graph, Input, Node, Op, Value};
+        use gv_core::visual_script::{Action, Condition, Event as ScriptEvent};
+
+        let mut studio = initial_studio();
+        studio.objects = starter_scene_objects();
+        studio.objects[1].script = studio_script::Program::Graph(
+            Graph::compile(
+                &[Value::Bool(false)],
+                &[
+                    Node {
+                        event: ScriptEvent::Start,
+                        op: Op::Set { slot: 0, value: Input::Literal(Value::Bool(true)), next: Some(1) },
+                    },
+                    Node {
+                        event: ScriptEvent::Start,
+                        op: Op::Branch {
+                            left: Input::Variable(0),
+                            compare: Comparison::Equal,
+                            right: Input::Literal(Value::Bool(true)),
+                            yes: Some(2),
+                            no: None,
+                        },
+                    },
+                    Node {
+                        event: ScriptEvent::Start,
+                        op: Op::Act { condition: Condition::Always, action: Action::Emission(0.75), next: None },
+                    },
+                ],
+            )
+            .unwrap(),
+        );
+        studio.saved_scene = Some(studio.scene_document());
+        let initial_y = studio.objects[1].position.y;
+
+        studio.toggle_play();
+        assert!(studio.playing);
+        studio.scripts.set_breakpoint(1, 1, true);
+        studio.advance_play(1. / 128.);
+        assert_eq!(studio.scripts.paused_at(), Some((1, 1)));
+        assert_eq!(studio.objects[1].position.y, initial_y);
+        assert_eq!(studio.objects[1].material[3], DEFAULT_MATERIAL[3]);
+
+        studio.scripts.step_one_node();
+        studio.advance_play(0.);
+        assert_eq!(studio.scripts.paused_at(), Some((1, 2)));
+        assert_eq!(studio.scripts.node_hits(1, 1), Some(1));
+        assert_eq!(studio.objects[1].position.y, initial_y);
+        assert_eq!(studio.objects[1].material[3], DEFAULT_MATERIAL[3]);
+
+        studio.scripts.continue_from_breakpoint();
+        studio.paused = false;
+        studio.advance_play(1. / 128.);
+        assert_eq!(studio.objects[1].material[3], 0.75);
+        assert!(studio.objects[1].position.y < initial_y);
+        studio.toggle_play();
     }
 
     #[cfg(not(feature = "native"))]

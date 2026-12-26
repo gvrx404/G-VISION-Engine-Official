@@ -11,7 +11,7 @@ fn emit(event: Event, value: f32, next: Option<usize>) -> Node {
     node(event, Op::Act { condition: Condition::Always, action: Action::Emission(value), next })
 }
 
-fn run(instance: &mut Instance<'_>, event: Event, emission: f32) -> Vec<(usize, Effect)> {
+fn run(instance: &mut Instance, event: Event, emission: f32) -> Vec<(usize, Effect)> {
     let mut output = Vec::new();
     instance.dispatch(event, Duration::ZERO, emission, |i, effect| output.push((i, effect))).unwrap();
     output
@@ -179,4 +179,91 @@ fn legacy_adapter_matches_ordered_effects_and_indices() {
             }
         }
     }
+}
+
+#[test]
+fn trace_stops_at_failed_effect_and_never_runs_later_assignments() {
+    let mut state = Graph::compile(
+        &[Bool(false)],
+        &[
+            node(
+                Start,
+                Op::Branch {
+                    left: Variable(0),
+                    compare: Comparison::Equal,
+                    right: Literal(Bool(true)),
+                    yes: None,
+                    no: Some(1),
+                },
+            ),
+            emit(Start, 1., Some(2)),
+            node(Start, Op::Set { slot: 0, value: Literal(Bool(true)), next: None }),
+        ],
+    )
+    .unwrap()
+    .start();
+    let mut trace = Vec::new();
+    let result = state.dispatch_while(Start, Duration::ZERO, 0., |i, step| {
+        trace.push((i, step));
+        i != 1
+    });
+    assert_eq!(result, Ok(false));
+    assert_eq!(trace, [(0, Step::Branch(false)), (1, Step::Effect(Effect::Emission(1.)))]);
+    assert_eq!(state.variables(), &[Bool(false)]);
+}
+
+#[test]
+fn dispatch_cursor_pauses_before_a_node_and_resumes_with_branch_and_variable_state() {
+    let graph = Graph::compile(
+        &[Bool(false)],
+        &[
+            node(Start, Op::Set { slot: 0, value: Literal(Bool(true)), next: Some(1) }),
+            node(
+                Start,
+                Op::Branch {
+                    left: Variable(0),
+                    compare: Comparison::Equal,
+                    right: Literal(Bool(true)),
+                    yes: Some(2),
+                    no: Some(3),
+                },
+            ),
+            emit(Start, 0.75, None),
+            emit(Start, 0.25, None),
+        ],
+    )
+    .unwrap();
+    let mut instance = graph.start();
+    let mut cursor = instance.begin_dispatch(Start, Duration::from_millis(40), 0.1).unwrap();
+    assert_eq!(cursor.next_node(), Some(0));
+    assert_eq!(instance.step(&mut cursor).unwrap(), Some((0, Step::Set)));
+    assert_eq!(instance.variables(), &[Bool(true)]);
+
+    // A debugger can stop here without consuming node 1 or resetting V0.
+    assert_eq!(cursor.next_node(), Some(1));
+    assert_eq!(instance.step(&mut cursor).unwrap(), Some((1, Step::Branch(true))));
+    assert_eq!(cursor.next_node(), Some(2));
+    assert_eq!(instance.step(&mut cursor).unwrap(), Some((2, Step::Effect(Effect::Emission(0.75)))));
+    assert_eq!(cursor.next_node(), None);
+    assert_eq!(instance.step(&mut cursor).unwrap(), None);
+}
+
+#[test]
+fn dispatch_cursor_skips_false_guards_without_losing_the_successor() {
+    let graph = Graph::compile(
+        &[Bool(false)],
+        &[
+            node(
+                Start,
+                Op::Act { condition: Condition::EmissionAbove(0.8), action: Action::Tint([1., 0., 0.]), next: Some(1) },
+            ),
+            node(Start, Op::Set { slot: 0, value: Literal(Bool(true)), next: None }),
+        ],
+    )
+    .unwrap();
+    let mut instance = graph.start();
+    let mut cursor = instance.begin_dispatch(Start, Duration::ZERO, 0.4).unwrap();
+    assert_eq!(instance.step(&mut cursor).unwrap(), Some((1, Step::Set)));
+    assert_eq!(instance.variables(), &[Bool(true)]);
+    assert_eq!(cursor.next_node(), None);
 }
