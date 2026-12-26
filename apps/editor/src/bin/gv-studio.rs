@@ -1,6 +1,8 @@
 use eframe::egui::*;
 use glam::{EulerRot, Mat4, Quat, Vec3};
-use gv_core::scene::{PlayCamera, SceneObject as Object};
+use gv_core::scene::{
+    PlayCamera, PointSettings, SceneDocument, SceneObject as Object, SceneToneMapper, SpotSettings, SunSettings,
+};
 use gv_render_wgpu::{PointLight, SpotLight, ToneMapper};
 #[path = "../camera_recording.rs"]
 mod camera_recording;
@@ -329,114 +331,33 @@ impl StudioQuality {
 
 const DEFAULT_MATERIAL: [f32; 4] = gv_core::scene::DEFAULT_SCENE_MATERIAL;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct SunSettings {
-    azimuth: f32,
-    elevation: f32,
-    intensity: f32,
-    ambient: f32,
-    shadow_bias: f32,
-    shadow_radius: u32,
-    exposure_ev: f32,
-    tone_mapper: ToneMapper,
-}
-
-impl Default for SunSettings {
-    fn default() -> Self {
-        Self {
-            azimuth: 142.6,
-            elevation: 49.4,
-            intensity: 1.,
-            ambient: 1.,
-            shadow_bias: 0.00065,
-            shadow_radius: 1,
-            exposure_ev: 0.,
-            tone_mapper: ToneMapper::Filmic,
-        }
+fn renderer_tone_mapper(mapper: SceneToneMapper) -> ToneMapper {
+    match mapper {
+        SceneToneMapper::Filmic => ToneMapper::Filmic,
+        SceneToneMapper::Reinhard => ToneMapper::Reinhard,
+        SceneToneMapper::Linear => ToneMapper::Linear,
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct PointSettings {
-    enabled: bool,
-    position: Vec3,
-    color: Vec3,
-    intensity: f32,
-    radius: f32,
+fn point_light(settings: PointSettings) -> Option<PointLight> {
+    settings.enabled.then_some(PointLight {
+        position: settings.position,
+        radiance: settings.color * settings.intensity,
+        radius: settings.radius,
+    })
 }
 
-impl Default for PointSettings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            position: Vec3::new(2., 3., 2.),
-            color: Vec3::new(1., 0.75, 0.5),
-            intensity: 8.,
-            radius: 8.,
-        }
-    }
-}
-
-impl PointSettings {
-    fn light(self) -> Option<PointLight> {
-        self.enabled.then_some(PointLight {
-            position: self.position,
-            radiance: self.color * self.intensity,
-            radius: self.radius,
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct SpotSettings {
-    enabled: bool,
-    position: Vec3,
-    azimuth: f32,
-    elevation: f32,
-    color: Vec3,
-    intensity: f32,
-    range: f32,
-    inner_angle: f32,
-    outer_angle: f32,
-}
-
-impl Default for SpotSettings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            position: Vec3::new(0., 4., 4.),
-            azimuth: -90.,
-            elevation: -45.,
-            color: Vec3::new(1., 1., 0.8),
-            intensity: 10.,
-            range: 12.,
-            inner_angle: 20.,
-            outer_angle: 35.,
-        }
-    }
-}
-
-impl SpotSettings {
-    fn light(self) -> Option<SpotLight> {
-        let azimuth = self.azimuth.to_radians();
-        let elevation = self.elevation.to_radians();
-        self.enabled.then_some(SpotLight {
-            position: self.position,
-            direction: Vec3::new(elevation.cos() * azimuth.cos(), elevation.sin(), elevation.cos() * azimuth.sin()),
-            radiance: self.color * self.intensity,
-            range: self.range,
-            inner_angle: self.inner_angle.to_radians(),
-            outer_angle: self.outer_angle.to_radians(),
-        })
-    }
-}
-
-#[derive(Clone)]
-struct SceneDocument {
-    objects: Vec<Object>,
-    sun: SunSettings,
-    point: PointSettings,
-    spot: SpotSettings,
+fn spot_light(settings: SpotSettings) -> Option<SpotLight> {
+    let azimuth = settings.azimuth.to_radians();
+    let elevation = settings.elevation.to_radians();
+    settings.enabled.then_some(SpotLight {
+        position: settings.position,
+        direction: Vec3::new(elevation.cos() * azimuth.cos(), elevation.sin(), elevation.cos() * azimuth.sin()),
+        radiance: settings.color * settings.intensity,
+        range: settings.range,
+        inner_angle: settings.inner_angle.to_radians(),
+        outer_angle: settings.outer_angle.to_radians(),
+    })
 }
 
 fn starter_scene_objects() -> Vec<Object> {
@@ -2126,9 +2047,9 @@ fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
             shadow_radius: values.get(5).copied().unwrap_or(1.) as u32,
             exposure_ev: values.get(6).copied().unwrap_or(0.),
             tone_mapper: match values.get(7).copied().unwrap_or(0.) as u32 {
-                1 => ToneMapper::Reinhard,
-                2 => ToneMapper::Linear,
-                _ => ToneMapper::Filmic,
+                1 => SceneToneMapper::Reinhard,
+                2 => SceneToneMapper::Linear,
+                _ => SceneToneMapper::Filmic,
             },
         },
         point,
@@ -3367,7 +3288,7 @@ impl eframe::App for Studio {
                 ComboBox::from_label("Tone mapping").selected_text(format!("{:?}", self.sun.tone_mapper)).show_ui(
                     ui,
                     |ui| {
-                        for mode in [ToneMapper::Filmic, ToneMapper::Reinhard, ToneMapper::Linear] {
+                        for mode in [SceneToneMapper::Filmic, SceneToneMapper::Reinhard, SceneToneMapper::Linear] {
                             ui.selectable_value(&mut self.sun.tone_mapper, mode, format!("{mode:?}"));
                         }
                     },
@@ -3972,9 +3893,9 @@ impl eframe::App for Studio {
                     shadow_bias: self.sun.shadow_bias,
                     shadow_radius: self.sun.shadow_radius,
                     exposure_ev: self.sun.exposure_ev,
-                    tone_mapper: self.sun.tone_mapper,
-                    point: self.point.light(),
-                    spot: self.spot.light(),
+                    tone_mapper: renderer_tone_mapper(self.sun.tone_mapper),
+                    point: point_light(self.point),
+                    spot: spot_light(self.spot),
                 };
                 gpu.set_render_resolution(self.render_resolution.size());
                 gpu.set_render_quality(self.render_quality.0);
@@ -5097,7 +5018,7 @@ mod tests {
             shadow_bias: 0.001,
             shadow_radius: 2,
             exposure_ev: 1.5,
-            tone_mapper: ToneMapper::Reinhard,
+            tone_mapper: SceneToneMapper::Reinhard,
         };
         let point = PointSettings { enabled: true, position: Vec3::new(1., 2., -3.), ..PointSettings::default() };
         let spot = SpotSettings { enabled: true, azimuth: 45., elevation: -30., ..SpotSettings::default() };

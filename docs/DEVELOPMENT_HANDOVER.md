@@ -1,26 +1,29 @@
 # Development handover
 
-Checkpoint: 2026-12-26 20:18 UTC
+Checkpoint: 2026-12-26 20:25 UTC
 
 ## Active release milestone
 
-Phase 5, shared runtime. Studio has shared scene object, camera, and script-program data in `gv-core`; the bounded GVSC object-record codec is shared too. Studio still owns outer scene/light document parsing, project persistence, hierarchy validation, and the Play session controller. There is no independent player or complete game export yet.
+Phase 5, shared runtime. `gv-core` now owns a shared `SceneDocument` with objects, cameras, programs, and renderer-independent lighting settings; the bounded GVSC object-record codec is shared too. Studio still owns outer scene-file encoding/validation, project persistence, hierarchy validation, and the Play session controller. There is no independent player or complete game export yet.
 
 ## Repository state
 
-- `main` is at `0c0cefd7` (`Update engine progress panel [skip ci]`).
+- `main` is at `2294aea3` (`Update engine progress panel [skip ci]`).
 - PR #5, missing project mesh repair, merged at `b273e609`.
 - PR #6, safe GVPJ1-to-GVPJ2 project descriptor migration, merged at `1a85c720`. One full macOS/Linux/Windows CI run passed; a duplicate macOS run was canceled.
-- PR #7, shared scene runtime data and object records, is open on `dev/shared-scene-runtime` at `76d9b83a` after syncing PR #6 and the latest main publication. Its refreshed hosted platform checks are running.
-- The original `Desktop/G-VISION` worktree remains untouched and has user changes/untracked scene and camera files. Continue in the isolated PR worktrees.
+- PR #7, shared scene runtime data and object records, merged at `07310591`. Main CI run `52003122999` is still in progress; Windows and macOS are running the renderer feature suites, Linux is at the same stage. Earlier CI steps passed on all three platforms.
+- Current branch: `dev/shared-runtime-next`, based on `origin/main` at `2294aea3`; SceneDocument changes are local and uncommitted.
+- The original `Desktop/G-VISION` worktree remains untouched and has user changes/untracked scene and camera files. Continue in the isolated runtime worktree.
 
 ## Verified locally on Windows
 
 - `cargo fmt --all -- --check`
 - `cargo check --locked --workspace --all-targets`
-- `cargo test --locked --workspace --all-targets`: 1,113 passed, 80 ignored, 0 failed
+- `cargo test --locked --workspace --all-targets`: 1,114 passed, 80 ignored, 0 failed with the current SceneDocument data-model change
 - `cargo clippy --locked --workspace --all-targets -- -D warnings`
-- Studio tests on the integrated PR #7 source: 94 passed, 2 GPU-only ignored
+- `cargo test --locked -p gv-core` (71 passed), Studio tests (94 passed, 2 GPU-only ignored), and project reopen (3 passed)
+- Workspace all-target check and workspace Clippy passed
+- Release Studio build and `--smoke` launch passed; smoke process exited successfully
 - `cargo test --locked -p gv-editor --test project_reopen`: 3 passed
 - Progress Python suite: 9 passed
 - Renderer `world-partition`: 90 passed, 75 GPU-dependent ignored
@@ -32,10 +35,9 @@ GPU-dependent tests were not exercised because this environment has no GPU adapt
 
 ## Next steps
 
-1. Finish syncing PR #7 with merged descriptor migration and the latest main; preserve migration, mesh-repair, and shared-scene evidence together.
-2. Rerun the integrated workspace validation and refresh PR #7 CI; merge only after its current checks pass.
-3. Continue Phase 5 by extracting the outer scene document and persistence/runtime boundary from Studio into shared runtime-facing services; retain Studio hierarchy checks at the host boundary.
-4. Add an independent Windows player and compare its scene execution with Studio before claiming export readiness.
+1. Commit and push the shared SceneDocument data-model change with updated progress evidence.
+2. Move outer scene document encoding/validation into `gv-core` while retaining Studio hierarchy checks at the host boundary; preserve legacy scene compatibility.
+3. Add an independent Windows player and compare its scene execution with Studio before claiming export readiness.
 
 ## Remaining release blockers
 

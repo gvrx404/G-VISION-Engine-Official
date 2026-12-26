@@ -117,6 +117,101 @@ impl SceneObject {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u32)]
+pub enum SceneToneMapper {
+    #[default]
+    Filmic = 0,
+    Reinhard = 1,
+    Linear = 2,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SunSettings {
+    pub azimuth: f32,
+    pub elevation: f32,
+    pub intensity: f32,
+    pub ambient: f32,
+    pub shadow_bias: f32,
+    pub shadow_radius: u32,
+    pub exposure_ev: f32,
+    pub tone_mapper: SceneToneMapper,
+}
+
+impl Default for SunSettings {
+    fn default() -> Self {
+        Self {
+            azimuth: 142.6,
+            elevation: 49.4,
+            intensity: 1.,
+            ambient: 1.,
+            shadow_bias: 0.00065,
+            shadow_radius: 1,
+            exposure_ev: 0.,
+            tone_mapper: SceneToneMapper::Filmic,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointSettings {
+    pub enabled: bool,
+    pub position: Vec3,
+    pub color: Vec3,
+    pub intensity: f32,
+    pub radius: f32,
+}
+
+impl Default for PointSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            position: Vec3::new(2., 3., 2.),
+            color: Vec3::new(1., 0.75, 0.5),
+            intensity: 8.,
+            radius: 8.,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpotSettings {
+    pub enabled: bool,
+    pub position: Vec3,
+    pub azimuth: f32,
+    pub elevation: f32,
+    pub color: Vec3,
+    pub intensity: f32,
+    pub range: f32,
+    pub inner_angle: f32,
+    pub outer_angle: f32,
+}
+
+impl Default for SpotSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            position: Vec3::new(0., 4., 4.),
+            azimuth: -90.,
+            elevation: -45.,
+            color: Vec3::new(1., 1., 0.8),
+            intensity: 10.,
+            range: 12.,
+            inner_angle: 20.,
+            outer_angle: 35.,
+        }
+    }
+}
+
+/// Complete editor-authored scene state shared with runtime hosts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneDocument {
+    pub objects: Vec<SceneObject>,
+    pub sun: SunSettings,
+    pub point: PointSettings,
+    pub spot: SpotSettings,
+}
+
 pub const DEFAULT_SCENE_MATERIAL: [f32; 4] = [0.22, 0.48, 0.63, 0.];
 
 /// Return whether a project mesh reference is a safe, supported asset filename.
@@ -443,5 +538,21 @@ mod tests {
         let encoded = encode_objects(std::slice::from_ref(&object));
         assert!(encoded.starts_with("GVSC18\n"));
         assert_eq!(decode_objects(&encoded).unwrap(), [object]);
+    }
+
+    #[test]
+    fn shared_scene_document_carries_lighting_without_renderer_types() {
+        assert_eq!(SceneToneMapper::Filmic as u32, 0);
+        assert_eq!(SceneToneMapper::Reinhard as u32, 1);
+        assert_eq!(SceneToneMapper::Linear as u32, 2);
+
+        let document = SceneDocument {
+            objects: Vec::new(),
+            sun: SunSettings::default(),
+            point: PointSettings::default(),
+            spot: SpotSettings::default(),
+        };
+        assert_eq!(document.sun.tone_mapper, SceneToneMapper::Filmic);
+        assert_eq!(document, document.clone());
     }
 }
