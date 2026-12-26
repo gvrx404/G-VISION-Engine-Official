@@ -527,7 +527,9 @@ struct Studio {
     viewport_bounds: Vec<Transform>,
     viewport_faces: Vec<(f32, usize, usize, [Pos2; 4])>,
     viewport_boxes: Vec<gv_render_wgpu::BoxInstance>,
+    #[cfg(feature = "native")]
     pose_positions: Vec<Vec3>,
+    #[cfg(feature = "native")]
     pose_rotations: Vec<Quat>,
     terrain_brush: Option<studio_terrain::TerrainBrush>,
     #[cfg(feature = "native")]
@@ -546,9 +548,10 @@ struct Studio {
     frame_all: bool,
     smoke: bool,
     script_open: bool,
+    #[cfg(feature = "native")]
     scripts: studio_script::Playback,
     #[cfg(not(feature = "native"))]
-    contact_pairs: Vec<(usize, usize)>,
+    runtime_session: Option<gv_runtime::PlaySession>,
     interact_key: Key,
     playing: bool,
     snapshot: Option<PlaySnapshot>,
@@ -559,8 +562,6 @@ struct Studio {
     #[cfg(feature = "native")]
     physics: Option<(gv_jolt::Physics, Vec<gv_jolt::RigidBody>)>,
     clock: gv_core::FixedClock,
-    #[cfg(not(feature = "native"))]
-    box_physics: Option<gv_physics::box_world::BoxWorld>,
 }
 
 impl Studio {
@@ -618,7 +619,7 @@ impl Studio {
             }
             #[cfg(not(feature = "native"))]
             {
-                self.box_physics = None;
+                self.runtime_session = None;
             }
             if let Some(snapshot) = self.snapshot.take() {
                 self.objects = snapshot.objects;
@@ -632,12 +633,16 @@ impl Studio {
                 self.pitch = snapshot.pitch;
                 self.distance = snapshot.distance;
             }
-            self.scripts = Default::default();
+            #[cfg(feature = "native")]
+            {
+                self.scripts = Default::default();
+            }
             self.playing = false;
             self.paused = false;
             self.step_requested = false;
             self.status = "Stopped play session".into();
         } else {
+            #[cfg(feature = "native")]
             let scripts = match studio_script::Playback::prepare(&self.objects) {
                 Ok(scripts) => scripts,
                 Err(message) => {
@@ -647,11 +652,22 @@ impl Studio {
             };
             #[cfg(not(feature = "native"))]
             {
-                self.box_physics = scene_box_world(&self.objects, &self.meshes);
-                if self.box_physics.is_none() {
+                let Some(world) = scene_box_world(&self.objects, &self.meshes) else {
                     self.status = "Invalid primitive physics geometry".into();
                     return;
-                }
+                };
+                self.runtime_session = match gv_runtime::PlaySession::new(
+                    &self.objects,
+                    world,
+                    std::time::Duration::from_nanos(7_812_500),
+                    8,
+                ) {
+                    Ok(session) => Some(session),
+                    Err(message) => {
+                        self.status = message;
+                        return;
+                    }
+                };
             }
             #[cfg(feature = "native")]
             {
@@ -695,7 +711,10 @@ impl Studio {
                 pitch: self.pitch,
                 distance: self.distance,
             });
-            self.scripts = scripts;
+            #[cfg(feature = "native")]
+            {
+                self.scripts = scripts;
+            }
             self.active_axis = None;
             self.marquee_start = None;
             self.playing = true;
@@ -706,7 +725,11 @@ impl Studio {
     }
 
     fn advance_play(&mut self, dt: f32) {
+        #[cfg(feature = "native")]
         let node_step_requested = self.scripts.take_node_step_request();
+        #[cfg(not(feature = "native"))]
+        let node_step_requested =
+            self.runtime_session.as_mut().is_some_and(gv_runtime::PlaySession::take_node_step_request);
         if self.playing && (!self.paused || self.step_requested || node_step_requested) {
             let delta = if self.step_requested || node_step_requested {
                 self.clock.state().fixed_delta
@@ -761,11 +784,9 @@ impl Studio {
                 }
             }
             #[cfg(not(feature = "native"))]
-            if let Some(physics) = &mut self.box_physics {
+            if let Some(session) = &mut self.runtime_session {
                 for _ in 0..frame.fixed_steps {
-                    match self.scripts.tick_debug(&mut self.objects, frame.fixed_delta, |index, value| {
-                        physics.apply_impulse(index, value)
-                    }) {
+                    match session.tick_fixed(&mut self.objects, frame.fixed_delta) {
                         studio_script::TickResult::PausedAt { object, node } => {
                             self.paused = true;
                             self.status =
@@ -779,32 +800,7 @@ impl Studio {
                                     .into();
                             break;
                         }
-                        studio_script::TickResult::Complete => {
-                            if !physics.step(frame.fixed_delta.as_secs_f32())
-                                || !physics.contact_pairs(&mut self.contact_pairs)
-                                || !self.scripts.queue_contacts(&self.contact_pairs)
-                            {
-                                self.paused = true;
-                                self.status = "Script, physics, or contact processing failed. Stop to restore the authored scene.".into();
-                                break;
-                            }
-                        }
-                    }
-                }
-                if let Some(transforms) = world_transforms(&self.objects) {
-                    let bodies = physics.bodies();
-                    self.pose_positions.clear();
-                    self.pose_rotations.clear();
-                    if bodies.len() != transforms.len() {
-                        self.status = "Physics body count does not match the scene".into();
-                    } else if self.pose_positions.try_reserve(bodies.len()).is_err()
-                        || self.pose_rotations.try_reserve(transforms.len()).is_err()
-                    {
-                        self.status = "Physics pose buffer allocation failed".into();
-                    } else {
-                        self.pose_positions.extend(bodies.iter().map(|body| body.position));
-                        self.pose_rotations.extend(transforms.iter().map(|transform| transform.rotation));
-                        set_world_poses(&mut self.objects, &self.pose_positions, &self.pose_rotations);
+                        studio_script::TickResult::Complete => {}
                     }
                 }
             }
@@ -2141,41 +2137,18 @@ fn reparent(objects: &mut [Object], child: usize, parent: Option<uuid::Uuid>) ->
     true
 }
 
+#[cfg(any(feature = "native", test))]
 fn set_world_poses(objects: &mut [Object], positions: &[Vec3], rotations: &[Quat]) {
-    let transforms = world_transforms(objects).expect("valid scene transforms");
-    let indices: std::collections::HashMap<_, _> = objects.iter().enumerate().map(|(i, o)| (o.id, i)).collect();
-    for (i, object) in objects.iter_mut().enumerate() {
-        let (parent, scale, rotation) = object
-            .parent
-            .and_then(|id| indices.get(&id))
-            .map_or((Vec3::ZERO, Vec3::ONE, Quat::IDENTITY), |&j| (positions[j], transforms[j].scale, rotations[j]));
-        object.position = (rotation.inverse() * (positions[i] - parent)) / scale;
-        object.rotation = (rotation.inverse() * rotations[i]).normalize();
-    }
+    assert!(gv_core::scene::apply_scene_world_poses(objects, positions, rotations));
 }
 
 #[cfg(not(feature = "native"))]
 fn scene_box_world(objects: &[Object], meshes: &studio_mesh::MeshLibrary) -> Option<gv_physics::box_world::BoxWorld> {
-    use gv_physics::box_world::{BoxBody, BoxWorld};
-    let transforms = world_transforms(objects)?;
-    let bodies = transforms
+    let local_half_extents = objects
         .iter()
-        .zip(objects)
-        .map(|(transform, object)| {
-            let half = meshes.bounds(object, *transform).map_or(transform.scale, |bounds| bounds.scale) * 0.5;
-            let x = (transform.rotation * Vec3::X).abs() * half.x;
-            let y = (transform.rotation * Vec3::Y).abs() * half.y;
-            let z = (transform.rotation * Vec3::Z).abs() * half.z;
-            BoxBody {
-                position: transform.position,
-                velocity: Vec3::ZERO,
-                half: x + y + z,
-                inverse_mass: f32::from(object.dynamic_body && object.mesh.is_none()),
-            }
-        })
-        .collect();
-    let floor = (!objects.iter().any(Object::is_terrain)).then_some(0.);
-    BoxWorld::new(bodies, floor)
+        .map(|object| object.mesh.as_deref().and_then(|name| meshes.local_half_extents(name)))
+        .collect::<Vec<_>>();
+    gv_runtime::box_world_for_scene(objects, &local_half_extents)
 }
 
 fn hierarchy_order(objects: &[Object]) -> Vec<(usize, usize)> {
@@ -2263,7 +2236,12 @@ impl eframe::App for Studio {
                 input.events.iter().any(|event| studio_script::is_action_press(event, self.interact_key))
             })
         {
+            #[cfg(feature = "native")]
             self.scripts.queue_space();
+            #[cfg(not(feature = "native"))]
+            if let Some(session) = &mut self.runtime_session {
+                session.queue_space();
+            }
         }
         self.advance_play(dt);
         if self.playing && !self.paused {
@@ -2428,15 +2406,21 @@ impl eframe::App for Studio {
                     self.toggle_play();
                 }
                 if ui.add_enabled(self.playing, Button::new(if self.paused { "Resume" } else { "Pause" })).clicked() {
-                    if self.paused && self.scripts.paused_at().is_some() {
-                        self.scripts.continue_from_breakpoint();
+                    #[cfg(feature = "native")]
+                    if self.paused && self.scripts.paused_at().is_some() { self.scripts.continue_from_breakpoint(); }
+                    #[cfg(not(feature = "native"))]
+                    if self.paused && self.runtime_session.as_ref().is_some_and(|session| session.paused_at().is_some()) {
+                        if let Some(session) = &mut self.runtime_session { session.continue_from_breakpoint(); }
                     }
                     self.paused = !self.paused;
                     self.status = if self.paused { "Simulation paused" } else { "Simulation resumed" }.into();
                 }
                 if ui.add_enabled(self.playing && self.paused, Button::new("Step")).clicked() {
-                    if self.scripts.paused_at().is_some() {
-                        self.scripts.continue_from_breakpoint();
+                    #[cfg(feature = "native")]
+                    if self.scripts.paused_at().is_some() { self.scripts.continue_from_breakpoint(); }
+                    #[cfg(not(feature = "native"))]
+                    if self.runtime_session.as_ref().is_some_and(|session| session.paused_at().is_some()) {
+                        if let Some(session) = &mut self.runtime_session { session.continue_from_breakpoint(); }
                     }
                     self.step_requested = true;
                 }
@@ -3872,7 +3856,11 @@ impl eframe::App for Studio {
                 &ctx,
                 &mut self.script_open,
                 &mut self.objects[self.selected],
+                #[cfg(feature = "native")]
                 self.playing.then_some((&mut self.scripts, self.selected)),
+                #[cfg(not(feature = "native"))]
+                self.playing
+                    .then_some((self.runtime_session.as_mut().expect("playing session is present"), self.selected)),
             );
         }
         if paste_to_selection {
@@ -3972,7 +3960,9 @@ fn initial_studio() -> Studio {
         viewport_bounds: Vec::new(),
         viewport_faces: Vec::new(),
         viewport_boxes: Vec::new(),
+        #[cfg(feature = "native")]
         pose_positions: Vec::new(),
+        #[cfg(feature = "native")]
         pose_rotations: Vec::new(),
         terrain_brush: None,
         #[cfg(feature = "native")]
@@ -3992,9 +3982,10 @@ fn initial_studio() -> Studio {
         frame_all: false,
         smoke: std::env::args().any(|s| s == "--smoke"),
         script_open: false,
+        #[cfg(feature = "native")]
         scripts: Default::default(),
         #[cfg(not(feature = "native"))]
-        contact_pairs: Vec::new(),
+        runtime_session: None,
         interact_key: Key::Space,
         playing: false,
         snapshot: None,
@@ -4005,8 +3996,6 @@ fn initial_studio() -> Studio {
         #[cfg(feature = "native")]
         physics: None,
         clock: gv_core::FixedClock::new(std::time::Duration::from_nanos(7_812_500), 8),
-        #[cfg(not(feature = "native"))]
-        box_physics: None,
     };
     let mut app = app;
     app.saved_scene = Some(app.scene_document());
@@ -4316,12 +4305,12 @@ mod tests {
             assert_eq!(studio.objects[1].material[..3], [0.2, 0.3, 0.4]);
             assert!(studio.objects[1].material[3] > 0.);
             assert!(studio.objects[1].position.y < authored[1].position.y);
-            studio.scripts.queue_space();
+            studio.runtime_session.as_mut().unwrap().queue_space();
             studio.advance_play(0.);
             assert_eq!(studio.objects[1].material[..3], [0.2, 0.3, 0.4]);
             studio.advance_play(3. / 128.);
             assert_eq!(studio.objects[1].material[..3], [0., 1., 0.]);
-            let vy = studio.box_physics.as_ref().unwrap().bodies()[1].velocity.y;
+            let vy = studio.runtime_session.as_ref().unwrap().physics().bodies()[1].velocity.y;
             assert!((5.0..6.0).contains(&vy), "impulse fired more or less than once");
             studio.paused = true;
             let paused = studio.objects.clone();
@@ -4335,7 +4324,7 @@ mod tests {
             assert_eq!(studio.objects, stepped);
             assert!(!studio.scene_is_dirty());
             studio.toggle_play();
-            assert!(!studio.playing && studio.snapshot.is_none() && studio.box_physics.is_none());
+            assert!(!studio.playing && studio.snapshot.is_none() && studio.runtime_session.is_none());
             assert_eq!(studio.objects, authored);
             assert_eq!(studio.selected, selected);
         }
@@ -4380,20 +4369,20 @@ mod tests {
 
         studio.toggle_play();
         assert!(studio.playing);
-        studio.scripts.set_breakpoint(1, 1, true);
+        studio.runtime_session.as_mut().unwrap().set_breakpoint(1, 1, true);
         studio.advance_play(1. / 128.);
-        assert_eq!(studio.scripts.paused_at(), Some((1, 1)));
+        assert_eq!(studio.runtime_session.as_ref().unwrap().paused_at(), Some((1, 1)));
         assert_eq!(studio.objects[1].position.y, initial_y);
         assert_eq!(studio.objects[1].material[3], DEFAULT_MATERIAL[3]);
 
-        studio.scripts.step_one_node();
+        studio.runtime_session.as_mut().unwrap().step_one_node();
         studio.advance_play(0.);
-        assert_eq!(studio.scripts.paused_at(), Some((1, 2)));
-        assert_eq!(studio.scripts.node_hits(1, 1), Some(1));
+        assert_eq!(studio.runtime_session.as_ref().unwrap().paused_at(), Some((1, 2)));
+        assert_eq!(studio.runtime_session.as_ref().unwrap().node_hits(1, 1), Some(1));
         assert_eq!(studio.objects[1].position.y, initial_y);
         assert_eq!(studio.objects[1].material[3], DEFAULT_MATERIAL[3]);
 
-        studio.scripts.continue_from_breakpoint();
+        studio.runtime_session.as_mut().unwrap().continue_from_breakpoint();
         studio.paused = false;
         studio.advance_play(1. / 128.);
         assert_eq!(studio.objects[1].material[3], 0.75);

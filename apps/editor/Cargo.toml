@@ -14,6 +14,7 @@ uuid.workspace = true
 gv-core = {path="../../crates/gv-core"}
 gv-project = {path="../../crates/gv-project"}
 gv-viewport = {path="../../crates/gv-viewport"}
+gv-runtime = {path="../../crates/gv-runtime"}
 gv-terrain = {path="../../crates/gv-terrain"}
 gv-voxel = {path="../../crates/gv-voxel"}
 gv-nav = {path="../../crates/gv-nav",optional=true}

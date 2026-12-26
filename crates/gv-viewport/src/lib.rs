@@ -62,6 +62,8 @@ pub struct SceneRenderData {
     pub mesh_vertices: Vec<MeshVertex>,
     pub mesh_indices: Vec<u32>,
     pub mesh_sections: Vec<MeshSection>,
+    /// Local half extents aligned with the source scene's objects for physics setup.
+    pub mesh_local_half_extents: Vec<Option<Vec3>>,
 }
 
 /// Resolve project-root mesh references, decode them through `gv-assets`, and assemble one
@@ -71,11 +73,13 @@ pub fn prepare_project_scene(root: &std::path::Path, document: &SceneDocument) -
         .ok_or_else(|| "Scene hierarchy or transforms are invalid".to_owned())?;
     let mut result = SceneRenderData::default();
     result.boxes.try_reserve(document.objects.len()).map_err(|error| error.to_string())?;
+    result.mesh_local_half_extents.try_reserve(document.objects.len()).map_err(|error| error.to_string())?;
     let mut mesh_cache = HashMap::new();
     mesh_cache.try_reserve(document.objects.len().min(256)).map_err(|error| error.to_string())?;
     let mut cached_mesh_bytes = 0usize;
     for (object, transform) in document.objects.iter().zip(transforms) {
         let Some(name) = object.mesh.as_deref() else {
+            result.mesh_local_half_extents.push(None);
             if object.material.iter().any(|value| !value.is_finite()) {
                 return Err(format!("{}: primitive material is non-finite", object.name));
             }
@@ -91,6 +95,7 @@ pub fn prepare_project_scene(root: &std::path::Path, document: &SceneDocument) -
             return Err(format!("{}: invalid project mesh reference {name:?}", object.name));
         }
         if let Some(mesh) = mesh_cache.get(name) {
+            result.mesh_local_half_extents.push(Some(mesh_local_half_extents(mesh)));
             append_project_mesh(&mut result, mesh, object, transform, name)?;
         } else {
             let relative = std::path::Path::new("assets/meshes").join(name);
@@ -105,6 +110,7 @@ pub fn prepare_project_scene(root: &std::path::Path, document: &SceneDocument) -
                 gv_assets::mesh_loader::load_mesh_file(&path)
                     .map_err(|error| format!("{name}: could not decode project mesh: {error}"))?
             };
+            result.mesh_local_half_extents.push(Some(mesh_local_half_extents(&mesh)));
             append_project_mesh(&mut result, &mesh, object, transform, name)?;
             let mesh_bytes = decoded_mesh_bytes(&mesh);
             if mesh_cache.len() < PROJECT_PREPARATION_MESH_CACHE_ENTRIES
@@ -116,6 +122,10 @@ pub fn prepare_project_scene(root: &std::path::Path, document: &SceneDocument) -
         }
     }
     Ok(result)
+}
+
+fn mesh_local_half_extents(mesh: &gv_assets::mesh::Mesh) -> Vec3 {
+    (mesh.bounds_max - mesh.bounds_min).max(Vec3::splat(0.0001)) * 0.5
 }
 
 fn append_project_mesh(

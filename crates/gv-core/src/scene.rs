@@ -207,6 +207,46 @@ pub fn validate_hierarchy(objects: &[SceneObject]) -> bool {
     scene_world_transforms(objects).is_some()
 }
 
+/// Apply world-space body poses to a validated scene hierarchy without partial mutation.
+pub fn apply_scene_world_poses(objects: &mut [SceneObject], positions: &[Vec3], rotations: &[Quat]) -> bool {
+    if positions.len() != objects.len()
+        || rotations.len() != objects.len()
+        || positions.iter().any(|position| !position.is_finite())
+        || rotations.iter().any(|rotation| !rotation.is_finite() || rotation.length_squared() <= 1e-12)
+    {
+        return false;
+    }
+    let Some(world) = scene_world_transforms(objects) else { return false };
+    let indices: std::collections::HashMap<_, _> =
+        objects.iter().enumerate().map(|(index, object)| (object.id, index)).collect();
+    let mut local = Vec::new();
+    if local.try_reserve_exact(objects.len()).is_err() {
+        return false;
+    }
+    for (index, object) in objects.iter().enumerate() {
+        let (parent_position, parent_rotation, parent_scale) = object
+            .parent
+            .and_then(|id| indices.get(&id).copied())
+            .map_or((Vec3::ZERO, Quat::IDENTITY, Vec3::ONE), |parent| {
+                (positions[parent], rotations[parent].normalize(), world[parent].scale)
+            });
+        if parent_scale.cmple(Vec3::ZERO).any() {
+            return false;
+        }
+        let position = (parent_rotation.inverse() * (positions[index] - parent_position)) / parent_scale;
+        let rotation = (parent_rotation.inverse() * rotations[index].normalize()).normalize();
+        if !position.is_finite() || !rotation.is_finite() {
+            return false;
+        }
+        local.push((position, rotation));
+    }
+    for (object, (position, rotation)) in objects.iter_mut().zip(local) {
+        object.position = position;
+        object.rotation = rotation;
+    }
+    true
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum SceneToneMapper {
@@ -974,5 +1014,51 @@ mod tests {
         let mut invalid_transform = valid;
         invalid_transform[1].size.x = f32::NAN;
         assert!(!validate_hierarchy(&invalid_transform));
+    }
+
+    #[test]
+    fn physics_world_poses_roundtrip_through_scaled_rotated_hierarchy_transactionally() {
+        let parent = SceneObject {
+            id: Uuid::from_u128(101),
+            parent: None,
+            name: "Parent".into(),
+            position: Vec3::new(3., -1., 2.),
+            size: Vec3::new(2., 3., 0.5),
+            rotation: Quat::from_rotation_y(0.4),
+            mesh: None,
+            material: DEFAULT_SCENE_MATERIAL,
+            pbr_override: None,
+            dynamic_body: false,
+            script: SceneProgram::default(),
+            camera: None,
+        };
+        let child = SceneObject {
+            id: Uuid::from_u128(102),
+            parent: Some(parent.id),
+            name: "Child".into(),
+            position: Vec3::new(-1., 2., 0.5),
+            size: Vec3::new(0.5, 2., 1.5),
+            rotation: Quat::from_rotation_x(-0.2),
+            mesh: None,
+            material: DEFAULT_SCENE_MATERIAL,
+            pbr_override: None,
+            dynamic_body: true,
+            script: SceneProgram::default(),
+            camera: None,
+        };
+        let mut objects = vec![parent.clone(), child];
+        let before = scene_world_transforms(&objects).unwrap();
+        let shift = Vec3::new(4., 1., -3.);
+        let positions = before.iter().map(|transform| transform.position + shift).collect::<Vec<_>>();
+        let rotations = before.iter().map(|transform| transform.rotation).collect::<Vec<_>>();
+        assert!(apply_scene_world_poses(&mut objects, &positions, &rotations));
+        let after = scene_world_transforms(&objects).unwrap();
+        for (actual, expected) in after.iter().zip(&positions) {
+            assert!(actual.position.abs_diff_eq(*expected, 0.00001));
+        }
+
+        let unchanged = objects.clone();
+        assert!(!apply_scene_world_poses(&mut objects, &positions[..1], &rotations));
+        assert_eq!(objects, unchanged);
     }
 }
