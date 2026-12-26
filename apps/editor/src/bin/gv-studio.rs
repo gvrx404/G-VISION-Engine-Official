@@ -2512,12 +2512,18 @@ impl eframe::App for Studio {
                     ui.small("Releases retained capacity after large water footprint changes.");
                     let tracked_cpu_bytes = decoded_mesh_bytes
                         .saturating_add(viewport.mesh_texture_bytes)
-                        .saturating_add(viewport.mesh_cpu_buffer_bytes)
                         .saturating_add(collision_bytes)
                         .saturating_add(scene_scratch_bytes)
-                        .saturating_add(viewport.water_cpu_update_bytes.unwrap_or(0))
-                        .saturating_add(usize::try_from(viewport.clustered_light_cpu_bytes).unwrap_or(usize::MAX));
+                        .saturating_add(viewport.renderer_cpu_memory_bytes.unwrap_or(0));
                     ui.label(format!("Tracked CPU subtotal: {:.1} MiB", tracked_cpu_bytes as f64 / 1_048_576.));
+                    ui.small(format!(
+                        "Box visibility and culling scratch: {:.2} MiB",
+                        viewport.visibility_cpu_buffer_bytes as f64 / 1_048_576.
+                    ));
+                    ui.small(format!(
+                        "Virtual material page-table mirror: {:.2} MiB",
+                        viewport.virtual_material_cpu_memory_bytes as f64 / 1_048_576.
+                    ));
                     ui.small("Logical retained payload; excludes bounds-tree storage and allocator metadata.");
                     if let Some(memory) = viewport.screen_attachment_memory {
                         ui.label(format!("Screen attachments: {:.1} MiB", memory.total as f64 / 1_048_576.));
@@ -2545,15 +2551,28 @@ impl eframe::App for Studio {
                         let tracked_gpu_bytes = viewport
                             .viewport_color_bytes
                             .saturating_add(viewport.mesh_texture_bytes as u64)
-                            .saturating_add(viewport.mesh_buffer_bytes)
-                            .saturating_add(viewport.water_geometry_buffer_bytes)
-                            .saturating_add(viewport.indexed_material_bytes)
-                            .saturating_add(viewport.shadow_texture_bytes)
-                            .saturating_add(viewport.clustered_light_gpu_bytes)
-                            .saturating_add(viewport.sky_texture_bytes)
-                            .saturating_add(viewport.environment_memory_bytes)
-                            .saturating_add(memory.total);
+                            .saturating_add(viewport.renderer_gpu_memory_bytes.unwrap_or(0));
                         ui.label(format!("Tracked GPU subtotal: {:.1} MiB", tracked_gpu_bytes as f64 / 1_048_576.));
+                        ui.small(format!(
+                            "Box visibility and sprite buffers: {:.2} MiB",
+                            viewport.visibility_buffer_bytes as f64 / 1_048_576.
+                        ));
+                        ui.small(format!(
+                            "Virtual material and feedback: {:.2} MiB",
+                            viewport.virtual_material_memory_bytes as f64 / 1_048_576.
+                        ));
+                        ui.small(format!(
+                            "Water surface parameters: {:.2} MiB",
+                            viewport.water_parameter_buffer_bytes as f64 / 1_048_576.
+                        ));
+                        ui.small(format!(
+                            "Shadow caster and matrix buffers: {:.2} MiB",
+                            viewport.shadow_buffer_bytes as f64 / 1_048_576.
+                        ));
+                        ui.small(format!(
+                            "Shadow caster CPU scratch: {:.2} MiB",
+                            viewport.shadow_cpu_buffer_bytes as f64 / 1_048_576.
+                        ));
                         ui.small(
                             "Logical payload estimate; excludes driver overhead and GPU allocations not listed above.",
                         );

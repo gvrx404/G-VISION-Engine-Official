@@ -336,6 +336,129 @@
           ]
         },
         {
+          "name": "Account persistent draw and visibility buffers in GPU totals",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/gpu_culling.rs",
+            "crates/gv-render-wgpu/src/gpu_lod.rs",
+            "crates/gv-render-wgpu/src/occlusion.rs",
+            "crates/gv-render-wgpu/src/depth_pyramid.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/visibility_buffer_benchmark.rs",
+            "benchmarks/results/visibility-buffer-rtx3050.json",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "benchmarks/results/integrated-world-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md",
+            "docs/WORLD_STREAM.md"
+          ]
+        },
+        {
+          "name": "Track virtual material pages and feedback GPU storage",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/virtual_texture.rs",
+            "crates/gv-render-wgpu/src/virtual_feedback.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/virtual_texture_memory_benchmark.rs",
+            "benchmarks/results/virtual-texture-memory-rtx3050.json",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "benchmarks/results/integrated-world-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md",
+            "docs/WORLD_STREAM.md"
+          ]
+        },
+        {
+          "name": "Report persistent water surface parameter allocations",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/water_surface.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/water_target_budget_benchmark.rs",
+            "benchmarks/results/water-target-budget-rtx3050.json",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "benchmarks/results/integrated-world-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md"
+          ]
+        },
+        {
+          "name": "Consolidate renderer owned GPU memory subtotal API",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "benchmarks/results/integrated-world-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md",
+            "docs/WORLD_STREAM.md"
+          ]
+        },
+        {
+          "name": "Report retained CPU box and culling workspace capacities",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/visibility_buffer_benchmark.rs",
+            "benchmarks/results/visibility-buffer-rtx3050.json",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "benchmarks/results/integrated-world-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md"
+          ]
+        },
+        {
+          "name": "Account retained virtual page-table CPU mirror",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/virtual_texture.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/virtual_texture_memory_benchmark.rs",
+            "benchmarks/results/virtual-texture-memory-rtx3050.json",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "benchmarks/results/integrated-world-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md"
+          ]
+        },
+        {
+          "name": "Include persistent cascade and local shadow buffers in GPU totals",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/shadow_cascades.rs",
+            "crates/gv-render-wgpu/src/forward/point_shadows.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/shadow_buffer_benchmark.rs",
+            "benchmarks/results/shadow-buffer-rtx3050.json",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "benchmarks/results/integrated-world-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md",
+            "docs/WORLD_STREAM.md"
+          ]
+        },
+        {
+          "name": "Report retained CPU shadow caster preparation capacity",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/src/forward/point_shadows.rs",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "benchmarks/results/integrated-world-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md"
+          ]
+        },
+        {
           "name": "HDR and tone mapping",
           "status": "done",
           "paths": [
@@ -508,6 +631,37 @@
             "crates/gv-render-wgpu/src/partition_scene.rs",
             "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
             "docs/WORLD_PARTITION.md"
+          ]
+        },
+        {
+          "name": "Track caller-owned instanced foliage GPU and CPU memory",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/instanced_mesh.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/foliage_memory_benchmark.rs",
+            "benchmarks/results/foliage-memory-rtx3050.json",
+            "docs/FRAME_GRAPH.md"
+          ]
+        },
+        {
+          "name": "Consolidate renderer owned CPU memory subtotal API",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md"
+          ]
+        },
+        {
+          "name": "Verify water surface lifecycle against consolidated renderer GPU totals",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/examples/water_target_budget_benchmark.rs",
+            "benchmarks/results/water-target-budget-rtx3050.json",
+            "docs/FRAME_GRAPH.md"
           ]
         }
       ]

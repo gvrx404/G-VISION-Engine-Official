@@ -1,0 +1,8 @@
+{
+  "adapter": "NVIDIA GeForce RTX 3050",
+  "baseline_bytes": 919016,
+  "two_cascade_bytes": 1378728,
+  "released_bytes": 919016,
+  "passed": true,
+  "captured_at_utc": "2026-12-26T02:29:03Z"
+}

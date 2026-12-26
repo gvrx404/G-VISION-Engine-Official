@@ -7,9 +7,14 @@
   "baseline_bytes": 458820,
   "fallback_bytes": 8,
   "water_scene_bytes": 131072,
+  "water_parameters_bytes": 488,
+  "released_parameters_bytes": 0,
   "enabled_total_bytes": 589884,
   "disabled_total_bytes": 458820,
   "budget_rejected": true,
   "passed": true,
-  "captured_at_utc": "2026-12-26T01:47:44Z"
+  "captured_at_utc": "2026-12-26T02:39:18Z",
+  "baseline_gpu_bytes": 19475184,
+  "enabled_gpu_bytes": 19606916,
+  "released_gpu_bytes": 19475184
 }

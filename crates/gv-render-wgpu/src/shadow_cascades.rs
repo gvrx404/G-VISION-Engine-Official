@@ -17,6 +17,10 @@ pub struct CascadeReceiver {
 }
 
 impl CascadeReceiver {
+    pub fn memory_bytes(&self) -> u64 {
+        self.params.size()
+    }
+
     pub fn new(gpu: &GpuContext, maps: &CascadeShadowMap) -> Self {
         let params = gpu.device.create_buffer(&BufferDescriptor {
             label: Some("cascade receiver parameters"),
@@ -122,6 +126,10 @@ pub struct CascadeShadowMap {
 }
 
 impl CascadeShadowMap {
+    pub fn matrix_buffer_bytes(&self) -> u64 {
+        self.matrices.iter().fold(0u64, |total, buffer| total.saturating_add(buffer.size()))
+    }
+
     /// Create a depth array and a vertex-visible matrix layout for each cascade.
     pub fn new(gpu: &GpuContext, count: u32, resolution: u32) -> Result<Self, GpuError> {
         let limits = gpu.device.limits();

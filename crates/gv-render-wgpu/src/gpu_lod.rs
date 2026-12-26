@@ -22,6 +22,14 @@ pub struct GpuLodSelector {
 }
 
 impl GpuLodSelector {
+    pub(crate) fn buffer_bytes(&self) -> u64 {
+        self.params
+            .size()
+            .saturating_add(self.indices.size())
+            .saturating_add(self.args.size())
+            .saturating_add(self._previous.size())
+    }
+
     pub fn new(device: &Device, candidates: &GpuFrustumCuller) -> Self {
         let capacity = candidates.capacity();
         let buffer = |label, size, usage| {

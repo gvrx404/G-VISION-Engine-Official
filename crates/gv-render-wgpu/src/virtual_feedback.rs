@@ -17,6 +17,10 @@ pub struct VirtualFeedback {
 }
 
 impl VirtualFeedback {
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        self.counters.size().saturating_add(self.staging.size())
+    }
+
     pub(crate) fn counter_entry(&self) -> BindGroupEntry<'_> {
         BindGroupEntry { binding: 4, resource: self.counters.as_entire_binding() }
     }

@@ -621,6 +621,16 @@ impl WaterRenderer {
             .saturating_add(self.indices.size())
     }
 
+    /// Persistent uniform buffers and the 1x1 color/depth fallback texels per surface.
+    pub fn parameter_buffer_bytes(&self) -> u64 {
+        self.view
+            .size()
+            .saturating_add(self.refraction_params.size())
+            .saturating_add(self.reflection_params.size())
+            .saturating_add(self.fallback_sky_params.size())
+            .saturating_add(8)
+    }
+
     /// Release excess index-buffer and CPU diff-scratch capacity after a footprint shrinks.
     /// Returns the logical GPU and CPU bytes released. Call explicitly after editing or streaming changes.
     pub fn trim_geometry_capacity(&mut self, gpu: &GpuContext) -> Result<(u64, usize), GpuError> {

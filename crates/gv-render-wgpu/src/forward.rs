@@ -922,6 +922,10 @@ impl BoxOcclusion {
         let gather = boxes.gather_binding(device, filter.visible_indices(), filter.indirect_args(), destination);
         Some(Self { pyramid, filter, gather })
     }
+
+    fn buffer_bytes(&self) -> u64 {
+        self.pyramid.memory_bytes().saturating_add(self.filter.buffer_bytes())
+    }
 }
 
 struct BoxLod {
@@ -936,6 +940,12 @@ struct BoxLod {
     sun: BindGroup,
     crossfade: bool,
     screen_space: bool,
+}
+
+impl BoxLod {
+    fn buffer_bytes(&self) -> u64 {
+        self.selector.buffer_bytes().saturating_add(self.far_instances.size())
+    }
 }
 
 struct ForwardCascades {
@@ -955,6 +965,24 @@ struct ForwardCascades {
 }
 
 impl ForwardCascades {
+    fn buffer_bytes(&self) -> u64 {
+        self.boxes
+            .size()
+            .saturating_add(self.receiver.memory_bytes())
+            .saturating_add(self.maps.matrix_buffer_bytes())
+            .saturating_add(self.frames.iter().fold(0u64, |total, buffer| total.saturating_add(buffer.size())))
+    }
+
+    fn cpu_memory_bytes(&self) -> usize {
+        let bytes = |capacity: usize, stride: usize| capacity.saturating_mul(stride);
+        bytes(self.box_counts.capacity(), std::mem::size_of::<u32>())
+            .saturating_add(bytes(self.scratch.capacity(), std::mem::size_of::<BoxInstance>()))
+            .saturating_add(bytes(self.key.capacity(), std::mem::size_of::<glam::Mat4>()))
+            .saturating_add(self.mesh_visible.iter().fold(0usize, |total, visible| {
+                total.saturating_add(bytes(visible.capacity(), std::mem::size_of::<bool>()))
+            }))
+    }
+
     fn new(
         gpu: &GpuContext,
         config: Option<CascadeConfig>,
@@ -1061,6 +1089,17 @@ pub(crate) struct ForwardSpotShadow {
 }
 
 impl ForwardSpotShadow {
+    fn buffer_bytes(&self) -> u64 {
+        self.params.size().saturating_add(self.frame.size()).saturating_add(self.boxes.size())
+    }
+
+    fn cpu_memory_bytes(&self) -> usize {
+        self.visible
+            .capacity()
+            .saturating_mul(std::mem::size_of::<bool>())
+            .saturating_add(self.scratch.capacity().saturating_mul(std::mem::size_of::<BoxInstance>()))
+    }
+
     const TILE: gv_render::shadow_atlas::ShadowTile =
         gv_render::shadow_atlas::ShadowTile { x: 0, y: 0, size: 256, guard: 2 };
 
@@ -2402,6 +2441,34 @@ impl ForwardRenderer {
         })
     }
 
+    /// Logical GPU capacity of persistent box, sprite, culling, LOD and occlusion buffers.
+    /// Pipeline objects and backend allocation overhead are excluded.
+    pub fn visibility_buffer_bytes(&self) -> u64 {
+        let base = self
+            .visible_instances
+            .size()
+            .saturating_add(self.shadow_instances.size())
+            .saturating_add(self.batch.size());
+        base.saturating_add(self.gpu_boxes.as_ref().map_or(0, BoxCompaction::buffer_bytes))
+            .saturating_add(self.box_lod.as_ref().map_or(0, BoxLod::buffer_bytes))
+            .saturating_add(self.box_occlusion.as_ref().map_or(0, BoxOcclusion::buffer_bytes))
+    }
+
+    /// Retained CPU capacities for box instances, bounds, culling and draw scratch vectors.
+    pub fn visibility_cpu_buffer_bytes(&self) -> usize {
+        let bytes = |capacity: usize, stride: usize| capacity.saturating_mul(stride);
+        [
+            bytes(self.box_instances.capacity(), std::mem::size_of::<BoxInstance>()),
+            bytes(self.box_bounds.capacity(), std::mem::size_of::<(glam::Vec3, glam::Vec3)>()),
+            bytes(self.upload_bounds.capacity(), std::mem::size_of::<(glam::Vec3, glam::Vec3)>()),
+            bytes(self.packed_bounds.capacity(), std::mem::size_of::<[f32; 8]>()),
+            bytes(self.visible_boxes.capacity(), std::mem::size_of::<BoxInstance>()),
+            bytes(self.shadow_boxes.capacity(), std::mem::size_of::<BoxInstance>()),
+        ]
+        .into_iter()
+        .fold(0usize, usize::saturating_add)
+    }
+
     /// Retained CPU capacities for mesh positions, indices, draw visibility and bounds scratch vectors.
     /// Bounds-tree storage, allocator metadata, and GPU resources are excluded.
     pub fn mesh_cpu_buffer_bytes(&self) -> usize {
@@ -2437,6 +2504,11 @@ impl ForwardRenderer {
         self.water.values().fold(0u64, |total, surface| total.saturating_add(surface.renderer.geometry_buffer_bytes()))
     }
 
+    /// Persistent per-surface uniforms and fallback texels, excluding geometry buffers.
+    pub fn water_parameter_buffer_bytes(&self) -> u64 {
+        self.water.values().fold(0u64, |total, surface| total.saturating_add(surface.renderer.parameter_buffer_bytes()))
+    }
+
     /// Release excess retained water index buffers and CPU diff scratch after a scene or footprint shrinks.
     /// Returns logical GPU and CPU bytes released across all water surfaces.
     pub fn trim_water_geometry_capacity(&mut self) -> Result<(u64, usize), GpuError> {
@@ -2466,6 +2538,18 @@ impl ForwardRenderer {
         self.environment.memory_bytes()
     }
 
+    /// GPU storage for the virtual physical page array, page table, config and feedback readback.
+    pub fn virtual_material_memory_bytes(&self) -> u64 {
+        self.virtual_material.as_ref().map_or(0, |(texture, _, _, _)| texture.memory_bytes()).saturating_add(
+            self.virtual_feedback.as_ref().map_or(0, crate::virtual_feedback::VirtualFeedback::memory_bytes),
+        )
+    }
+
+    /// Retained CPU page-table mirror for the active virtual material.
+    pub fn virtual_material_cpu_memory_bytes(&self) -> usize {
+        self.virtual_material.as_ref().map_or(0, |(texture, _, _, _)| texture.cpu_memory_bytes())
+    }
+
     /// Logical Depth32Float bytes across the dedicated sun, cascade, spot and point shadow textures.
     pub fn shadow_texture_bytes(&self) -> u64 {
         let sun = u64::from(SUN_SHADOW_RESOLUTION).saturating_mul(u64::from(SUN_SHADOW_RESOLUTION)).saturating_mul(4);
@@ -2476,6 +2560,60 @@ impl ForwardRenderer {
                 .saturating_add(self.spot_shadow.atlas.allocated_bytes())
                 .saturating_add(self.point_shadows.shadow_texture_bytes()),
         )
+    }
+
+    /// Persistent cascade, spot and point shadow caster and matrix buffer capacity.
+    pub fn shadow_buffer_bytes(&self) -> u64 {
+        self.cascades
+            .buffer_bytes()
+            .saturating_add(self.spot_shadow.buffer_bytes())
+            .saturating_add(self.point_shadows.buffer_bytes())
+    }
+
+    /// Retained CPU vectors used by cascade, spot and point shadow caster preparation.
+    pub fn shadow_cpu_buffer_bytes(&self) -> usize {
+        self.cascades
+            .cpu_memory_bytes()
+            .saturating_add(self.spot_shadow.cpu_memory_bytes())
+            .saturating_add(self.point_shadows.cpu_memory_bytes())
+    }
+
+    /// Consolidated logical GPU payload owned by the forward renderer.
+    /// Excludes viewport presentation storage and externally cached scene textures.
+    pub fn tracked_gpu_memory_bytes(&self) -> Result<u64, GpuError> {
+        let (clustered, _) = self.clustered_light_memory_bytes();
+        Ok([
+            self.mesh_buffer_bytes(),
+            self.visibility_buffer_bytes(),
+            self.water_geometry_buffer_bytes(),
+            self.water_parameter_buffer_bytes(),
+            self.indexed_material_storage_bytes(),
+            self.shadow_texture_bytes(),
+            self.shadow_buffer_bytes(),
+            clustered,
+            self.sky_texture_bytes(),
+            self.environment_memory_bytes(),
+            self.virtual_material_memory_bytes(),
+            self.attachment_pool_bytes()?,
+        ]
+        .into_iter()
+        .fold(0u64, u64::saturating_add))
+    }
+
+    /// Consolidated retained CPU payload owned by the forward renderer.
+    /// Excludes allocator metadata, bounds-tree internals, and external scene caches.
+    pub fn tracked_cpu_memory_bytes(&self) -> Result<usize, GpuError> {
+        let (_, clustered) = self.clustered_light_memory_bytes();
+        Ok([
+            self.mesh_cpu_buffer_bytes(),
+            self.visibility_cpu_buffer_bytes(),
+            self.shadow_cpu_buffer_bytes(),
+            self.virtual_material_cpu_memory_bytes(),
+            self.water_cpu_update_capacity_bytes()?,
+            usize::try_from(clustered).unwrap_or(usize::MAX),
+        ]
+        .into_iter()
+        .fold(0usize, usize::saturating_add))
     }
 
     /// Configured limit for screen-sized renderer attachment storage.
@@ -4590,6 +4728,27 @@ pub struct Frame<'a> {
 }
 
 impl<'a> Frame<'a> {
+    /// Renderer-owned plus scheduled foliage GPU payload for this frame.
+    pub fn tracked_gpu_memory_bytes(&self) -> Result<u64, GpuError> {
+        Ok(self.renderer.tracked_gpu_memory_bytes()?.saturating_add(self.foliage_gpu_memory_bytes()))
+    }
+
+    /// Renderer-owned plus scheduled foliage retained CPU payload for this frame.
+    pub fn tracked_cpu_memory_bytes(&self) -> Result<usize, GpuError> {
+        let foliage = self.foliage_cpu_memory_bytes().try_into().unwrap_or(usize::MAX);
+        Ok(self.renderer.tracked_cpu_memory_bytes()?.saturating_add(foliage))
+    }
+
+    /// Estimated GPU payload for foliage assets scheduled on this frame.
+    pub fn foliage_gpu_memory_bytes(&self) -> u64 {
+        self.foliage.iter().map(|mesh| mesh.gpu_memory_bytes()).sum()
+    }
+
+    /// CPU upload scratch capacity retained by foliage assets scheduled on this frame.
+    pub fn foliage_cpu_memory_bytes(&self) -> u64 {
+        self.foliage.iter().map(|mesh| mesh.cpu_memory_bytes()).sum()
+    }
+
     /// Schedule compatible foliage in the opaque geometry pass before begin_frame.
     /// These instances cast directional, spot and point light shadows.
     pub fn set_foliage(

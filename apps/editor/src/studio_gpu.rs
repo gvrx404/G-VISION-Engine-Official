@@ -43,14 +43,24 @@ pub struct ViewportStats {
     pub mesh_texture_bytes: usize,
     /// Allocated mesh vertex, previous-position, and index GPU buffers.
     pub mesh_buffer_bytes: u64,
+    /// Persistent box, sprite, culling, LOD and occlusion GPU buffer capacity.
+    pub visibility_buffer_bytes: u64,
+    /// Retained CPU capacities for box, bounds and culling scratch vectors.
+    pub visibility_cpu_buffer_bytes: usize,
     /// Retained CPU capacities for mesh buffers and visibility scratch vectors.
     pub mesh_cpu_buffer_bytes: usize,
     /// Allocated water vertex, history, shoreline and index GPU buffers.
     pub water_geometry_buffer_bytes: u64,
+    /// Persistent per-water-surface uniform buffers and fallback texels.
+    pub water_parameter_buffer_bytes: u64,
     /// Estimated record and texture-array payload for indexed materials.
     pub indexed_material_bytes: u64,
     /// Logical depth texture bytes across the dedicated sun, cascade, spot, and point shadows.
     pub shadow_texture_bytes: u64,
+    /// Persistent box caster and matrix buffers for directional and local shadows.
+    pub shadow_buffer_bytes: u64,
+    /// Retained CPU caster and visibility scratch capacities for directional and local shadows.
+    pub shadow_cpu_buffer_bytes: usize,
     /// Allocated clustered-light GPU buffers.
     pub clustered_light_gpu_bytes: u64,
     /// Retained clustered-light CPU tables and workspaces.
@@ -59,6 +69,14 @@ pub struct ViewportStats {
     pub sky_texture_bytes: u64,
     /// Logical bytes for environment cubes, BRDF data and local reflection probes.
     pub environment_memory_bytes: u64,
+    /// Virtual physical pages, page table, config, and feedback readback storage.
+    pub virtual_material_memory_bytes: u64,
+    /// CPU mirror of the active virtual material's dense page table.
+    pub virtual_material_cpu_memory_bytes: usize,
+    /// Consolidated renderer owned GPU payload, excluding viewport and external scene textures.
+    pub renderer_gpu_memory_bytes: Option<u64>,
+    /// Consolidated retained renderer-owned CPU payload estimate.
+    pub renderer_cpu_memory_bytes: Option<usize>,
     /// Retained CPU water geometry mirrors and update scratch capacity.
     pub water_cpu_update_bytes: Option<usize>,
     /// Estimated logical bytes across persistent screen-sized renderer targets.
@@ -189,14 +207,23 @@ impl GpuViewport {
             viewport_color_bytes: u64::from(self.size[0]) * u64::from(self.size[1]) * 4,
             mesh_texture_bytes: self.mesh_texture_bytes,
             mesh_buffer_bytes: self.renderer.mesh_buffer_bytes(),
+            visibility_buffer_bytes: self.renderer.visibility_buffer_bytes(),
+            visibility_cpu_buffer_bytes: self.renderer.visibility_cpu_buffer_bytes(),
             mesh_cpu_buffer_bytes: self.renderer.mesh_cpu_buffer_bytes(),
             water_geometry_buffer_bytes: self.renderer.water_geometry_buffer_bytes(),
+            water_parameter_buffer_bytes: self.renderer.water_parameter_buffer_bytes(),
             indexed_material_bytes: self.renderer.indexed_material_storage_bytes(),
             shadow_texture_bytes: self.renderer.shadow_texture_bytes(),
+            shadow_buffer_bytes: self.renderer.shadow_buffer_bytes(),
+            shadow_cpu_buffer_bytes: self.renderer.shadow_cpu_buffer_bytes(),
             clustered_light_gpu_bytes,
             clustered_light_cpu_bytes,
             sky_texture_bytes: self.renderer.sky_texture_bytes(),
             environment_memory_bytes: self.renderer.environment_memory_bytes(),
+            virtual_material_memory_bytes: self.renderer.virtual_material_memory_bytes(),
+            virtual_material_cpu_memory_bytes: self.renderer.virtual_material_cpu_memory_bytes(),
+            renderer_gpu_memory_bytes: self.renderer.tracked_gpu_memory_bytes().ok(),
+            renderer_cpu_memory_bytes: self.renderer.tracked_cpu_memory_bytes().ok(),
             water_cpu_update_bytes: self.renderer.water_cpu_update_capacity_bytes().ok(),
             screen_attachment_memory: self.renderer.screen_attachment_memory().ok(),
             screen_attachment_budget_bytes: self.renderer.attachment_budget(),

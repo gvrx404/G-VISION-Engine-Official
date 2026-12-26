@@ -49,6 +49,27 @@ pub(crate) struct PointShadows {
 }
 
 impl PointShadows {
+    pub(crate) fn buffer_bytes(&self) -> u64 {
+        self.records
+            .size()
+            .saturating_add(self.boxes.size())
+            .saturating_add(self.faces.iter().fold(0u64, |total, face| total.saturating_add(face.frame.size())))
+    }
+
+    pub(crate) fn cpu_memory_bytes(&self) -> usize {
+        let bytes = |capacity: usize, stride: usize| capacity.saturating_mul(stride);
+        bytes(self.indices.capacity(), std::mem::size_of::<usize>())
+            .saturating_add(bytes(self.data.capacity(), std::mem::size_of::<u32>()))
+            .saturating_add(bytes(self.faces.capacity(), std::mem::size_of::<Face>()))
+            .saturating_add(bytes(self.scratch.capacity(), std::mem::size_of::<BoxInstance>()))
+            .saturating_add(bytes(self.foliage_bindings.capacity(), std::mem::size_of::<BindGroup>()))
+            .saturating_add(self.faces.iter().fold(0usize, |total, face| {
+                total
+                    .saturating_add(bytes(face.visible.capacity(), std::mem::size_of::<bool>()))
+                    .saturating_add(bytes(face.boxes.capacity(), std::mem::size_of::<BoxInstance>()))
+            }))
+    }
+
     pub(crate) fn shadow_texture_bytes(&self) -> u64 {
         self.atlas.allocated_bytes()
     }

@@ -96,6 +96,12 @@ impl DepthPyramid {
     pub fn source_size(&self) -> [u32; 2] {
         self.source_size
     }
+
+    pub fn memory_bytes(&self) -> u64 {
+        self.levels.iter().fold(0u64, |total, level| {
+            total.saturating_add(u64::from(level.size[0]).saturating_mul(u64::from(level.size[1])).saturating_mul(4))
+        })
+    }
 }
 
 #[cfg(test)]

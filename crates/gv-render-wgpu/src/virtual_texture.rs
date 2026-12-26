@@ -35,6 +35,20 @@ impl VirtualTexture {
     pub fn stats(&self) -> gv_terrain::virtual_texture::PageCacheStats {
         self.cache.stats()
     }
+
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        let capacity = u64::from(self.cache.stats().capacity);
+        let pages = u64::from(self.page_size)
+            .saturating_mul(u64::from(self.page_size))
+            .saturating_mul(capacity)
+            .saturating_mul(4);
+        pages.saturating_add(self.table.size()).saturating_add(self.config.size())
+    }
+
+    /// Retained CPU mirror used to update the dense GPU page table.
+    pub(crate) fn cpu_memory_bytes(&self) -> usize {
+        self.entries.capacity().saturating_mul(std::mem::size_of::<[u32; 4]>())
+    }
     pub(crate) fn page_cache(&self) -> &PageCache {
         &self.cache
     }

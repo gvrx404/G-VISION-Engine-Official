@@ -1,0 +1,13 @@
+{
+  "adapter": "NVIDIA GeForce RTX 3050",
+  "page_size": 64,
+  "page_capacity": 8,
+  "baseline_bytes": 0,
+  "enabled_bytes": 139272,
+  "released_bytes": 0,
+  "passed": true,
+  "captured_at_utc": "2026-12-26T02:29:03Z",
+  "baseline_cpu_bytes": 0,
+  "enabled_cpu_bytes": 5456,
+  "released_cpu_bytes": 0
+}

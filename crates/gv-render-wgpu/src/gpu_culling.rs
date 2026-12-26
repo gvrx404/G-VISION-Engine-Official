@@ -118,6 +118,10 @@ impl BoxCompaction {
     pub(crate) fn indirect(&self) -> &Buffer {
         self.culler.indirect_args()
     }
+
+    pub(crate) fn buffer_bytes(&self) -> u64 {
+        self.source.size().saturating_add(self.culler.buffer_bytes())
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -272,6 +276,14 @@ impl GpuFrustumCuller {
 
     pub(crate) fn capacity(&self) -> u32 {
         self.capacity
+    }
+
+    pub(crate) fn buffer_bytes(&self) -> u64 {
+        self.bounds
+            .size()
+            .saturating_add(self.params.size())
+            .saturating_add(self.visible.size())
+            .saturating_add(self.indirect.size())
     }
     pub fn indirect_args(&self) -> &Buffer {
         &self.indirect

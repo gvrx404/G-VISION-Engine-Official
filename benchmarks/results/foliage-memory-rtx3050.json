@@ -1,0 +1,17 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3050",
+  "profile": "release",
+  "feature": "world-vegetation",
+  "benchmark": "foliage_memory_benchmark",
+  "baseline_gpu_bytes": 8680,
+  "populated_gpu_bytes": 8680,
+  "pbr_gpu_bytes": 30520,
+  "textured_gpu_bytes": 74208,
+  "baseline_cpu_bytes": 0,
+  "populated_cpu_bytes": 3072,
+  "passed": true,
+  "captured_at_utc": "2026-12-26T02:37:22Z",
+  "replaced_gpu_bytes": 8680,
+  "frame_gpu_bytes": 19139800,
+  "frame_cpu_bytes": 3572
+}

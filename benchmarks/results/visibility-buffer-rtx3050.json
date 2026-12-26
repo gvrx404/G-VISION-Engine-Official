@@ -1,0 +1,18 @@
+{
+  "adapter": "NVIDIA GeForce RTX 3050",
+  "resolution": [
+    128,
+    64
+  ],
+  "baseline_bytes": 1048576,
+  "culling_bytes": 1802336,
+  "occlusion_bytes": 1846124,
+  "lod_bytes": 2359536,
+  "released_bytes": 1048576,
+  "baseline_cpu_bytes": 0,
+  "populated_cpu_bytes": 5120,
+  "culling_cpu_bytes": 7168,
+  "retained_cpu_bytes": 8704,
+  "passed": true,
+  "captured_at_utc": "2026-12-26T02:29:03Z"
+}

@@ -16,6 +16,10 @@ pub struct OcclusionFilter {
 }
 
 impl OcclusionFilter {
+    pub(crate) fn buffer_bytes(&self) -> u64 {
+        self.params.size().saturating_add(self.visible.size()).saturating_add(self.args.size())
+    }
+
     /// The level must correspond to the same view and frame as the projection used in dispatch.
     pub fn new(
         device: &Device,

@@ -50,6 +50,8 @@ pub struct InstancedMesh {
     shadow_bindings: Mutex<HashMap<ShadowBindingSlot, CachedShadowBinding>>,
     texture_view: TextureView,
     material_views: [TextureView; 2],
+    color_texture_bytes: u64,
+    material_texture_bytes: u64,
     shadow_camera: Buffer,
     history: Buffer,
     layout: BindGroupLayout,
@@ -182,6 +184,20 @@ fn linear_to_srgb(v: f32) -> u8 {
     let v = v.clamp(0., 1.);
     let s = if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1. / 2.4) - 0.055 };
     (s * 255.).round() as u8
+}
+
+/// Estimated RGBA8 payload across the complete mip chain.
+fn mip_payload_bytes(width: u32, height: u32) -> u64 {
+    let (mut w, mut h) = (width, height);
+    let mut bytes = 0;
+    loop {
+        bytes += u64::from(w) * u64::from(h) * 4;
+        if w == 1 && h == 1 {
+            return bytes;
+        }
+        w = (w / 2).max(1);
+        h = (h / 2).max(1);
+    }
 }
 
 /// Upload a linear data texture with box-filtered mip levels.
@@ -322,6 +338,42 @@ fn foliage_mips(width: u32, height: u32, rgba: &[u8], cutoff: f32) -> Result<Vec
 }
 
 impl InstancedMesh {
+    /// Estimated GPU payload retained by this externally owned foliage asset.
+    /// Texture sizes count RGBA8 mip payload; driver allocation overhead is not exposed by wgpu.
+    pub fn gpu_memory_bytes(&self) -> u64 {
+        let buffers = [
+            &self.vertices,
+            &self.indices,
+            &self.instances,
+            &self.previous_instances,
+            &self.camera,
+            &self.shadow_camera,
+            &self.history,
+            &self.cutoff,
+        ]
+        .into_iter()
+        .map(Buffer::size)
+        .sum::<u64>();
+        let cached_shadow_cameras = self
+            .shadow_bindings
+            .lock()
+            .map_or(0, |bindings| bindings.values().map(|cached| cached.camera.size()).sum());
+        buffers + cached_shadow_cameras + self.color_texture_bytes + self.material_texture_bytes
+    }
+
+    /// CPU upload scratch capacity retained by this asset.
+    pub fn cpu_memory_bytes(&self) -> u64 {
+        #[cfg(feature = "world-vegetation")]
+        {
+            ((self.upload_current.capacity() + self.upload_previous.capacity()) * std::mem::size_of::<MeshInstance>())
+                as u64
+        }
+        #[cfg(not(feature = "world-vegetation"))]
+        {
+            0
+        }
+    }
+
     pub(crate) fn has_instances(&self) -> bool {
         self.count != 0
     }
@@ -348,6 +400,7 @@ impl InstancedMesh {
             return Err(GpuError::Frame("invalid foliage PBR maps"));
         }
         self.material_views = [linear_map(gpu, width, height, normal)?, linear_map(gpu, width, height, orm)?];
+        self.material_texture_bytes = mip_payload_bytes(width, height) * 2;
         self.rebind_material(gpu);
         gpu.queue.write_buffer(&self.cutoff, 12, bytemuck::cast_slice(&[1f32]));
         Ok(())
@@ -748,6 +801,8 @@ impl InstancedMesh {
             shadow_bindings: Mutex::new(HashMap::new()),
             texture_view: view,
             material_views,
+            color_texture_bytes: 4,
+            material_texture_bytes: 8,
             shadow_camera,
             history,
             layout,
@@ -950,6 +1005,7 @@ impl InstancedMesh {
         }
         let view = texture.create_view(&Default::default());
         self.texture_view = view;
+        self.color_texture_bytes = mip_payload_bytes(width, height);
         self.rebind_material(gpu);
         gpu.queue.write_buffer(&self.cutoff, 0, bytemuck::cast_slice(&[cutoff]));
         Ok(())
