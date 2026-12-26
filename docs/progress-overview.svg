@@ -251,7 +251,7 @@
 <g><title>Prevent GPU payload totals from wrapping on aggregation · done</title>
 <rect x="371.59" y="136.33" width="14.66" height="14.66" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
-<g><title>Admit screen-target changes against consolidated renderer GPU payload budget · partial</title>
+<g><title>Admit screen, mesh, and water growth against renderer GPU payload budget · partial</title>
 <rect x="387.26" y="136.33" width="14.66" height="14.66" fill="#e9bd42" stroke="none" stroke-width="0.7"/>
 </g>
 <g><title>Batched retired-payload bookkeeping for world stream unloads · done</title>
@@ -877,10 +877,10 @@
 <g><title>Swapchain recreation · planned</title>
 <rect x="58.43" y="289.63" width="14.71" height="14.71" fill="#101010" stroke="#404040" stroke-width="0.7"/>
 </g>
-<g><title>GPU timestamp queries (Studio opaque-to-tonemap) · partial</title>
+<g><title>GPU timestamp queries (Studio opaque-to-tonemap and water-pass display) · partial</title>
 <rect x="74.14" y="289.63" width="14.71" height="14.71" fill="#e9bd42" stroke="none" stroke-width="0.7"/>
 </g>
-<g><title>GPU memory budgeting (renderer payload cap guards screen-target changes) · partial</title>
+<g><title>GPU memory budgeting (renderer cap guards screen targets, mesh-buffer replacement, water registration and index growth; imported texture cache and other growth paths remain) · partial</title>
 <rect x="89.86" y="289.63" width="14.71" height="14.71" fill="#e9bd42" stroke="none" stroke-width="0.7"/>
 </g>
 <g><title>Resource lifetime tracking · planned</title>
@@ -4693,4 +4693,4 @@
 <g><title>Localization documentation · planned</title>
 <rect x="940.01" y="567.12" width="10.00" height="10.00" fill="#101010" stroke="#404040" stroke-width="0.7"/>
 </g>
-<text x="24.00" y="615.00" font-size="11" fill="#aaaaaa">Each square is a tracked deliverable · Source b2fb7d6</text></g></svg>
+<text x="24.00" y="615.00" font-size="11" fill="#aaaaaa">Each square is a tracked deliverable · Source b67fd55</text></g></svg>

@@ -1506,11 +1506,13 @@
           "evidencePresent": true
         },
         {
-          "name": "Admit screen-target changes against consolidated renderer GPU payload budget",
+          "name": "Admit screen, mesh, and water growth against renderer GPU payload budget",
           "status": "partial",
           "paths": [
             "crates/gv-render-wgpu/src/forward.rs",
             "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/ENGINEERING_EXECUTION_QUEUE.md",
             "docs/FRAME_GRAPH.md",
             "docs/PRODUCTION_ROADMAP.md",
             "tools/progress/backlog.txt"
@@ -3427,6 +3429,11 @@
   },
   "commits": [
     {
+      "hash": "b67fd55",
+      "subject": "Bound renderer GPU payload growth across scene caches",
+      "date": "2026-12-26T18:25:19+05:30"
+    },
+    {
       "hash": "b2fb7d6",
       "subject": "Extend GPU timing and payload budget checks",
       "date": "2026-12-26T17:21:55+05:30"
@@ -3460,11 +3467,6 @@
       "hash": "8448e0e",
       "subject": "Budget and report persistent screen targets",
       "date": "2026-12-26T06:01:35+05:30"
-    },
-    {
-      "hash": "474d723",
-      "subject": "Harden asset and scene staging",
-      "date": "2026-12-26T05:13:52+05:30"
     }
   ],
   "groups": [
@@ -3485,11 +3487,11 @@
           "status": "planned"
         },
         {
-          "name": "GPU timestamp queries (Studio opaque-to-tonemap)",
+          "name": "GPU timestamp queries (Studio opaque-to-tonemap and water-pass display)",
           "status": "partial"
         },
         {
-          "name": "GPU memory budgeting (renderer payload cap guards screen-target changes)",
+          "name": "GPU memory budgeting (renderer cap guards screen targets, mesh-buffer replacement, water registration and index growth; imported texture cache and other growth paths remain)",
           "status": "partial"
         },
         {
@@ -8813,5 +8815,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "b2fb7d6"
+  "head": "b67fd55"
 }
