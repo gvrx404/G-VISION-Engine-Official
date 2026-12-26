@@ -75,11 +75,14 @@
         {
           "id": "branches",
           "name": "Connect typed values, variables and branches with visible pin errors",
-          "status": "partial",
-          "verification": "conditional_script_encoding_reads_legacy_links_and_roundtrips_guards; playback_evaluates_later_branch_using_effects_from_prior_links; conditional_script_scene_round_trips_and_legacy_script_version_stays_readable; gv-core visual_script tests. Emission threshold guards work in authored order and persist through GVSC20; general typed pins, variables, arbitrary control flow and visible pin diagnostics remain.",
+          "status": "done",
+          "verification": "graph_draft_reports_invalid_edges_and_keeps_authoring_transactional; gvsc21_reopens_graph_with_legacy_sibling_and_resets_each_play; graph_codec_rejects_malformed_or_unbounded_programs; canvas_connections_accept_later_same_event_targets_and_disconnect_explicitly; deleting_canvas_node_keeps_connections_aligned_with_their_targets; gv-core visual_script::graph tests. Studio authors bounded Boolean/number variables and forward branches, validates pin edges, persists GVSC21 and evaluates graphs during Play. Breakpoints and pause-at-node debugging are tracked separately.",
           "paths": [
             "crates/gv-core/src/visual_script.rs",
+            "crates/gv-core/src/visual_script/graph.rs",
             "apps/editor/src/studio_script.rs",
+            "apps/editor/src/studio_script/codec.rs",
+            "apps/editor/src/studio_script/graph_ui.rs",
             "apps/editor/src/bin/gv-studio.rs"
           ]
         },
