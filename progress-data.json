@@ -2985,6 +2985,11 @@
   },
   "commits": [
     {
+      "hash": "8448e0e",
+      "subject": "Budget and report persistent screen targets",
+      "date": "2026-12-26T06:01:35+05:30"
+    },
+    {
       "hash": "474d723",
       "subject": "Harden asset and scene staging",
       "date": "2026-12-26T05:13:52+05:30"
@@ -3018,11 +3023,6 @@
       "hash": "310ca2f",
       "subject": "Reduce streamed scene and shadow allocation churn",
       "date": "2026-12-25T23:17:16+05:30"
-    },
-    {
-      "hash": "92e969a",
-      "subject": "Harden streamed world and render graph memory paths",
-      "date": "2026-12-25T22:16:55+05:30"
     }
   ],
   "groups": [
@@ -8371,5 +8371,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "474d723"
+  "head": "8448e0e"
 }
