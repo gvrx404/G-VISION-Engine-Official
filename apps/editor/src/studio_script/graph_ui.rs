@@ -3,7 +3,7 @@ use super::{
     draw_link, event_label, impulse_supported, Action, Condition, Event, Graph, Link, Object, Op, Program, Target,
     MAX_ACTIONS,
 };
-use eframe::egui::{self, ComboBox, DragValue, Ui};
+use eframe::egui::{self, Color32, ComboBox, DragValue, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use gv_core::visual_script::graph::{Comparison, Input, Node, Value, MAX_VARIABLES};
 
 #[derive(Clone, Default)]
@@ -11,12 +11,32 @@ struct Draft {
     source: Program,
     defaults: Vec<Value>,
     nodes: Vec<Node>,
+    positions: Vec<Pos2>,
+    pending_connection: Option<(usize, Port)>,
+    connection_error: Option<String>,
+    drag_origin: Option<(usize, Pos2)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Port {
+    Next,
+    True,
+    False,
 }
 
 impl Draft {
     fn new(source: &Program) -> Self {
         let graph = source.graph();
-        Self { source: source.clone(), defaults: graph.defaults().to_vec(), nodes: graph.nodes().to_vec() }
+        let nodes = graph.nodes().to_vec();
+        Self {
+            source: source.clone(),
+            defaults: graph.defaults().to_vec(),
+            nodes,
+            positions: Vec::new(),
+            pending_connection: None,
+            connection_error: None,
+            drag_origin: None,
+        }
     }
 
     fn toggle(&mut self) {
@@ -40,10 +60,18 @@ impl Draft {
         .into_iter()
         .map(|op| Node { event, op })
         .collect();
+        self.positions.clear();
+        self.pending_connection = None;
+        self.connection_error = None;
+        self.drag_origin = None;
     }
 
     fn remove_node(&mut self, index: usize) {
         self.nodes.remove(index);
+        self.positions.remove(index);
+        self.pending_connection = None;
+        self.connection_error = None;
+        self.drag_origin = None;
         // Disconnect deleted destinations. Never silently retarget the following node.
         let adjust = |edge: &mut Option<usize>| {
             *edge = match *edge {
@@ -61,6 +89,202 @@ impl Draft {
                 }
             }
         }
+    }
+}
+
+fn set_connection(draft: &mut Draft, source: usize, port: Port, target: Option<usize>) -> Result<(), String> {
+    let Some(source_node) = draft.nodes.get(source).copied() else { return Err("Source node was removed".into()) };
+    if let Some(target) = target {
+        let Some(target_node) = draft.nodes.get(target) else { return Err(format!("Target #{target} does not exist")) };
+        if target <= source {
+            return Err("Connections must point to a later node".into());
+        }
+        if target_node.event != source_node.event {
+            return Err("Connections must stay within the same event".into());
+        }
+    }
+    let edge = match (&mut draft.nodes[source].op, port) {
+        (Op::Set { next, .. } | Op::Act { next, .. }, Port::Next) => next,
+        (Op::Branch { yes, .. }, Port::True) => yes,
+        (Op::Branch { no, .. }, Port::False) => no,
+        _ => return Err("That node does not have the selected output pin".into()),
+    };
+    *edge = target;
+    Ok(())
+}
+
+fn output_ports(node: Node) -> &'static [(Port, &'static str)] {
+    match node.op {
+        Op::Branch { .. } => &[(Port::True, "True"), (Port::False, "False")],
+        Op::Set { .. } | Op::Act { .. } => &[(Port::Next, "Next")],
+    }
+}
+
+fn output_target(node: Node, port: Port) -> Option<usize> {
+    match (node.op, port) {
+        (Op::Set { next, .. } | Op::Act { next, .. }, Port::Next) => next,
+        (Op::Branch { yes, .. }, Port::True) => yes,
+        (Op::Branch { no, .. }, Port::False) => no,
+        _ => None,
+    }
+}
+
+fn node_title(node: Node) -> String {
+    let operation = match node.op {
+        Op::Set { slot, .. } => format!("Set V{slot}"),
+        Op::Branch { .. } => "Branch".into(),
+        Op::Act { action, .. } => super::action_label(action).into(),
+    };
+    format!("{} · {operation}", event_label(node.event))
+}
+
+fn draw_canvas(ui: &mut Ui, draft: &mut Draft) {
+    let width = ui.available_width().max(300.);
+    let columns = ((width / 220.).floor() as usize).clamp(1, 4);
+    let rows = draft.nodes.len().max(1).div_ceil(columns);
+    let height = (36. + rows as f32 * 92.).max(140.);
+    let (response, painter) = ui.allocate_painter(Vec2::new(width, height), Sense::hover());
+    let canvas = response.rect;
+    painter.rect_filled(canvas, 5., Color32::from_rgb(17, 20, 25));
+    painter.rect_stroke(canvas, 5., Stroke::new(1., Color32::from_rgb(52, 59, 69)), egui::StrokeKind::Inside);
+
+    while draft.positions.len() < draft.nodes.len() {
+        let i = draft.positions.len();
+        draft.positions.push(Pos2::new(18. + (i % columns) as f32 * 220., 18. + (i / columns) as f32 * 92.));
+    }
+    draft.positions.truncate(draft.nodes.len());
+    let node_size = Vec2::new(190., 62.);
+    for (index, node) in draft.nodes.iter().copied().enumerate() {
+        draft.positions[index].x = draft.positions[index].x.clamp(8., (width - node_size.x - 10.).max(8.));
+        draft.positions[index].y = draft.positions[index].y.clamp(8., (height - node_size.y - 10.).max(8.));
+        let source = canvas.min + draft.positions[index].to_vec2();
+        for (port_index, (port, _)) in output_ports(node).iter().copied().enumerate() {
+            if let Some(target) = output_target(node, port).filter(|target| *target < draft.nodes.len()) {
+                let start = Pos2::new(source.x + node_size.x, source.y + 29. + port_index as f32 * 18.);
+                let end =
+                    Pos2::new(canvas.min.x + draft.positions[target].x, canvas.min.y + draft.positions[target].y + 31.);
+                let bend = (end.x - start.x).abs().max(28.) * 0.5;
+                let color = match port {
+                    Port::True => Color32::from_rgb(70, 205, 135),
+                    Port::False => Color32::from_rgb(230, 105, 90),
+                    Port::Next => Color32::from_rgb(100, 170, 235),
+                };
+                painter.add(egui::Shape::CubicBezier(egui::epaint::CubicBezierShape::from_points_stroke(
+                    [start, start + Vec2::X * bend, end - Vec2::X * bend, end],
+                    false,
+                    Color32::TRANSPARENT,
+                    Stroke::new(2., color),
+                )));
+            }
+        }
+    }
+
+    let mut pending_target = None;
+    let mut output_clicked = None;
+    let mut disconnect_output = None;
+    for (index, node) in draft.nodes.iter().copied().enumerate() {
+        let local = draft.positions[index];
+        let card = Rect::from_min_size(canvas.min + local.to_vec2(), node_size);
+        painter.rect_filled(card, 5., Color32::from_rgb(34, 40, 49));
+        painter.rect_stroke(card, 5., Stroke::new(1., Color32::from_rgb(93, 106, 122)), egui::StrokeKind::Inside);
+        painter.text(
+            card.left_top() + Vec2::new(10., 9.),
+            egui::Align2::LEFT_TOP,
+            format!("#{index} · {}", node_title(node)),
+            egui::FontId::proportional(13.),
+            Color32::WHITE,
+        );
+        let input_center = Pos2::new(card.left(), card.center().y + 4.);
+        let input_rect = Rect::from_center_size(input_center, Vec2::splat(16.));
+        painter.circle_filled(input_center, 5., Color32::from_rgb(190, 200, 215));
+        let input_response = ui
+            .interact(input_rect, ui.scope_id().with(("graph-input", index)), Sense::click())
+            .on_hover_text("Input pin · click after choosing an output pin");
+        if input_response.clicked() {
+            pending_target = Some(index);
+        }
+
+        let header = Rect::from_min_max(card.min, Pos2::new(card.right(), card.top() + 25.));
+        let drag = ui.interact(header, ui.scope_id().with(("graph-node-drag", index)), Sense::drag());
+        if drag.drag_started() {
+            draft.drag_origin = Some((index, draft.positions[index]));
+        }
+        if drag.dragged() {
+            let available = Vec2::new((width - node_size.x - 10.).max(0.), (height - node_size.y - 10.).max(0.));
+            let origin =
+                draft.drag_origin.filter(|(dragged, _)| *dragged == index).map_or(draft.positions[index], |(_, p)| p);
+            let delta = drag.drag_delta();
+            draft.positions[index] = Pos2::new(
+                (origin.x + delta.x).clamp(8., available.x.max(8.)),
+                (origin.y + delta.y).clamp(8., available.y.max(8.)),
+            );
+        }
+        if drag.drag_stopped() && draft.drag_origin.is_some_and(|(dragged, _)| dragged == index) {
+            draft.drag_origin = None;
+        }
+        drag.on_hover_text("Drag node to arrange the graph");
+
+        for (port_index, (port, label)) in output_ports(node).iter().copied().enumerate() {
+            let center = Pos2::new(card.right(), card.top() + 29. + port_index as f32 * 18.);
+            let pin_rect = Rect::from_center_size(center, Vec2::splat(18.));
+            let color = match port {
+                Port::True => Color32::from_rgb(70, 205, 135),
+                Port::False => Color32::from_rgb(230, 105, 90),
+                Port::Next => Color32::from_rgb(100, 170, 235),
+            };
+            painter.circle_filled(center, 5., color);
+            painter.text(
+                Pos2::new(card.right() - 10., center.y + 1.),
+                egui::Align2::RIGHT_CENTER,
+                label,
+                egui::FontId::proportional(10.),
+                color,
+            );
+            let output = ui.interact(pin_rect, ui.scope_id().with(("graph-output", index, port)), Sense::click());
+            if output.secondary_clicked() {
+                disconnect_output = Some((index, port));
+            } else if output.clicked() {
+                output_clicked = Some((index, port));
+            }
+        }
+    }
+    if let Some((source, port)) = disconnect_output {
+        match set_connection(draft, source, port, None) {
+            Ok(()) => draft.connection_error = None,
+            Err(error) => draft.connection_error = Some(error),
+        }
+        draft.pending_connection = None;
+    } else if let Some(output) = output_clicked {
+        draft.pending_connection = Some(output);
+        draft.connection_error = None;
+    }
+    if let (Some((source, port)), Some(target)) = (draft.pending_connection, pending_target) {
+        match set_connection(draft, source, port, Some(target)) {
+            Ok(()) => draft.connection_error = None,
+            Err(error) => draft.connection_error = Some(error),
+        }
+        draft.pending_connection = None;
+    }
+    ui.horizontal_wrapped(|ui| {
+        if let Some((source, port)) = draft.pending_connection {
+            ui.strong(format!("Connecting #{source} {} · click an input pin", port_label(port)));
+            if ui.small_button("Cancel connection").clicked() {
+                draft.pending_connection = None;
+            }
+        } else {
+            ui.weak("Drag node headers to arrange. Click an output, then an input to connect; right-click an output to disconnect.");
+        }
+        if let Some(error) = &draft.connection_error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+    });
+}
+
+fn port_label(port: Port) -> &'static str {
+    match port {
+        Port::Next => "Next",
+        Port::True => "True",
+        Port::False => "False",
     }
 }
 
@@ -227,6 +451,8 @@ fn draw_draft(ui: &mut Ui, draft: &mut Draft, allow_impulse: bool) {
             }
         });
     });
+    ui.label("Graph canvas");
+    draw_canvas(ui, draft);
     let mut remove = None;
     for i in 0..draft.nodes.len() {
         ui.push_id(i, |ui| {
@@ -321,4 +547,75 @@ pub(super) fn show(ui: &mut Ui, object: &mut Object, playing: bool, trace: Optio
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draft(nodes: Vec<Node>) -> Draft {
+        Draft {
+            source: Program::default(),
+            defaults: Vec::new(),
+            positions: (0..nodes.len()).map(|i| Pos2::new(i as f32 * 20., 0.)).collect(),
+            nodes,
+            pending_connection: None,
+            connection_error: None,
+            drag_origin: None,
+        }
+    }
+
+    #[test]
+    fn canvas_connections_accept_later_same_event_targets_and_disconnect_explicitly() {
+        let mut draft = draft(vec![
+            Node {
+                event: Event::Start,
+                op: Op::Branch {
+                    left: Input::Literal(Value::Bool(true)),
+                    compare: Comparison::Equal,
+                    right: Input::Literal(Value::Bool(true)),
+                    yes: None,
+                    no: None,
+                },
+            },
+            Node {
+                event: Event::Start,
+                op: Op::Act { condition: Condition::Always, action: Action::Emission(0.5), next: None },
+            },
+            Node {
+                event: Event::Contact,
+                op: Op::Act { condition: Condition::Always, action: Action::Emission(0.5), next: None },
+            },
+        ]);
+        set_connection(&mut draft, 0, Port::True, Some(1)).unwrap();
+        assert_eq!(Graph::compile(&[], &draft.nodes).unwrap().nodes()[0].op, draft.nodes[0].op);
+        assert!(set_connection(&mut draft, 0, Port::False, Some(2)).unwrap_err().contains("same event"));
+        assert!(set_connection(&mut draft, 0, Port::True, Some(0)).unwrap_err().contains("later node"));
+        assert_eq!(output_target(draft.nodes[0], Port::True), Some(1));
+        set_connection(&mut draft, 0, Port::True, None).unwrap();
+        assert_eq!(output_target(draft.nodes[0], Port::True), None);
+    }
+
+    #[test]
+    fn deleting_canvas_node_keeps_connections_aligned_with_their_targets() {
+        let mut draft = draft(vec![
+            Node {
+                event: Event::Start,
+                op: Op::Act { condition: Condition::Always, action: Action::Emission(0.5), next: Some(2) },
+            },
+            Node {
+                event: Event::Start,
+                op: Op::Act { condition: Condition::Always, action: Action::Emission(0.4), next: None },
+            },
+            Node {
+                event: Event::Start,
+                op: Op::Act { condition: Condition::Always, action: Action::Emission(0.3), next: None },
+            },
+        ]);
+        draft.remove_node(1);
+        assert_eq!(draft.positions.len(), draft.nodes.len());
+        assert_eq!(output_target(draft.nodes[0], Port::Next), Some(1));
+        assert!(Graph::compile(&[], &draft.nodes).is_ok());
+        assert!(Graph::compile(&[], &[]).is_ok());
+    }
 }
