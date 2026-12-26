@@ -55,7 +55,8 @@ pub(crate) struct ReflectionTarget {
 }
 
 impl ReflectionTarget {
-    pub(crate) fn new(device: &Device, size: [u32; 2]) -> Self {
+    pub(crate) fn new(device: &Device, size: [u32; 2], enabled: bool) -> Self {
+        let size = if enabled { size } else { [1, 1] };
         let texture = device.create_texture(&TextureDescriptor {
             label: Some("screen-space reflections"),
             size: Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
@@ -82,6 +83,10 @@ pub(crate) struct ScreenReflections {
 impl ScreenReflections {
     pub(crate) fn enabled(&self) -> bool {
         self.config.is_some_and(|c| c.strength > 0.)
+    }
+
+    pub(crate) fn config(&self) -> Option<ReflectionConfig> {
+        self.config
     }
     pub(crate) fn new(device: &Device) -> Self {
         let shader = device.create_shader_module(ShaderModuleDescriptor {
@@ -280,7 +285,7 @@ mod tests {
             multiview_mask: None,
             cache: None,
         });
-        let target = ReflectionTarget::new(&gpu.device, [64, 64]);
+        let target = ReflectionTarget::new(&gpu.device, [64, 64], true);
         let mut reflections = ScreenReflections::new(&gpu.device);
         reflections.bind(&gpu.device, &dv, &sv, &cv, &target);
         reflections.configure(Some(ReflectionConfig { strength: 1., thickness: 0.3, ..Default::default() })).unwrap();

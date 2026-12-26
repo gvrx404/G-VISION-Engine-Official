@@ -187,23 +187,27 @@ capacity, cached streamed material texture residency and the combined tracked
 GPU estimate. The stream estimate includes manifest and retained evictions.
 
 The [local RTX 3050 release result](../benchmarks/results/integrated-world-rtx3050.json)
-recorded p95 1.038 ms, 79 collision hits, and 16 streamed instances of an
-embedded-texture glTF mesh. Tracked scene CPU payload peaked at 2,188,168
-bytes: 959,112 bytes of terrain geometry, 1,298,528 bytes of upload snapshots,
-776 bytes of decoded mesh cache, 7,680 bytes of transformed instance cache,
-and 1,280 bytes each for previous and scratch instance lists.
-The combined tracked GPU subtotal for mesh geometry plus the frame-graph
-attachment pool was 2,097,152 bytes (1,310,720 + 786,432). This excludes
-material textures and other renderer resources.
-Sampled process memory peaked at 132,726,784 bytes.
+was refreshed on 2026-12-26. The 80-frame default-settings run recorded wall p95 0.914 ms,
+79 collision hits, and 16 streamed instances of an embedded-texture glTF mesh.
+Tracked scene CPU payload peaked at 2,973,474 bytes. Terrain cache and upload
+snapshot peaks were 1,723,392 and 1,298,528 bytes respectively; category peaks
+are sampled independently and are not additive. The tracked GPU subtotal was
+3,145,836 bytes: 1,310,720 mesh-buffer bytes, 1,835,052 screen-attachment
+bytes, and 64 cached mesh-texture bytes. Disabled post effects now retain 1×1
+fallback targets. At 256 × 256, enabling bloom, AO, reflections, and temporal
+AA raises screen attachments to 3,932,160 bytes. At 1920 × 1080 the corresponding
+estimates are 55.4 MiB with those effects disabled and 118.7 MiB with all four
+enabled. The all-effects benchmark also verified budget rejection rollback and
+cycled effect targets off and on before rendering. Sampled process memory
+peaked at 134,488,064 bytes; this working-set sample excludes GPU VRAM.
 A 512-byte cache budget evicted the 776-byte mesh after upload, leaving zero
 decoded mesh-cache bytes, 20 LRU evictions and 20 uploads across 21 scene
 rebuilds. Background decoding peaked at one pending mesh, deferred none and uploaded
 once over 22 scene rebuilds. The single-mesh run captured 776 bytes before renderer upload. A 16-variant
 run with a 512-byte staging budget peaked at 776 bytes (one indivisible mesh
 over the limit), deferred one decode, and uploaded 22 meshes over 38 scene
-rebuilds. The latest recorded wall p95 was 1.887 ms. A 500-byte upload-payload budget limited each sync to one mesh;
-the largest estimated per-sync payload was 616 bytes. The unbudgeted 16-variant
+rebuilds. A 500-byte upload-payload budget saw a largest indivisible per-sync
+payload of 616 bytes. The unbudgeted 16-variant
 run admitted 1,232 estimated bytes per sync and rebuilt 32 times; byte budgeting
 kept this payload to one mesh per sync and rebuilt 38 times.
 With a zero-byte scene-instance scratch budget, the 16-variant background

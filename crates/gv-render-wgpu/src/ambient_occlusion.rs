@@ -47,7 +47,8 @@ pub(crate) struct AoTarget {
 }
 
 impl AoTarget {
-    pub(crate) fn new(device: &Device, size: [u32; 2]) -> Self {
+    pub(crate) fn new(device: &Device, size: [u32; 2], enabled: bool) -> Self {
+        let size = if enabled { size } else { [1, 1] };
         let texture = device.create_texture(&TextureDescriptor {
             label: Some("ambient occlusion"),
             size: Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
@@ -125,6 +126,10 @@ impl AmbientOcclusion {
 
     pub(crate) fn enabled(&self) -> bool {
         self.config.is_some_and(|c| c.strength > 0.)
+    }
+
+    pub(crate) fn config(&self) -> Option<AmbientOcclusionConfig> {
+        self.config
     }
 
     pub(crate) fn prepare(&self, queue: &Queue, camera: Camera) -> Result<(), GpuError> {

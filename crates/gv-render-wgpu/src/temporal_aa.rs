@@ -34,7 +34,8 @@ pub(crate) struct TemporalTargets {
 }
 
 impl TemporalTargets {
-    pub(crate) fn new(device: &Device, size: [u32; 2]) -> Self {
+    pub(crate) fn new(device: &Device, size: [u32; 2], enabled: bool) -> Self {
+        let size = if enabled { size } else { [1, 1] };
         let make = |label, usage| {
             device.create_texture(&TextureDescriptor {
                 label: Some(label),
@@ -105,6 +106,14 @@ fn jitter_camera(mut camera: Camera, jitter: Vec3) -> Result<(Camera, Mat4), Gpu
 }
 
 impl TemporalAA {
+    pub(crate) fn enabled(&self) -> bool {
+        self.config.is_some()
+    }
+
+    pub(crate) fn config(&self) -> Option<TemporalConfig> {
+        self.config
+    }
+
     pub(crate) fn previous_camera(&self, current: Camera) -> (Mat4, Mat4) {
         self.previous.unwrap_or((current.projection * current.view, current.view))
     }

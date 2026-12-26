@@ -635,7 +635,8 @@ fn view(device: &Device, size: Extent3d, format: TextureFormat) -> TextureView {
 
 struct Attachments {
     size: [u32; 2],
-    textures: TransientTextures,
+    effects: AttachmentEffects,
+    _textures: TransientTextures,
     hdr: TextureView,
     hdr_texture: Texture,
     depth: TextureView,
@@ -651,14 +652,69 @@ struct Attachments {
     motion_texture: Texture,
 }
 
-// Only the frame graph's HDR and depth attachments are counted here.
-fn attachment_bytes(width: u32, height: u32) -> Option<u64> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Estimated logical allocation of persistent viewport targets.
+pub struct ScreenAttachmentMemory {
+    pub hdr: u64,
+    pub depth: u64,
+    pub surface: u64,
+    pub motion: u64,
+    pub bloom: u64,
+    pub ambient_occlusion: u64,
+    pub reflections: u64,
+    pub temporal: u64,
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct AttachmentEffects {
+    bloom: bool,
+    ambient_occlusion: bool,
+    reflections: bool,
+    temporal: bool,
+}
+
+fn attachment_memory(width: u32, height: u32, effects: AttachmentEffects) -> Option<ScreenAttachmentMemory> {
     let usage = TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING;
-    texture_bytes(&[
-        TextureClass { width, height, format: HDR, usage },
-        TextureClass { width, height, format: DEPTH, usage },
-    ])
-    .ok()
+    let storage = TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING;
+    let hdr = TextureClass { width, height, format: HDR, usage };
+    let depth_class = TextureClass { width, height, format: DEPTH, usage };
+    let hdr_storage = TextureClass { width, height, format: HDR, usage: storage };
+    let bloom_size = if effects.bloom { [width, height] } else { [2, 2] };
+    let half_hdr = TextureClass {
+        width: bloom_size[0].div_ceil(2),
+        height: bloom_size[1].div_ceil(2),
+        format: HDR,
+        usage: storage,
+    };
+    let ao_size = if effects.ambient_occlusion { [width, height] } else { [1, 1] };
+    let ao = TextureClass { width: ao_size[0], height: ao_size[1], format: TextureFormat::R32Float, usage: storage };
+    let reflection_size = if effects.reflections { [width, height] } else { [1, 1] };
+    let reflections_class = TextureClass {
+        width: reflection_size[0],
+        height: reflection_size[1],
+        format: TextureFormat::Rgba16Float,
+        usage: storage | TextureUsages::COPY_SRC,
+    };
+    let temporal_size = if effects.temporal { [width, height] } else { [1, 1] };
+    let temporal_class =
+        TextureClass { width: temporal_size[0], height: temporal_size[1], format: HDR, usage: storage };
+    let hdr = texture_bytes(&[hdr]).ok()?;
+    let depth = texture_bytes(&[depth_class]).ok()?;
+    let surface = texture_bytes(&[hdr_storage]).ok()?;
+    let motion = surface;
+    let bloom = texture_bytes(&[half_hdr, half_hdr]).ok()?;
+    let ambient_occlusion = texture_bytes(&[ao]).ok()?;
+    let reflections = texture_bytes(&[reflections_class]).ok()?;
+    let temporal = texture_bytes(&[temporal_class, temporal_class]).ok()?;
+    let total = [hdr, depth, surface, motion, bloom, ambient_occlusion, reflections, temporal]
+        .into_iter()
+        .try_fold(0_u64, u64::checked_add)?;
+    Some(ScreenAttachmentMemory { hdr, depth, surface, motion, bloom, ambient_occlusion, reflections, temporal, total })
+}
+
+fn attachment_bytes(width: u32, height: u32, effects: AttachmentEffects) -> Option<u64> {
+    attachment_memory(width, height, effects).map(|memory| memory.total)
 }
 
 impl Attachments {
@@ -669,6 +725,7 @@ impl Attachments {
         post_buffers: [&Buffer; 5],
         size: [u32; 2],
         budget: Option<u64>,
+        effects: AttachmentEffects,
     ) -> Result<Self, GpuError> {
         let [exposure, adapted_exposure, grade, reflection_params, temporal_params] = post_buffers;
         let [width, height] = size;
@@ -705,10 +762,10 @@ impl Attachments {
             .texture(depth_id)
             .ok_or(GpuError::Frame("missing depth attachment"))?
             .create_view(&Default::default());
-        let bloom = BloomTargets::new(device, width, height);
-        let ao = AoTarget::new(device, [width, height]);
-        let reflections = ReflectionTarget::new(device, [width, height]);
-        let temporal = TemporalTargets::new(device, [width, height]);
+        let bloom = BloomTargets::new(device, width, height, effects.bloom);
+        let ao = AoTarget::new(device, [width, height], effects.ambient_occlusion);
+        let reflections = ReflectionTarget::new(device, [width, height], effects.reflections);
+        let temporal = TemporalTargets::new(device, [width, height], effects.temporal);
         let geometry_target = |label| {
             device.create_texture(&TextureDescriptor {
                 label: Some(label),
@@ -748,7 +805,8 @@ impl Attachments {
         let depth_read = bind(device, 1, sprites, BindingResource::TextureView(&depth))?;
         Ok(Self {
             size: [width, height],
-            textures,
+            effects,
+            _textures: textures,
             hdr,
             hdr_texture,
             depth,
@@ -763,6 +821,55 @@ impl Attachments {
             #[cfg(test)]
             motion_texture,
         })
+    }
+
+    fn set_effects(&mut self, device: &Device, effects: AttachmentEffects) {
+        let [width, height] = self.size;
+        if self.effects.bloom != effects.bloom {
+            self.bloom = BloomTargets::new(device, width, height, effects.bloom);
+        }
+        if self.effects.ambient_occlusion != effects.ambient_occlusion {
+            self.ao = AoTarget::new(device, [width, height], effects.ambient_occlusion);
+        }
+        if self.effects.reflections != effects.reflections {
+            self.reflections = ReflectionTarget::new(device, [width, height], effects.reflections);
+        }
+        if self.effects.temporal != effects.temporal {
+            self.temporal = TemporalTargets::new(device, [width, height], effects.temporal);
+        }
+        self.effects = effects;
+    }
+
+    fn rebind_resolve(
+        &mut self,
+        device: &Device,
+        post: &RenderPipeline,
+        post_buffers: [&Buffer; 5],
+    ) -> Result<(), GpuError> {
+        let [exposure, adapted_exposure, grade, reflection_params, temporal_params] = post_buffers;
+        let validation = device.push_error_scope(ErrorFilter::Validation);
+        let resolve = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("tone mapping"),
+            layout: &post.get_bind_group_layout(0),
+            entries: &[
+                BindGroupEntry { binding: 0, resource: BindingResource::TextureView(&self.hdr) },
+                BindGroupEntry { binding: 1, resource: exposure.as_entire_binding() },
+                BindGroupEntry { binding: 2, resource: adapted_exposure.as_entire_binding() },
+                BindGroupEntry { binding: 3, resource: BindingResource::TextureView(&self.bloom.a) },
+                BindGroupEntry { binding: 4, resource: BindingResource::Sampler(&self.bloom.sampler) },
+                BindGroupEntry { binding: 5, resource: grade.as_entire_binding() },
+                BindGroupEntry { binding: 6, resource: BindingResource::TextureView(&self.ao.view) },
+                BindGroupEntry { binding: 7, resource: BindingResource::TextureView(&self.reflections.view) },
+                BindGroupEntry { binding: 8, resource: reflection_params.as_entire_binding() },
+                BindGroupEntry { binding: 9, resource: BindingResource::TextureView(&self.temporal.output_view) },
+                BindGroupEntry { binding: 10, resource: temporal_params.as_entire_binding() },
+            ],
+        });
+        if let Some(error) = pollster::block_on(validation.pop()) {
+            return Err(GpuError::Validation(error.to_string()));
+        }
+        self.resolve = resolve;
+        Ok(())
     }
 }
 
@@ -1573,6 +1680,7 @@ impl ForwardRenderer {
             [&exposure, &auto_exposure.state, &color_grading.params, &screen_reflections.params, &temporal_aa.params],
             [width, height],
             None,
+            AttachmentEffects::default(),
         )?;
         auto_exposure.bind_hdr(&gpu.device, &targets.hdr);
         ambient_occlusion.bind(&gpu.device, &targets.depth, &targets.surface, &targets.ao);
@@ -2160,10 +2268,72 @@ impl ForwardRenderer {
         self.temporal_aa.scene_changed();
     }
 
-    /// Logical bytes in the frame graph's HDR and depth attachments.
-    /// Other render targets and driver overhead are excluded.
+    /// Estimated logical bytes for persistent viewport targets. Disabled post effects use 1x1 fallbacks.
+    /// Driver allocation overhead is excluded.
     pub fn attachment_pool_bytes(&self) -> Result<u64, GpuError> {
-        self.targets.textures.allocated_bytes().map_err(|_| GpuError::Frame("attachment size overflow"))
+        let [width, height] = self.targets.size;
+        attachment_bytes(width, height, self.attachment_effects()).ok_or(GpuError::Frame("attachment size overflow"))
+    }
+
+    /// Return a per-group estimate for the current viewport resolution.
+    pub fn screen_attachment_memory(&self) -> Result<ScreenAttachmentMemory, GpuError> {
+        let [width, height] = self.targets.size;
+        attachment_memory(width, height, self.attachment_effects()).ok_or(GpuError::Frame("attachment size overflow"))
+    }
+
+    fn attachment_effects(&self) -> AttachmentEffects {
+        AttachmentEffects {
+            bloom: self.bloom.intensity() > 0.,
+            ambient_occlusion: self.ambient_occlusion.enabled(),
+            reflections: self.screen_reflections.enabled(),
+            temporal: self.temporal_aa.enabled(),
+        }
+    }
+
+    fn rebuild_effect_targets(&mut self) -> Result<(), GpuError> {
+        let [width, height] = self.targets.size;
+        let effects = self.attachment_effects();
+        Self::check_attachment_budget(width, height, self.attachment_budget, effects)?;
+        let previous_effects = self.targets.effects;
+        self.targets.set_effects(&self.gpu.device, effects);
+        if let Err(error) = self.rebind_effect_bindings() {
+            self.targets.set_effects(&self.gpu.device, previous_effects);
+            let _ = self.rebind_effect_bindings();
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn rebind_effect_bindings(&mut self) -> Result<(), GpuError> {
+        self.bloom.bind(&self.gpu.device, &self.targets.hdr, &self.targets.bloom);
+        self.ambient_occlusion.bind(&self.gpu.device, &self.targets.depth, &self.targets.surface, &self.targets.ao);
+        self.temporal_aa.bind(
+            &self.gpu.device,
+            &self.targets.hdr,
+            &self.targets.depth,
+            &self.targets.motion,
+            (&self.targets.reflections.view, &self.targets.ao.view),
+            &self.targets.temporal,
+        );
+        self.screen_reflections.bind(
+            &self.gpu.device,
+            &self.targets.depth,
+            &self.targets.surface,
+            &self.targets.hdr,
+            &self.targets.reflections,
+        );
+        self.targets.rebind_resolve(
+            &self.gpu.device,
+            &self.post,
+            [
+                &self.exposure,
+                &self.auto_exposure.state,
+                &self.color_grading.params,
+                &self.screen_reflections.params,
+                &self.temporal_aa.params,
+            ],
+        )?;
+        Ok(())
     }
 
     /// Allocated GPU buffer sizes for the current mesh batch, including its
@@ -2203,7 +2373,7 @@ impl ForwardRenderer {
             .saturating_add(self.point_shadows.shadow_texture_bytes())
     }
 
-    /// Configured limit for HDR and depth attachment storage.
+    /// Configured limit for screen-sized renderer attachment storage.
     pub fn attachment_budget(&self) -> Option<u64> {
         self.attachment_budget
     }
@@ -2216,15 +2386,20 @@ impl ForwardRenderer {
 
     pub fn set_attachment_budget(&mut self, budget: Option<u64>) -> Result<(), GpuError> {
         let [width, height] = self.targets.size;
-        Self::check_attachment_budget(width, height, budget)?;
+        Self::check_attachment_budget(width, height, budget, self.attachment_effects())?;
         self.attachment_budget = budget;
         Ok(())
     }
 
-    fn check_attachment_budget(width: u32, height: u32, budget: Option<u64>) -> Result<(), GpuError> {
-        let bytes = attachment_bytes(width, height).ok_or(GpuError::Frame("attachment size overflow"))?;
+    fn check_attachment_budget(
+        width: u32,
+        height: u32,
+        budget: Option<u64>,
+        effects: AttachmentEffects,
+    ) -> Result<(), GpuError> {
+        let bytes = attachment_bytes(width, height, effects).ok_or(GpuError::Frame("attachment size overflow"))?;
         if budget.is_some_and(|limit| bytes > limit) {
-            return Err(GpuError::Frame("HDR and depth attachment budget exceeded"));
+            return Err(GpuError::Frame("screen-space attachment budget exceeded"));
         }
         Ok(())
     }
@@ -2232,10 +2407,16 @@ impl ForwardRenderer {
     /// Resize targets when dimensions change. Repeating the current size
     /// preserves GPU allocations and temporal history.
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), GpuError> {
-        Self::check_attachment_budget(width, height, self.attachment_budget)?;
+        Self::check_attachment_budget(width, height, self.attachment_budget, self.attachment_effects())?;
         if self.targets.size == [width, height] {
             return Ok(());
         }
+        self.rebuild_attachments(width, height)
+    }
+
+    fn rebuild_attachments(&mut self, width: u32, height: u32) -> Result<(), GpuError> {
+        let dimensions_changed = self.targets.size != [width, height];
+        let effects = self.attachment_effects();
         let targets = Attachments::new(
             &self.gpu.device,
             &self.post,
@@ -2249,6 +2430,7 @@ impl ForwardRenderer {
             ],
             [width, height],
             self.attachment_budget,
+            effects,
         )?;
         let occlusion = if self.box_occlusion.is_some() {
             let boxes = self.gpu_boxes.as_ref().ok_or(GpuError::Frame("GPU culling unavailable"))?;
@@ -2259,9 +2441,16 @@ impl ForwardRenderer {
         } else {
             None
         };
-        let clusters = if let Some(mut config) = self.clustered_lights.config() {
-            config.width = width;
-            config.height = height;
+        let clusters = if dimensions_changed {
+            self.clustered_lights.config().map(|mut config| {
+                config.width = width;
+                config.height = height;
+                config
+            })
+        } else {
+            None
+        };
+        let clusters = if let Some(config) = clusters {
             Some(ClusteredLights::new(&self.gpu, Some(config), self.clustered_lights.lights().to_vec())?)
         } else {
             None
@@ -2287,7 +2476,7 @@ impl ForwardRenderer {
             self.refresh_foliage_lighting();
         }
         self.targets = targets;
-        if self.water_scene.is_some() {
+        if dimensions_changed && self.water_scene.is_some() {
             let scene = water_snapshot(&self.gpu.device, self.targets.size);
             let view = scene.create_view(&Default::default());
             for water in self.water.values_mut() {
@@ -2295,6 +2484,10 @@ impl ForwardRenderer {
                 water.renderer.set_reflection_depth(&self.gpu.device, &self.targets.depth);
             }
             self.water_scene = Some(scene);
+        } else {
+            for water in self.water.values_mut() {
+                water.renderer.set_reflection_depth(&self.gpu.device, &self.targets.depth);
+            }
         }
         self.fog.bind(&self.gpu.device, &self.targets.depth, &self.sun_depth);
         self.underwater.bind(&self.gpu.device, &self.targets.depth);
@@ -2468,7 +2661,16 @@ impl ForwardRenderer {
 
     /// Enable soft-threshold HDR bloom before tone mapping.
     pub fn set_bloom(&mut self, config: Option<BloomConfig>) -> Result<(), GpuError> {
+        let previous = self.bloom.config();
+        let was_enabled = self.bloom.intensity() > 0.;
         self.bloom.configure(&self.gpu.queue, config)?;
+        if was_enabled != (self.bloom.intensity() > 0.) {
+            if let Err(error) = self.rebuild_effect_targets() {
+                self.bloom.configure(&self.gpu.queue, previous)?;
+                self.update_post_settings();
+                return Err(error);
+            }
+        }
         self.update_post_settings();
         Ok(())
     }
@@ -2480,7 +2682,16 @@ impl ForwardRenderer {
 
     /// Enable depth-based screen-space ambient occlusion.
     pub fn set_ambient_occlusion(&mut self, config: Option<AmbientOcclusionConfig>) -> Result<(), GpuError> {
+        let previous = self.ambient_occlusion.config();
+        let was_enabled = self.ambient_occlusion.enabled();
         self.ambient_occlusion.configure(config)?;
+        if was_enabled != self.ambient_occlusion.enabled() {
+            if let Err(error) = self.rebuild_effect_targets() {
+                self.ambient_occlusion.configure(previous)?;
+                self.update_post_settings();
+                return Err(error);
+            }
+        }
         self.temporal_aa.scene_changed();
         self.update_post_settings();
         Ok(())
@@ -2488,7 +2699,15 @@ impl ForwardRenderer {
 
     /// Enable screen-space reflections for visible opaque surfaces.
     pub fn set_screen_reflections(&mut self, config: Option<ReflectionConfig>) -> Result<(), GpuError> {
+        let previous = self.screen_reflections.config();
+        let was_enabled = self.screen_reflections.enabled();
         self.screen_reflections.configure(config)?;
+        if was_enabled != self.screen_reflections.enabled() {
+            if let Err(error) = self.rebuild_effect_targets() {
+                self.screen_reflections.configure(previous)?;
+                return Err(error);
+            }
+        }
         self.temporal_aa.scene_changed();
         Ok(())
     }
@@ -2570,7 +2789,16 @@ impl ForwardRenderer {
 
     /// Enable camera-reprojected temporal antialiasing.
     pub fn set_temporal_aa(&mut self, config: Option<TemporalConfig>) -> Result<(), GpuError> {
-        self.temporal_aa.configure(config)
+        let previous = self.temporal_aa.config();
+        let was_enabled = self.temporal_aa.enabled();
+        self.temporal_aa.configure(config)?;
+        if was_enabled != self.temporal_aa.enabled() {
+            if let Err(error) = self.rebuild_effect_targets() {
+                self.temporal_aa.configure(previous)?;
+                return Err(error);
+            }
+        }
+        Ok(())
     }
 
     /// Discard history after a camera cut or a scene change.
@@ -5042,11 +5270,12 @@ mod frustum_tests {
     use super::*;
 
     #[test]
-    fn hdr_depth_budget_checks_resize_dimensions() {
-        assert_eq!(attachment_bytes(1920, 1080), Some(24_883_200));
-        assert!(ForwardRenderer::check_attachment_budget(1920, 1080, Some(24_883_200)).is_ok());
-        assert!(ForwardRenderer::check_attachment_budget(1920, 1080, Some(24_883_199)).is_err());
-        assert!(ForwardRenderer::check_attachment_budget(u32::MAX, u32::MAX, None).is_err());
+    fn screen_attachment_budget_checks_resize_dimensions() {
+        let full = AttachmentEffects { bloom: true, ambient_occlusion: true, reflections: true, temporal: true };
+        assert_eq!(attachment_bytes(1920, 1080, full), Some(124_416_000));
+        assert!(ForwardRenderer::check_attachment_budget(1920, 1080, Some(124_416_000), full).is_ok());
+        assert!(ForwardRenderer::check_attachment_budget(1920, 1080, Some(124_415_999), full).is_err());
+        assert!(ForwardRenderer::check_attachment_budget(u32::MAX, u32::MAX, None, full).is_err());
     }
 
     #[test]
@@ -5055,7 +5284,7 @@ mod frustum_tests {
         let mut renderer =
             ForwardRenderer::new(GpuContext::headless().unwrap(), TextureFormat::Rgba8Unorm, 64, 64).unwrap();
         let original = renderer.targets.hdr_texture.clone();
-        renderer.set_attachment_budget(Some(64 * 64 * 12)).unwrap();
+        renderer.set_attachment_budget(Some(attachment_bytes(64, 64, AttachmentEffects::default()).unwrap())).unwrap();
         renderer.resize(64, 64).unwrap();
         assert_eq!(renderer.targets.hdr_texture, original);
         assert!(renderer.resize(128, 128).is_err());

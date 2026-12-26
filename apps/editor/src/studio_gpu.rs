@@ -51,7 +51,10 @@ pub struct ViewportStats {
     pub shadow_texture_bytes: u64,
     /// Retained CPU water geometry mirrors and update scratch capacity.
     pub water_cpu_update_bytes: Option<usize>,
-    pub hdr_depth_bytes: Option<u64>,
+    /// Estimated logical bytes across persistent screen-sized renderer targets.
+    pub screen_attachment_memory: Option<gv_render_wgpu::ScreenAttachmentMemory>,
+    pub screen_attachment_budget_bytes: Option<u64>,
+    pub screen_attachment_budget_remaining_bytes: Option<u64>,
     pub last_submit_time: Option<Duration>,
 }
 
@@ -61,6 +64,8 @@ pub struct GpuViewport {
     target: wgpu::Texture,
     size: [u32; 2],
     requested_size: Option<[u32; 2]>,
+    rejected_size: Option<[u32; 2]>,
+    last_resolution_error: Option<String>,
     texture: Option<egui::TextureId>,
     previous_boxes: Vec<BoxInstance>,
     previous_camera: [f32; 16],
@@ -90,8 +95,18 @@ impl GpuViewport {
     /// Set an explicit offscreen render resolution for the Studio viewport.
     pub fn set_render_resolution(&mut self, size: [u32; 2]) {
         if size.iter().all(|v| *v > 0 && *v <= 4096) {
+            if self.rejected_size == Some(size) {
+                return;
+            }
+            self.rejected_size = None;
             self.requested_size = Some(size);
+            self.last_resolution_error = None;
         }
+    }
+
+    /// Take a non-fatal resolution-change error while keeping the old viewport active.
+    pub fn take_resolution_error(&mut self) -> Option<String> {
+        self.last_resolution_error.take()
     }
 
     /// Apply a renderer preset and invalidate the cached viewport when it changes.
@@ -100,6 +115,13 @@ impl GpuViewport {
             self.renderer.set_render_quality(quality);
             self.mesh_dirty = true;
         }
+    }
+
+    /// Cap persistent screen target storage, excluding driver overhead and other GPU resources.
+    pub fn set_screen_attachment_budget(&mut self, budget: Option<u64>) -> Result<(), String> {
+        self.renderer.set_attachment_budget(budget).map_err(|error| error.to_string())?;
+        self.rejected_size = None;
+        Ok(())
     }
 
     pub fn upload_skin(
@@ -147,7 +169,9 @@ impl GpuViewport {
             indexed_material_bytes: self.renderer.indexed_material_storage_bytes(),
             shadow_texture_bytes: self.renderer.shadow_texture_bytes(),
             water_cpu_update_bytes: self.renderer.water_cpu_update_capacity_bytes().ok(),
-            hdr_depth_bytes: self.renderer.attachment_pool_bytes().ok(),
+            screen_attachment_memory: self.renderer.screen_attachment_memory().ok(),
+            screen_attachment_budget_bytes: self.renderer.attachment_budget(),
+            screen_attachment_budget_remaining_bytes: self.renderer.attachment_budget_remaining().ok().flatten(),
             last_submit_time: self.last_submit_time,
         }
     }
@@ -177,6 +201,8 @@ impl GpuViewport {
             target,
             size,
             requested_size: None,
+            rejected_size: None,
+            last_resolution_error: None,
             texture: None,
             previous_boxes: Vec::new(),
             previous_camera: [f32::NAN; 16],
@@ -302,7 +328,12 @@ impl GpuViewport {
         }
         let submit_started = Instant::now();
         if resized {
-            self.renderer.resize(width, height).map_err(|e| e.to_string())?;
+            if let Err(error) = self.renderer.resize(width, height) {
+                self.requested_size = None;
+                self.rejected_size = Some(size);
+                self.last_resolution_error = Some(format!("Render resolution was rejected: {error}"));
+                return Ok(self.texture);
+            }
             self.target = attachments(&self.renderer, size);
             self.size = size;
         }

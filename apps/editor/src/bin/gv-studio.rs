@@ -175,6 +175,64 @@ impl RenderResolution {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum ScreenAttachmentBudget {
+    Unlimited,
+    MiB64,
+    MiB128,
+    MiB256,
+    MiB512,
+}
+
+impl ScreenAttachmentBudget {
+    const ALL: [Self; 5] = [Self::Unlimited, Self::MiB64, Self::MiB128, Self::MiB256, Self::MiB512];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Unlimited => "Unlimited",
+            Self::MiB64 => "64 MiB",
+            Self::MiB128 => "128 MiB",
+            Self::MiB256 => "256 MiB",
+            Self::MiB512 => "512 MiB",
+        }
+    }
+
+    fn bytes(self) -> Option<u64> {
+        match self {
+            Self::Unlimited => None,
+            Self::MiB64 => Some(64 * 1_048_576),
+            Self::MiB128 => Some(128 * 1_048_576),
+            Self::MiB256 => Some(256 * 1_048_576),
+            Self::MiB512 => Some(512 * 1_048_576),
+        }
+    }
+
+    fn preferences_path() -> Option<std::path::PathBuf> {
+        std::env::var_os("APPDATA")
+            .map(|dir| std::path::PathBuf::from(dir).join("G-VISION").join("studio-screen-budget.txt"))
+    }
+
+    fn load() -> Self {
+        let mib = Self::preferences_path()
+            .and_then(|path| read_editor_preference(&path))
+            .and_then(|value| value.trim().parse::<u64>().ok());
+        match mib {
+            Some(64) => Self::MiB64,
+            Some(128) => Self::MiB128,
+            Some(256) => Self::MiB256,
+            Some(512) => Self::MiB512,
+            _ => Self::Unlimited,
+        }
+    }
+
+    fn save(self) -> std::io::Result<()> {
+        let path = Self::preferences_path().ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        let mib = self.bytes().map_or(0, |bytes| bytes / 1_048_576);
+        std::fs::write(path, mib.to_string())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct StudioQuality(gv_render_wgpu::RenderQuality);
 
 impl StudioQuality {
@@ -453,6 +511,7 @@ struct Studio {
     marquee_additive: bool,
     render_resolution: RenderResolution,
     render_quality: StudioQuality,
+    screen_attachment_budget: ScreenAttachmentBudget,
     gpu: Option<studio_gpu::GpuViewport>,
     gpu_state: Option<egui_wgpu::RenderState>,
     gpu_failed: bool,
@@ -762,6 +821,20 @@ impl Studio {
         self.status = match quality.save() {
             Ok(()) => format!("Render quality set to {}", quality.label()),
             Err(error) => format!("Quality applied, preferences could not be saved: {error}"),
+        };
+    }
+
+    fn apply_screen_attachment_budget(&mut self, budget: ScreenAttachmentBudget) {
+        if let Some(gpu) = &mut self.gpu {
+            if let Err(error) = gpu.set_screen_attachment_budget(budget.bytes()) {
+                self.status = format!("Screen attachment budget was not applied: {error}");
+                return;
+            }
+        }
+        self.screen_attachment_budget = budget;
+        self.status = match budget.save() {
+            Ok(()) => format!("Screen attachment budget set to {}", budget.label()),
+            Err(error) => format!("Budget applied, preferences could not be saved: {error}"),
         };
     }
 
@@ -2062,6 +2135,14 @@ impl eframe::App for Studio {
                             };
                         }
                     }
+                    ui.separator();
+                    ui.label("Screen target memory budget");
+                    for preset in ScreenAttachmentBudget::ALL {
+                        if ui.selectable_label(self.screen_attachment_budget == preset, preset.label()).clicked() {
+                            self.apply_screen_attachment_budget(preset);
+                        }
+                    }
+                    ui.small("Caps HDR, depth, and enabled post-effect targets only.");
                     ui.label("Render quality");
                     for preset in StudioQuality::ALL {
                         if ui.selectable_label(self.render_quality == preset, preset.label()).clicked() {
@@ -2387,8 +2468,27 @@ impl eframe::App for Studio {
                         .saturating_add(scene_scratch_bytes)
                         .saturating_add(viewport.water_cpu_update_bytes.unwrap_or(0));
                     ui.label(format!("Tracked CPU subtotal: {:.1} MiB", tracked_cpu_bytes as f64 / 1_048_576.));
-                    if let Some(bytes) = viewport.hdr_depth_bytes {
-                        ui.label(format!("HDR + depth: {:.1} MiB", bytes as f64 / 1_048_576.));
+                    if let Some(memory) = viewport.screen_attachment_memory {
+                        ui.label(format!("Screen attachments: {:.1} MiB", memory.total as f64 / 1_048_576.));
+                        if let Some(budget) = viewport.screen_attachment_budget_bytes {
+                            let remaining = viewport.screen_attachment_budget_remaining_bytes.unwrap_or(0);
+                            ui.label(format!(
+                                "Attachment budget: {:.0} MiB ({:.1} MiB remaining)",
+                                budget as f64 / 1_048_576.,
+                                remaining as f64 / 1_048_576.
+                            ));
+                        }
+                        ui.collapsing("Screen attachment breakdown", |ui| {
+                            let mib = |bytes: u64| bytes as f64 / 1_048_576.;
+                            ui.label(format!("HDR: {:.1} MiB", mib(memory.hdr)));
+                            ui.label(format!("Depth: {:.1} MiB", mib(memory.depth)));
+                            ui.label(format!("Surface data: {:.1} MiB", mib(memory.surface)));
+                            ui.label(format!("Motion: {:.1} MiB", mib(memory.motion)));
+                            ui.label(format!("Bloom: {:.1} MiB", mib(memory.bloom)));
+                            ui.label(format!("Ambient occlusion: {:.1} MiB", mib(memory.ambient_occlusion)));
+                            ui.label(format!("Reflections: {:.1} MiB", mib(memory.reflections)));
+                            ui.label(format!("Temporal history + resolve: {:.1} MiB", mib(memory.temporal)));
+                        });
                         let tracked_gpu_bytes = viewport
                             .viewport_color_bytes
                             .saturating_add(viewport.mesh_texture_bytes as u64)
@@ -2396,7 +2496,7 @@ impl eframe::App for Studio {
                             .saturating_add(viewport.water_geometry_buffer_bytes)
                             .saturating_add(viewport.indexed_material_bytes)
                             .saturating_add(viewport.shadow_texture_bytes)
-                            .saturating_add(bytes);
+                            .saturating_add(memory.total);
                         ui.label(format!("Tracked GPU subtotal: {:.1} MiB", tracked_gpu_bytes as f64 / 1_048_576.));
                     }
                     if let Some(time) = viewport.last_submit_time {
@@ -3021,7 +3121,14 @@ impl eframe::App for Studio {
                     .ok_or_else(|| "Studio GPU renderer unavailable".to_string())
                     .and_then(studio_gpu::GpuViewport::new)
                 {
-                    Ok(gpu) => self.gpu = Some(gpu),
+                    Ok(mut gpu) => {
+                        if let Err(error) = gpu.set_screen_attachment_budget(self.screen_attachment_budget.bytes()) {
+                            self.status = format!("Saved screen attachment budget was not applied: {error}");
+                            self.screen_attachment_budget = ScreenAttachmentBudget::Unlimited;
+                            let _ = self.screen_attachment_budget.save();
+                        }
+                        self.gpu = Some(gpu);
+                    }
                     Err(error) => {
                         self.gpu_failed = true;
                         self.status = format!("GPU viewport unavailable: {error}");
@@ -3114,6 +3221,9 @@ impl eframe::App for Studio {
                         self.gpu_failed = true;
                         self.status = format!("GPU viewport unavailable: {error}");
                     }
+                }
+                if let Some(error) = gpu.take_resolution_error() {
+                    self.status = error;
                 }
             }
             if self.gpu_failed {
@@ -3353,6 +3463,7 @@ fn main() -> eframe::Result {
         marquee_additive: false,
         render_resolution: RenderResolution::load(),
         render_quality: StudioQuality::load(),
+        screen_attachment_budget: ScreenAttachmentBudget::load(),
         gpu: None,
         gpu_state: None,
         gpu_failed: false,

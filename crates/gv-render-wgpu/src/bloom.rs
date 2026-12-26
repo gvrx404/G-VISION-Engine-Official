@@ -32,8 +32,8 @@ pub(crate) struct BloomTargets {
 }
 
 impl BloomTargets {
-    pub(crate) fn new(device: &Device, width: u32, height: u32) -> Self {
-        let size = [width.div_ceil(2), height.div_ceil(2)];
+    pub(crate) fn new(device: &Device, width: u32, height: u32, enabled: bool) -> Self {
+        let size = if enabled { [width.div_ceil(2), height.div_ceil(2)] } else { [1, 1] };
         let texture = || {
             device.create_texture(&TextureDescriptor {
                 label: Some("bloom target"),
@@ -168,6 +168,10 @@ impl Bloom {
 
     pub(crate) fn intensity(&self) -> f32 {
         self.config.map_or(0., |c| c.intensity)
+    }
+
+    pub(crate) fn config(&self) -> Option<BloomConfig> {
+        self.config
     }
 
     pub(crate) fn encode(&self, encoder: &mut CommandEncoder, size: [u32; 2]) {
