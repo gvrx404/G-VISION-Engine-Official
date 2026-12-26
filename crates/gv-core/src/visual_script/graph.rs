@@ -6,6 +6,7 @@
 //! Compile once, then start an independent instance for each Play session.
 
 use super::{Action, Condition, Effect, Event, Link, Script, MAX_ACTIONS};
+use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
 
@@ -165,10 +166,10 @@ impl Node {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Graph {
-    defaults: Box<[Value]>,
-    nodes: Box<[Node]>,
+    defaults: Arc<[Value]>,
+    nodes: Arc<[Node]>,
 }
 
 impl Graph {
@@ -216,23 +217,40 @@ impl Graph {
                 Node { event: link.event, op: Op::Act { condition: link.condition, action: link.action, next } }
             })
             .collect();
-        Self { defaults: Box::default(), nodes }
+        Self { defaults: Arc::default(), nodes }
     }
 
-    pub fn start(&self) -> Instance<'_> {
+    pub fn defaults(&self) -> &[Value] {
+        &self.defaults
+    }
+
+    pub fn nodes(&self) -> &[Node] {
+        &self.nodes
+    }
+
+    /// Share the immutable program so the play session can outlive its source object.
+    pub fn start(&self) -> Instance {
         let mut values = [Value::Bool(false); MAX_VARIABLES];
         values[..self.defaults.len()].copy_from_slice(&self.defaults);
-        Instance { graph: self, values }
+        Instance { graph: self.clone(), values }
     }
 }
 
 /// Per-object state. Discard on Stop. Dispatch performs no heap allocations.
-pub struct Instance<'a> {
-    graph: &'a Graph,
+pub struct Instance {
+    graph: Graph,
     values: [Value; MAX_VARIABLES],
 }
 
-impl Instance<'_> {
+/// An executed operation. An action with a false guard produces no step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Step {
+    Set,
+    Branch(bool),
+    Effect(Effect),
+}
+
+impl Instance {
     pub fn variables(&self) -> &[Value] {
         &self.values[..self.graph.defaults.len()]
     }
@@ -243,9 +261,28 @@ impl Instance<'_> {
         &mut self,
         event: Event,
         elapsed: Duration,
-        mut emission: f32,
+        emission: f32,
         mut emit: impl FnMut(usize, Effect),
     ) -> Result<(), InvalidEmission> {
+        self.dispatch_while(event, elapsed, emission, |index, step| {
+            if let Step::Effect(effect) = step {
+                emit(index, effect);
+            }
+            true
+        })
+        .map(|_| ())
+    }
+
+    /// Observe assignments, branch choices and applied effects in execution order.
+    /// Returning false from the visitor interrupts the dispatch immediately and
+    /// returns Ok(false). Earlier operations remain committed.
+    pub fn dispatch_while(
+        &mut self,
+        event: Event,
+        elapsed: Duration,
+        mut emission: f32,
+        mut visit: impl FnMut(usize, Step) -> bool,
+    ) -> Result<bool, InvalidEmission> {
         if !emission.is_finite() {
             return Err(InvalidEmission);
         }
@@ -255,10 +292,17 @@ impl Instance<'_> {
             cursor = match nodes[index].op {
                 Op::Set { slot, value, next } => {
                     self.values[slot] = value.read(&self.values, emission);
+                    if !visit(index, Step::Set) {
+                        return Ok(false);
+                    }
                     next
                 }
                 Op::Branch { left, compare, right, yes, no } => {
-                    if compare.test(left.read(&self.values, emission), right.read(&self.values, emission)) {
+                    let taken = compare.test(left.read(&self.values, emission), right.read(&self.values, emission));
+                    if !visit(index, Step::Branch(taken)) {
+                        return Ok(false);
+                    }
+                    if taken {
                         yes
                     } else {
                         no
@@ -270,13 +314,15 @@ impl Instance<'_> {
                         if let Effect::Emission(value) = effect {
                             emission = value;
                         }
-                        emit(index, effect);
+                        if !visit(index, Step::Effect(effect)) {
+                            return Ok(false);
+                        }
                     }
                     next
                 }
             };
         }
-        Ok(())
+        Ok(true)
     }
 }
 
