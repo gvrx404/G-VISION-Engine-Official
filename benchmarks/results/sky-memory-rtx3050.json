@@ -1,0 +1,11 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3050",
+  "disabled_sky_bytes": 8,
+  "imported_2x2_panorama_bytes": 40,
+  "normal_sky_bytes": 65536,
+  "solar_cycle_48_samples_bytes": 3145728,
+  "after_cycle_reset_bytes": 65536,
+  "bytes_not_reserved_while_cycle_inactive": 3080192,
+  "passed": true,
+  "captured_at_utc": "2026-12-26T01:15:39Z"
+}

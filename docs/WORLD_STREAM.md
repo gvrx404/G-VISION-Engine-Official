@@ -187,19 +187,22 @@ capacity, cached streamed material texture residency and the combined tracked
 GPU estimate. The stream estimate includes manifest and retained evictions.
 
 The [local RTX 3050 release result](../benchmarks/results/integrated-world-rtx3050.json)
-was refreshed on 2026-12-26. The 80-frame default-settings run recorded wall p95 0.914 ms,
+was refreshed on 2026-12-26. The 80-frame default-settings run recorded wall p95 0.924 ms,
 79 collision hits, and 16 streamed instances of an embedded-texture glTF mesh.
 Tracked scene CPU payload peaked at 2,973,474 bytes. Terrain cache and upload
 snapshot peaks were 1,723,392 and 1,298,528 bytes respectively; category peaks
 are sampled independently and are not additive. The tracked GPU subtotal was
-3,145,836 bytes: 1,310,720 mesh-buffer bytes, 1,835,052 screen-attachment
-bytes, and 64 cached mesh-texture bytes. Disabled post effects now retain 1×1
+20,194,632 bytes: 1,310,720 mesh-buffer bytes, 1,835,076 screen-attachment
+bytes, 17,039,392 shadow-texture bytes, 9,232 environment/probe bytes, 140
+clustered-light bytes, 8 disabled-sky bytes, and 64 cached mesh-texture bytes.
+Disabled clouds and post effects now retain 1×1
 fallback targets. At 256 × 256, enabling bloom, AO, reflections, and temporal
-AA raises screen attachments to 3,932,160 bytes. At 1920 × 1080 the corresponding
+AA raises screen attachments to 3,932,176 bytes. At 1920 × 1080 the corresponding
 estimates are 55.4 MiB with those effects disabled and 118.7 MiB with all four
-enabled. The all-effects benchmark also verified budget rejection rollback and
-cycled effect targets off and on before rendering. Sampled process memory
-peaked at 134,488,064 bytes; this working-set sample excludes GPU VRAM.
+enabled. Cloud history adds 31.6 MiB at 1080p while clouds are enabled; off, it
+uses only 16 bytes. The all-effects benchmark also verified budget rejection rollback and
+cycled effect targets off and on before rendering. The tracked GPU subtotal in
+that run was 22,291,740 bytes. Sampled process memory peaked at 134,885,376 bytes; this working-set sample excludes GPU VRAM.
 Studio's resolution menu now previews this screen-target estimate for each preset
 and marks choices above the configured screen-target cap before they are selected.
 A 512-byte cache budget evicted the 776-byte mesh after upload, leaving zero

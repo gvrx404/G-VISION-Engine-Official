@@ -1,0 +1,21 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3050",
+  "workload": "clustered-forward-1024-lights-v1",
+  "clustered_light_gpu_bytes": 4049252,
+  "clustered_light_cpu_bytes": 5488404,
+  "wall_ms": [
+    1.9965,
+    2.2023,
+    1.9582,
+    1.9257,
+    3.3724,
+    2.282,
+    1.9561,
+    1.9169,
+    1.9324,
+    1.8921,
+    2.0572,
+    1.9131
+  ],
+  "captured_at_utc": "2026-12-26T00:54:08Z"
+}

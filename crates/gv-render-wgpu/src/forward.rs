@@ -88,6 +88,7 @@ fn map_ao(uv: vec2f, id: u32) -> vec4f {
 "#;
 const HDR: TextureFormat = TextureFormat::Rgba16Float;
 const DEPTH: TextureFormat = TextureFormat::Depth32Float;
+const SUN_SHADOW_RESOLUTION: u32 = 2048;
 const LIMIT: usize = 8192;
 
 #[repr(C)]
@@ -128,6 +129,11 @@ impl MeshBufferMemory {
     pub fn total_bytes(self) -> u64 {
         self.vertex_bytes.saturating_add(self.previous_position_bytes).saturating_add(self.index_bytes)
     }
+}
+
+fn reusable_mesh_buffer(buffer: &Buffer, required_bytes: u64) -> bool {
+    let retained_limit = required_bytes.saturating_mul(2).max(4);
+    buffer.size() >= required_bytes && buffer.size() <= retained_limit
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -659,19 +665,23 @@ pub struct ScreenAttachmentMemory {
     pub depth: u64,
     pub surface: u64,
     pub motion: u64,
+    pub clouds: u64,
     pub bloom: u64,
     pub ambient_occlusion: u64,
     pub reflections: u64,
     pub temporal: u64,
+    pub water_refraction: u64,
     pub total: u64,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct AttachmentEffects {
     bloom: bool,
+    clouds: bool,
     ambient_occlusion: bool,
     reflections: bool,
     temporal: bool,
+    water_refraction: bool,
 }
 
 fn attachment_memory(width: u32, height: u32, effects: AttachmentEffects) -> Option<ScreenAttachmentMemory> {
@@ -680,6 +690,8 @@ fn attachment_memory(width: u32, height: u32, effects: AttachmentEffects) -> Opt
     let hdr = TextureClass { width, height, format: HDR, usage };
     let depth_class = TextureClass { width, height, format: DEPTH, usage };
     let hdr_storage = TextureClass { width, height, format: HDR, usage: storage };
+    let cloud_size = if effects.clouds { [width, height] } else { [1, 1] };
+    let cloud = TextureClass { width: cloud_size[0], height: cloud_size[1], format: HDR, usage };
     let bloom_size = if effects.bloom { [width, height] } else { [2, 2] };
     let half_hdr = TextureClass {
         width: bloom_size[0].div_ceil(2),
@@ -699,18 +711,40 @@ fn attachment_memory(width: u32, height: u32, effects: AttachmentEffects) -> Opt
     let temporal_size = if effects.temporal { [width, height] } else { [1, 1] };
     let temporal_class =
         TextureClass { width: temporal_size[0], height: temporal_size[1], format: HDR, usage: storage };
+    let water_size = if effects.water_refraction { [width, height] } else { [1, 1] };
+    let water = TextureClass {
+        width: water_size[0],
+        height: water_size[1],
+        format: TextureFormat::Rgba16Float,
+        usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
+    };
     let hdr = texture_bytes(&[hdr]).ok()?;
     let depth = texture_bytes(&[depth_class]).ok()?;
     let surface = texture_bytes(&[hdr_storage]).ok()?;
     let motion = surface;
+    let clouds = texture_bytes(&[cloud, cloud]).ok()?;
     let bloom = texture_bytes(&[half_hdr, half_hdr]).ok()?;
     let ambient_occlusion = texture_bytes(&[ao]).ok()?;
     let reflections = texture_bytes(&[reflections_class]).ok()?;
     let temporal = texture_bytes(&[temporal_class, temporal_class]).ok()?;
-    let total = [hdr, depth, surface, motion, bloom, ambient_occlusion, reflections, temporal]
-        .into_iter()
-        .try_fold(0_u64, u64::checked_add)?;
-    Some(ScreenAttachmentMemory { hdr, depth, surface, motion, bloom, ambient_occlusion, reflections, temporal, total })
+    let water_refraction = texture_bytes(&[water]).ok()?;
+    let total =
+        [hdr, depth, surface, motion, clouds, bloom, ambient_occlusion, reflections, temporal, water_refraction]
+            .into_iter()
+            .try_fold(0_u64, u64::checked_add)?;
+    Some(ScreenAttachmentMemory {
+        hdr,
+        depth,
+        surface,
+        motion,
+        clouds,
+        bloom,
+        ambient_occlusion,
+        reflections,
+        temporal,
+        water_refraction,
+        total,
+    })
 }
 
 fn attachment_bytes(width: u32, height: u32, effects: AttachmentEffects) -> Option<u64> {
@@ -1703,7 +1737,11 @@ impl ForwardRenderer {
         });
         let shadow = pipeline(&gpu, SCENE, HDR, Stage::Shadow)?;
         let shadow_camera = bind(&gpu.device, 0, &shadow, camera.as_entire_binding())?;
-        let sun_depth = view(&gpu.device, Extent3d { width: 2048, height: 2048, depth_or_array_layers: 1 }, DEPTH);
+        let sun_depth = view(
+            &gpu.device,
+            Extent3d { width: SUN_SHADOW_RESOLUTION, height: SUN_SHADOW_RESOLUTION, depth_or_array_layers: 1 },
+            DEPTH,
+        );
         let foliage_lighting_layout = crate::instanced_mesh::foliage_lighting_layout(&gpu.device);
         let fog = VolumetricFog::new(&gpu, HDR, &targets.depth, &sun_depth)?;
         let underwater = Underwater::new(&gpu, HDR, &targets.depth)?;
@@ -1879,6 +1917,12 @@ impl ForwardRenderer {
             || !(0. ..=64.).contains(&refraction_pixels)
         {
             return Err(GpuError::Frame("invalid water settings"));
+        }
+        if self.water_scene.is_none() {
+            let [width, height] = self.targets.size;
+            let mut effects = self.attachment_effects();
+            effects.water_refraction = true;
+            Self::check_attachment_budget(width, height, self.attachment_budget, effects)?;
         }
         let mut renderer = crate::water_surface::WaterRenderer::new(&self.gpu, mesh, HDR, DEPTH)?;
         let scene = self.water_scene.get_or_insert_with(|| water_snapshot(&self.gpu.device, self.targets.size));
@@ -2296,9 +2340,11 @@ impl ForwardRenderer {
     fn attachment_effects(&self) -> AttachmentEffects {
         AttachmentEffects {
             bloom: self.bloom.intensity() > 0.,
+            clouds: self.clouds.enabled(),
             ambient_occlusion: self.ambient_occlusion.enabled(),
             reflections: self.screen_reflections.enabled(),
             temporal: self.temporal_aa.enabled(),
+            water_refraction: self.water_scene.is_some(),
         }
     }
 
@@ -2356,6 +2402,27 @@ impl ForwardRenderer {
         })
     }
 
+    /// Retained CPU capacities for mesh positions, indices, draw visibility and bounds scratch vectors.
+    /// Bounds-tree storage, allocator metadata, and GPU resources are excluded.
+    pub fn mesh_cpu_buffer_bytes(&self) -> usize {
+        self.mesh_buffers.as_ref().map_or(0, |batch| {
+            let bytes = |capacity: usize, stride: usize| capacity.saturating_mul(stride);
+            [
+                bytes(batch.current_positions.capacity(), std::mem::size_of::<[f32; 3]>()),
+                bytes(batch.index_data.capacity(), std::mem::size_of::<u32>()),
+                bytes(batch.motion_ranges.capacity(), std::mem::size_of::<std::ops::Range<usize>>()),
+                bytes(batch.draws.capacity(), std::mem::size_of::<MeshBatchDraw>()),
+                bytes(batch.bounds_scratch.capacity(), std::mem::size_of::<(glam::Vec3, glam::Vec3)>()),
+                bytes(batch.bounds_updates.capacity(), std::mem::size_of::<(usize, glam::Vec3, glam::Vec3)>()),
+                bytes(batch.camera_visible.capacity(), std::mem::size_of::<bool>()),
+                bytes(batch.shadow_visible.capacity(), std::mem::size_of::<bool>()),
+                bytes(batch.transparent_order.capacity(), std::mem::size_of::<usize>()),
+            ]
+            .into_iter()
+            .fold(0usize, usize::saturating_add)
+        })
+    }
+
     /// Retained CPU capacity for water geometry mirrors and update scratch.
     /// GPU buffers and allocator overhead are excluded.
     pub fn water_cpu_update_capacity_bytes(&self) -> Result<usize, GpuError> {
@@ -2389,13 +2456,26 @@ impl ForwardRenderer {
         self.clustered_lights.memory_usage_bytes()
     }
 
-    /// Logical Depth32Float bytes across directional, spot, and point shadow textures.
+    /// Logical storage for the retained sky panorama and optional imported HDR panorama.
+    pub fn sky_texture_bytes(&self) -> u64 {
+        self.sky.texture_bytes()
+    }
+
+    /// Logical storage for environment cubes, BRDF data and local reflection probes.
+    pub fn environment_memory_bytes(&self) -> u64 {
+        self.environment.memory_bytes()
+    }
+
+    /// Logical Depth32Float bytes across the dedicated sun, cascade, spot and point shadow textures.
     pub fn shadow_texture_bytes(&self) -> u64 {
-        self.cascades
-            .maps
-            .allocated_bytes()
-            .saturating_add(self.spot_shadow.atlas.allocated_bytes())
-            .saturating_add(self.point_shadows.shadow_texture_bytes())
+        let sun = u64::from(SUN_SHADOW_RESOLUTION).saturating_mul(u64::from(SUN_SHADOW_RESOLUTION)).saturating_mul(4);
+        sun.saturating_add(
+            self.cascades
+                .maps
+                .allocated_bytes()
+                .saturating_add(self.spot_shadow.atlas.allocated_bytes())
+                .saturating_add(self.point_shadows.shadow_texture_bytes()),
+        )
     }
 
     /// Configured limit for screen-sized renderer attachment storage.
@@ -2563,8 +2643,9 @@ impl ForwardRenderer {
     ) -> Result<(), GpuError> {
         self.sky.configure(&self.gpu, config)?;
         self.sync_water_sky();
-        if config.is_none() {
+        if config.is_none() && self.clouds.enabled() {
             self.clouds.configure(None)?;
+            self.clouds.bind(&self.gpu.device, &self.targets.depth, self.targets.size);
         }
         self.temporal_aa.scene_changed();
         Ok(())
@@ -2635,7 +2716,18 @@ impl ForwardRenderer {
         if config.is_some() && !self.sky.enabled() {
             return Err(GpuError::Frame("clouds require an atmosphere background"));
         }
+        let was_enabled = self.clouds.enabled();
+        let enabled = config.is_some();
+        if was_enabled != enabled {
+            let mut effects = self.attachment_effects();
+            effects.clouds = enabled;
+            let [width, height] = self.targets.size;
+            Self::check_attachment_budget(width, height, self.attachment_budget, effects)?;
+        }
         self.clouds.configure(config)?;
+        if was_enabled != enabled {
+            self.clouds.bind(&self.gpu.device, &self.targets.depth, self.targets.size);
+        }
         self.temporal_aa.scene_changed();
         Ok(())
     }
@@ -3985,7 +4077,7 @@ impl ForwardRenderer {
         }
         let upload = |old: Option<Buffer>, label: &str, usage: BufferUsages, data: &[u8]| {
             let size = data.len() as u64;
-            let buffer = old.filter(|buffer| buffer.size() >= size).unwrap_or_else(|| {
+            let buffer = old.filter(|buffer| reusable_mesh_buffer(buffer, size)).unwrap_or_else(|| {
                 let capacity = size.next_power_of_two().min(self.gpu.device.limits().max_buffer_size);
                 self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some(label),
@@ -3998,7 +4090,7 @@ impl ForwardRenderer {
             buffer
         };
         let (vertex, vertex_bytes) = if let Some(buffer) = old_vertex.filter(|buffer| {
-            buffer.size() >= std::mem::size_of_val(vertices) as u64
+            reusable_mesh_buffer(buffer, std::mem::size_of_val(vertices) as u64)
                 && unchanged_vertices <= old_vertex_count
                 && unchanged_vertices <= vertices.len()
         }) {
@@ -4021,8 +4113,8 @@ impl ForwardRenderer {
                 std::mem::size_of_val(vertices),
             )
         };
-        let (previous_positions, previous_bytes) = if let Some(buffer) =
-            old_previous.filter(|buffer| buffer.size() >= std::mem::size_of_val(current_positions.as_slice()) as u64)
+        let (previous_positions, previous_bytes) = if let Some(buffer) = old_previous
+            .filter(|buffer| reusable_mesh_buffer(buffer, std::mem::size_of_val(current_positions.as_slice()) as u64))
         {
             if previous_prefix < current_positions.len() {
                 self.gpu.queue.write_buffer(
@@ -4045,25 +4137,30 @@ impl ForwardRenderer {
         };
         // A streamed batch can retain a large index prefix while its draw
         // ranges change. Reuse the allocation and write only the changed tail.
-        let (index, index_bytes) =
-            if let Some(buffer) = old_index.filter(|buffer| buffer.size() >= std::mem::size_of_val(indices) as u64) {
-                let prefix = common_index_prefix(indices, &old_indices);
-                if prefix < indices.len() {
-                    self.gpu.queue.write_buffer(
-                        &buffer,
-                        (prefix * std::mem::size_of::<u32>()) as u64,
-                        bytemuck::cast_slice(&indices[prefix..]),
-                    );
-                }
-                (buffer, (indices.len() - prefix) * std::mem::size_of::<u32>())
-            } else {
-                (
-                    upload(None, "mesh indices", BufferUsages::INDEX, bytemuck::cast_slice(indices)),
-                    std::mem::size_of_val(indices),
-                )
-            };
+        let (index, index_bytes) = if let Some(buffer) =
+            old_index.filter(|buffer| reusable_mesh_buffer(buffer, std::mem::size_of_val(indices) as u64))
+        {
+            let prefix = common_index_prefix(indices, &old_indices);
+            if prefix < indices.len() {
+                self.gpu.queue.write_buffer(
+                    &buffer,
+                    (prefix * std::mem::size_of::<u32>()) as u64,
+                    bytemuck::cast_slice(&indices[prefix..]),
+                );
+            }
+            (buffer, (indices.len() - prefix) * std::mem::size_of::<u32>())
+        } else {
+            (
+                upload(None, "mesh indices", BufferUsages::INDEX, bytemuck::cast_slice(indices)),
+                std::mem::size_of_val(indices),
+            )
+        };
         old_indices.clear();
         old_indices.extend_from_slice(indices);
+        let index_snapshot_floor = indices.len().max(256);
+        if old_indices.capacity() > index_snapshot_floor.saturating_mul(2) {
+            old_indices.shrink_to(index_snapshot_floor);
+        }
         self.mesh_buffers = Some(MeshBatch {
             vertices: vertex,
             previous_positions,
@@ -5296,11 +5393,20 @@ mod frustum_tests {
 
     #[test]
     fn screen_attachment_budget_checks_resize_dimensions() {
-        let full = AttachmentEffects { bloom: true, ambient_occlusion: true, reflections: true, temporal: true };
-        assert_eq!(attachment_bytes(1920, 1080, full), Some(124_416_000));
-        assert!(ForwardRenderer::check_attachment_budget(1920, 1080, Some(124_416_000), full).is_ok());
-        assert!(ForwardRenderer::check_attachment_budget(1920, 1080, Some(124_415_999), full).is_err());
+        let full = AttachmentEffects {
+            bloom: true,
+            clouds: false,
+            ambient_occlusion: true,
+            reflections: true,
+            temporal: true,
+            water_refraction: false,
+        };
+        assert_eq!(attachment_bytes(1920, 1080, full), Some(124_416_024));
+        assert!(ForwardRenderer::check_attachment_budget(1920, 1080, Some(124_416_024), full).is_ok());
+        assert!(ForwardRenderer::check_attachment_budget(1920, 1080, Some(124_416_023), full).is_err());
         assert!(ForwardRenderer::check_attachment_budget(u32::MAX, u32::MAX, None, full).is_err());
+        let water = AttachmentEffects { water_refraction: true, ..AttachmentEffects::default() };
+        assert_eq!(attachment_memory(128, 128, water).unwrap().water_refraction, 131_072);
     }
 
     #[test]

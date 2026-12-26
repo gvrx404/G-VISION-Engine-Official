@@ -2451,12 +2451,16 @@ impl eframe::App for Studio {
                         viewport.viewport_color_bytes as f64 / 1_048_576.
                     ));
                     ui.label(format!(
-                        "Scene texture payload estimate: {:.1} MiB",
+                        "Scene texture source + mip payload: {:.1} MiB",
                         viewport.mesh_texture_bytes as f64 / 1_048_576.
                     ));
                     ui.label(format!(
                         "Scene mesh GPU buffers: {:.1} MiB",
                         viewport.mesh_buffer_bytes as f64 / 1_048_576.
+                    ));
+                    ui.label(format!(
+                        "Mesh CPU buffers and scratch: {:.1} MiB",
+                        viewport.mesh_cpu_buffer_bytes as f64 / 1_048_576.
                     ));
                     ui.label(format!(
                         "Water geometry GPU buffers: {:.1} MiB",
@@ -2469,6 +2473,19 @@ impl eframe::App for Studio {
                     ui.label(format!(
                         "Shadow depth textures: {:.1} MiB",
                         viewport.shadow_texture_bytes as f64 / 1_048_576.
+                    ));
+                    ui.label(format!(
+                        "Clustered light GPU buffers: {:.1} MiB",
+                        viewport.clustered_light_gpu_bytes as f64 / 1_048_576.
+                    ));
+                    ui.label(format!(
+                        "Clustered light CPU tables: {:.1} MiB",
+                        viewport.clustered_light_cpu_bytes as f64 / 1_048_576.
+                    ));
+                    ui.label(format!("Sky panoramas: {:.2} MiB", viewport.sky_texture_bytes as f64 / 1_048_576.));
+                    ui.label(format!(
+                        "Environment + probes: {:.2} MiB",
+                        viewport.environment_memory_bytes as f64 / 1_048_576.
                     ));
                     ui.label(format!("Decoded mesh cache: {:.1} MiB", decoded_mesh_bytes as f64 / 1_048_576.));
                     ui.label(format!("Collision cache: {:.1} MiB", collision_bytes as f64 / 1_048_576.));
@@ -2494,10 +2511,14 @@ impl eframe::App for Studio {
                     }
                     ui.small("Releases retained capacity after large water footprint changes.");
                     let tracked_cpu_bytes = decoded_mesh_bytes
+                        .saturating_add(viewport.mesh_texture_bytes)
+                        .saturating_add(viewport.mesh_cpu_buffer_bytes)
                         .saturating_add(collision_bytes)
                         .saturating_add(scene_scratch_bytes)
-                        .saturating_add(viewport.water_cpu_update_bytes.unwrap_or(0));
+                        .saturating_add(viewport.water_cpu_update_bytes.unwrap_or(0))
+                        .saturating_add(usize::try_from(viewport.clustered_light_cpu_bytes).unwrap_or(usize::MAX));
                     ui.label(format!("Tracked CPU subtotal: {:.1} MiB", tracked_cpu_bytes as f64 / 1_048_576.));
+                    ui.small("Logical retained payload; excludes bounds-tree storage and allocator metadata.");
                     if let Some(memory) = viewport.screen_attachment_memory {
                         ui.label(format!("Screen attachments: {:.1} MiB", memory.total as f64 / 1_048_576.));
                         if let Some(budget) = viewport.screen_attachment_budget_bytes {
@@ -2514,10 +2535,12 @@ impl eframe::App for Studio {
                             ui.label(format!("Depth: {:.1} MiB", mib(memory.depth)));
                             ui.label(format!("Surface data: {:.1} MiB", mib(memory.surface)));
                             ui.label(format!("Motion: {:.1} MiB", mib(memory.motion)));
+                            ui.label(format!("Cloud history: {:.1} MiB", mib(memory.clouds)));
                             ui.label(format!("Bloom: {:.1} MiB", mib(memory.bloom)));
                             ui.label(format!("Ambient occlusion: {:.1} MiB", mib(memory.ambient_occlusion)));
                             ui.label(format!("Reflections: {:.1} MiB", mib(memory.reflections)));
                             ui.label(format!("Temporal history + resolve: {:.1} MiB", mib(memory.temporal)));
+                            ui.label(format!("Water refraction scene: {:.1} MiB", mib(memory.water_refraction)));
                         });
                         let tracked_gpu_bytes = viewport
                             .viewport_color_bytes
@@ -2526,8 +2549,14 @@ impl eframe::App for Studio {
                             .saturating_add(viewport.water_geometry_buffer_bytes)
                             .saturating_add(viewport.indexed_material_bytes)
                             .saturating_add(viewport.shadow_texture_bytes)
+                            .saturating_add(viewport.clustered_light_gpu_bytes)
+                            .saturating_add(viewport.sky_texture_bytes)
+                            .saturating_add(viewport.environment_memory_bytes)
                             .saturating_add(memory.total);
                         ui.label(format!("Tracked GPU subtotal: {:.1} MiB", tracked_gpu_bytes as f64 / 1_048_576.));
+                        ui.small(
+                            "Logical payload estimate; excludes driver overhead and GPU allocations not listed above.",
+                        );
                     }
                     if let Some(time) = viewport.last_submit_time {
                         ui.label(format!("CPU submission: {:.2} ms", time.as_secs_f64() * 1000.));

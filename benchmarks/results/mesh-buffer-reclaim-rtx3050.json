@@ -1,0 +1,13 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3050",
+  "large_mesh_buffer_bytes": 18874384,
+  "moderate_mesh_buffer_bytes": 18874384,
+  "shrunk_mesh_buffer_bytes": 592,
+  "released_bytes": 18873792,
+  "large_mesh_cpu_buffer_bytes": 1573022,
+  "moderate_mesh_cpu_buffer_bytes": 1573022,
+  "shrunk_mesh_cpu_buffer_bytes": 3230,
+  "released_cpu_bytes": 1569792,
+  "passed": true,
+  "captured_at_utc": "2026-12-26T01:38:41Z"
+}

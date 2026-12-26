@@ -4,6 +4,13 @@ use gv_render::environment::EnvironmentBake;
 use std::sync::OnceLock;
 use wgpu::*;
 
+fn cube_texture_bytes(size: u32, levels: u32, layers: u32) -> u64 {
+    (0..levels).fold(0u64, |total, level| {
+        let side = u64::from((size >> level).max(1));
+        total.saturating_add(side.saturating_mul(side).saturating_mul(u64::from(layers)).saturating_mul(8))
+    })
+}
+
 fn pack_environment_pixels(pixels: &[[f32; 4]]) -> Result<Vec<u16>, GpuError> {
     let count = pixels.len().checked_mul(4).ok_or(GpuError::Frame("environment upload size overflow"))?;
     let mut packed = Vec::new();
@@ -19,6 +26,7 @@ pub(crate) struct EnvironmentLighting {
     sampler: Sampler,
     params: Buffer,
     local: LocalProbes,
+    cube_bytes: u64,
 }
 
 impl EnvironmentLighting {
@@ -99,7 +107,15 @@ impl EnvironmentLighting {
             data[36..40].copy_from_slice(&[intensity, (levels - 1) as f32, lut_size as f32, 1.]);
         }
         gpu.queue.write_buffer(&params, 0, bytemuck::cast_slice(&data));
-        Ok(Self { _cube: cube, cube: cube_view, brdf, sampler, params, local: LocalProbes::new(gpu, &[])? })
+        Ok(Self {
+            _cube: cube,
+            cube: cube_view,
+            brdf,
+            sampler,
+            params,
+            local: LocalProbes::new(gpu, &[])?,
+            cube_bytes: cube_texture_bytes(size, levels, 6),
+        })
     }
 
     pub(crate) fn scene_entries(&self) -> [BindGroupEntry<'_>; 6] {
@@ -129,6 +145,7 @@ struct LocalProbes {
     _cube: Texture,
     cube: TextureView,
     params: Buffer,
+    cube_bytes: u64,
 }
 
 impl LocalProbes {
@@ -208,11 +225,24 @@ impl LocalProbes {
             dimension: Some(TextureViewDimension::CubeArray),
             ..Default::default()
         });
-        Ok(Self { _cube: cube, cube: view, params })
+        Ok(Self {
+            _cube: cube,
+            cube: view,
+            params,
+            cube_bytes: cube_texture_bytes(size, levels, 6 * probes.len().max(1) as u32),
+        })
     }
 }
 
 impl EnvironmentLighting {
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        self.cube_bytes
+            .saturating_add(self.brdf.size())
+            .saturating_add(self.params.size())
+            .saturating_add(self.local.cube_bytes)
+            .saturating_add(self.local.params.size())
+    }
+
     pub(crate) fn preserve_probes_from(&mut self, other: &Self) {
         self.local = other.local.clone();
     }

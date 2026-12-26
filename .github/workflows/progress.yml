@@ -39,6 +39,7 @@ jobs:
           git config user.name "gvrx404"
           git config user.email "113084091+gvrx404@users.noreply.github.com"
           for attempt in 1 2 3 4; do
+            python tools/progress/validate_milestones.py
             python tools/progress/render_status.py
             python tools/progress/history.py
             python tools/progress/build_site.py

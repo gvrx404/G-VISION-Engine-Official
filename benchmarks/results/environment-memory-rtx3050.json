@@ -1,0 +1,9 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3050",
+  "default_environment_bytes": 9232,
+  "small_baked_environment_bytes": 7120,
+  "one_local_probe_bytes": 11152,
+  "after_probe_removal_bytes": 7120,
+  "passed": true,
+  "captured_at_utc": "2026-12-26T01:30:00Z"
+}

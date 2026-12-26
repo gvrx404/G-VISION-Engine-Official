@@ -82,6 +82,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             samples.push(format!("{:.6}", start.elapsed().as_secs_f64() * 1000.));
         }
     }
-    println!("{{\"workload\":\"clustered-forward-1024-lights-v1\",\"wall_ms\":[{}]}}", samples.join(","));
+    let (clustered_light_gpu_bytes, clustered_light_cpu_bytes) = renderer.clustered_light_memory_bytes();
+    println!(
+        "{{\"workload\":\"clustered-forward-1024-lights-v1\",\"clustered_light_gpu_bytes\":{clustered_light_gpu_bytes},\"clustered_light_cpu_bytes\":{clustered_light_cpu_bytes},\"wall_ms\":[{}]}}",
+        samples.join(",")
+    );
     Ok(())
 }

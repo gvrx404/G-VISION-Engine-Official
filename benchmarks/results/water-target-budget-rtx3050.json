@@ -1,0 +1,15 @@
+{
+  "adapter": "NVIDIA GeForce RTX 3050",
+  "resolution": [
+    128,
+    128
+  ],
+  "baseline_bytes": 458820,
+  "fallback_bytes": 8,
+  "water_scene_bytes": 131072,
+  "enabled_total_bytes": 589884,
+  "disabled_total_bytes": 458820,
+  "budget_rejected": true,
+  "passed": true,
+  "captured_at_utc": "2026-12-26T01:47:44Z"
+}

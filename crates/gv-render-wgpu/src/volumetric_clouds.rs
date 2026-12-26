@@ -91,7 +91,7 @@ impl VolumetricClouds {
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let views = Self::targets(&gpu.device, color, size);
+        let views = Self::targets(&gpu.device, color, size, false);
         let bindings = Self::bindings(&gpu.device, &pipeline, &params, depth, &views);
         let shader = gpu.shader("cloud composite", include_str!("cloud_composite.wgsl"))?;
         let composite = gpu.device.create_render_pipeline(&RenderPipelineDescriptor {
@@ -148,7 +148,8 @@ impl VolumetricClouds {
             quality: VolumeQuality::default(),
         })
     }
-    fn targets(device: &Device, color: TextureFormat, size: [u32; 2]) -> [TextureView; 2] {
+    fn targets(device: &Device, color: TextureFormat, size: [u32; 2], enabled: bool) -> [TextureView; 2] {
+        let size = if enabled { size } else { [1, 1] };
         std::array::from_fn(|_| {
             device
                 .create_texture(&TextureDescriptor {
@@ -207,11 +208,14 @@ impl VolumetricClouds {
         })
     }
     pub(crate) fn bind(&mut self, device: &Device, depth: &TextureView, size: [u32; 2]) {
-        self.views = Self::targets(device, TextureFormat::Rgba16Float, size);
+        self.views = Self::targets(device, TextureFormat::Rgba16Float, size, self.config.is_some());
         self.bindings = Self::bindings(device, &self.pipeline, &self.params, depth, &self.views);
         self.composites = Self::composites(device, &self.composite, &self.views);
         self.previous = None;
         self.pending = None;
+    }
+    pub(crate) fn enabled(&self) -> bool {
+        self.config.is_some()
     }
     pub(crate) fn quality(&self) -> VolumeQuality {
         self.quality

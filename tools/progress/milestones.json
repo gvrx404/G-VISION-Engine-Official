@@ -241,7 +241,96 @@
           "status": "done",
           "paths": [
             "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/src/volumetric_clouds.rs",
             "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "crates/gv-render-wgpu/examples/cloud_target_budget_benchmark.rs",
+            "benchmarks/results/cloud-target-budget-rtx3050.json",
+            "docs/FRAME_GRAPH.md"
+          ]
+        },
+        {
+          "name": "Studio clustered-light GPU and CPU memory accounting",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/clustered_forward.rs",
+            "benchmarks/results/clustered-forward-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs"
+          ]
+        },
+        {
+          "name": "Demand-sized atmosphere sky storage and Studio memory telemetry",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/sky.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "crates/gv-render-wgpu/examples/sky_memory_benchmark.rs",
+            "benchmarks/results/sky-memory-rtx3050.json",
+            "benchmarks/results/integrated-world-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md"
+          ]
+        },
+        {
+          "name": "Reclaim oversized mesh buffers after scene shrink",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/mesh_buffer_reclaim_benchmark.rs",
+            "benchmarks/results/mesh-buffer-reclaim-rtx3050.json",
+            "docs/FRAME_GRAPH.md"
+          ]
+        },
+        {
+          "name": "Report retained CPU mesh working buffers in Studio",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md"
+          ]
+        },
+        {
+          "name": "Account for environment lighting and reflection probe GPU storage",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/environment.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/environment_memory_benchmark.rs",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "benchmarks/results/environment-memory-rtx3050.json",
+            "benchmarks/results/integrated-world-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md"
+          ]
+        },
+        {
+          "name": "Include dedicated sun shadow map in GPU totals",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
+            "benchmarks/results/integrated-world-rtx3050.json",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md",
+            "docs/WORLD_STREAM.md"
+          ]
+        },
+        {
+          "name": "Track and budget live water refraction scene memory",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/water_target_budget_benchmark.rs",
+            "benchmarks/results/water-target-budget-rtx3050.json",
+            "benchmarks/results/integrated-world-rtx3050.json",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/FRAME_GRAPH.md"
           ]
@@ -1804,6 +1893,14 @@
     {
       "name": "Production",
       "items": [
+        {
+          "name": "Fail progress publication on missing milestone evidence",
+          "status": "done",
+          "paths": [
+            "tools/progress/validate_milestones.py",
+            ".github/workflows/progress.yml"
+          ]
+        },
         {
           "name": "Fallible asset registry staging",
           "status": "done",

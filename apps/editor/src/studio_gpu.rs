@@ -43,12 +43,22 @@ pub struct ViewportStats {
     pub mesh_texture_bytes: usize,
     /// Allocated mesh vertex, previous-position, and index GPU buffers.
     pub mesh_buffer_bytes: u64,
+    /// Retained CPU capacities for mesh buffers and visibility scratch vectors.
+    pub mesh_cpu_buffer_bytes: usize,
     /// Allocated water vertex, history, shoreline and index GPU buffers.
     pub water_geometry_buffer_bytes: u64,
     /// Estimated record and texture-array payload for indexed materials.
     pub indexed_material_bytes: u64,
-    /// Logical depth texture bytes across directional, spot, and point shadows.
+    /// Logical depth texture bytes across the dedicated sun, cascade, spot, and point shadows.
     pub shadow_texture_bytes: u64,
+    /// Allocated clustered-light GPU buffers.
+    pub clustered_light_gpu_bytes: u64,
+    /// Retained clustered-light CPU tables and workspaces.
+    pub clustered_light_cpu_bytes: u64,
+    /// Logical bytes in the internal sky panorama and any imported HDR panorama.
+    pub sky_texture_bytes: u64,
+    /// Logical bytes for environment cubes, BRDF data and local reflection probes.
+    pub environment_memory_bytes: u64,
     /// Retained CPU water geometry mirrors and update scratch capacity.
     pub water_cpu_update_bytes: Option<usize>,
     /// Estimated logical bytes across persistent screen-sized renderer targets.
@@ -173,14 +183,20 @@ impl GpuViewport {
     }
 
     pub fn viewport_stats(&self) -> ViewportStats {
+        let (clustered_light_gpu_bytes, clustered_light_cpu_bytes) = self.renderer.clustered_light_memory_bytes();
         ViewportStats {
             size: self.size,
             viewport_color_bytes: u64::from(self.size[0]) * u64::from(self.size[1]) * 4,
             mesh_texture_bytes: self.mesh_texture_bytes,
             mesh_buffer_bytes: self.renderer.mesh_buffer_bytes(),
+            mesh_cpu_buffer_bytes: self.renderer.mesh_cpu_buffer_bytes(),
             water_geometry_buffer_bytes: self.renderer.water_geometry_buffer_bytes(),
             indexed_material_bytes: self.renderer.indexed_material_storage_bytes(),
             shadow_texture_bytes: self.renderer.shadow_texture_bytes(),
+            clustered_light_gpu_bytes,
+            clustered_light_cpu_bytes,
+            sky_texture_bytes: self.renderer.sky_texture_bytes(),
+            environment_memory_bytes: self.renderer.environment_memory_bytes(),
             water_cpu_update_bytes: self.renderer.water_cpu_update_capacity_bytes().ok(),
             screen_attachment_memory: self.renderer.screen_attachment_memory().ok(),
             screen_attachment_budget_bytes: self.renderer.attachment_budget(),

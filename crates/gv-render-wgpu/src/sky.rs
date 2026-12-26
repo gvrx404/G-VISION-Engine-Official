@@ -15,6 +15,9 @@ pub(crate) struct Sky {
     panorama: Option<(Texture, BindGroup)>,
     inverse_vp: Buffer,
     texture: Texture,
+    texture_size: [u32; 2],
+    texture_layers: u32,
+    panorama_size: Option<[u32; 2]>,
     enabled: bool,
     cycle_samples: u32,
     solar_hour: f64,
@@ -75,7 +78,7 @@ impl Sky {
         });
         let texture = gpu.device.create_texture(&TextureDescriptor {
             label: Some("atmosphere panorama"),
-            size: Extent3d { width: WIDTH, height: HEIGHT, depth_or_array_layers: MAX_CYCLE_SAMPLES },
+            size: Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: TextureDimension::D2,
@@ -111,11 +114,58 @@ impl Sky {
             panorama: None,
             inverse_vp,
             texture,
+            texture_size: [1, 1],
+            texture_layers: 1,
+            panorama_size: None,
             enabled: false,
             cycle_samples: 1,
             solar_hour: 0.,
             cycle_angles: None,
         })
+    }
+
+    fn ensure_texture_storage(&mut self, gpu: &GpuContext, size: [u32; 2], layers: u32) {
+        if self.texture_size == size && self.texture_layers == layers {
+            return;
+        }
+        let texture = gpu.device.create_texture(&TextureDescriptor {
+            label: Some("atmosphere panorama"),
+            size: Extent3d { width: size[0], height: size[1], depth_or_array_layers: layers },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba16Float,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&TextureViewDescriptor {
+            dimension: Some(TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        self.binding = gpu.device.create_bind_group(&BindGroupDescriptor {
+            label: Some("atmosphere sky inputs"),
+            layout: &self.pipeline.get_bind_group_layout(0),
+            entries: &[
+                BindGroupEntry { binding: 0, resource: self.inverse_vp.as_entire_binding() },
+                BindGroupEntry { binding: 1, resource: BindingResource::TextureView(&view) },
+                BindGroupEntry { binding: 2, resource: BindingResource::Sampler(&self.sampler) },
+            ],
+        });
+        self.texture = texture;
+        self.texture_size = size;
+        self.texture_layers = layers;
+    }
+
+    pub(crate) fn texture_bytes(&self) -> u64 {
+        let layers = u64::from(self.texture_layers);
+        let internal = u64::from(self.texture_size[0])
+            .saturating_mul(u64::from(self.texture_size[1]))
+            .saturating_mul(layers)
+            .saturating_mul(8);
+        let panorama = self
+            .panorama_size
+            .map_or(0, |[width, height]| u64::from(width).saturating_mul(u64::from(height)).saturating_mul(8));
+        internal.saturating_add(panorama)
     }
 
     /// Install a linear HDR equirectangular panorama. Longitude zero points along +Z.
@@ -136,6 +186,7 @@ impl Sky {
         {
             return Err(GpuError::Frame("invalid HDR sky panorama"));
         }
+        self.ensure_texture_storage(gpu, [1, 1], 1);
         let texture = gpu.device.create_texture(&TextureDescriptor {
             label: Some("HDR sky panorama"),
             size: Extent3d { width, height, depth_or_array_layers: 1 },
@@ -167,6 +218,7 @@ impl Sky {
             ],
         });
         self.panorama = Some((texture, binding));
+        self.panorama_size = Some(size);
         self.enabled = true;
         self.cycle_samples = 1;
         self.solar_hour = 0.;
@@ -180,14 +232,17 @@ impl Sky {
         config: Option<(Atmosphere, f64, glam::DVec3)>,
     ) -> Result<(), GpuError> {
         let Some((atmosphere, altitude, sun)) = config else {
+            self.ensure_texture_storage(gpu, [1, 1], 1);
             self.enabled = false;
             self.panorama = None;
+            self.panorama_size = None;
             self.cycle_angles = None;
             return Ok(());
         };
         let pixels = atmosphere
             .sky_panorama(WIDTH, HEIGHT, altitude, sun)
             .ok_or(GpuError::Frame("invalid atmosphere configuration"))?;
+        self.ensure_texture_storage(gpu, [WIDTH, HEIGHT], 1);
         let packed: Vec<u16> = pixels.iter().flatten().map(|&v| half::f16::from_f32(v.min(65504.)).to_bits()).collect();
         gpu.queue.write_texture(
             self.texture.as_image_copy(),
@@ -196,6 +251,7 @@ impl Sky {
             Extent3d { width: WIDTH, height: HEIGHT, depth_or_array_layers: 1 },
         );
         self.panorama = None;
+        self.panorama_size = None;
         self.enabled = true;
         self.cycle_samples = 1;
         self.solar_hour = 0.;
@@ -227,6 +283,7 @@ impl Sky {
                 pixels.into_iter().flatten().map(|v| half::f16::from_f32(v.min(65504.)).to_bits()).collect::<Vec<_>>(),
             );
         }
+        self.ensure_texture_storage(gpu, [WIDTH, HEIGHT], samples);
         for (i, packed) in layers.iter().enumerate() {
             gpu.queue.write_texture(
                 TexelCopyTextureInfo {
@@ -241,6 +298,7 @@ impl Sky {
             );
         }
         self.panorama = None;
+        self.panorama_size = None;
         self.enabled = true;
         self.cycle_samples = samples;
         self.solar_hour = 12.;

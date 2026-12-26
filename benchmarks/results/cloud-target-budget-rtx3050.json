@@ -1,0 +1,11 @@
+{
+  "gpu": "NVIDIA GeForce RTX 3050",
+  "resolution": [128, 128],
+  "baseline_screen_attachment_bytes": 458812,
+  "cloud_history_bytes_when_enabled": 262144,
+  "screen_attachment_bytes_when_clouds_enabled": 720940,
+  "screen_attachment_bytes_after_disable": 458812,
+  "cloud_enable_rejected_at_baseline_budget": true,
+  "passed": true,
+  "captured_at_utc": "2026-12-26T01:02:35Z"
+}
