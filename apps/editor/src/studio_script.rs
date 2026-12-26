@@ -96,6 +96,8 @@ pub struct Playback {
     contacts: Vec<usize>,
     active_tick: bool,
     paused_at: Option<(usize, usize)>,
+    pause_after_node: bool,
+    node_step_requested: bool,
 }
 
 fn impulse_supported(object: &Object) -> bool {
@@ -221,13 +223,15 @@ impl Playback {
                 }
                 let cursor = target.cursor.as_mut().expect("dispatch cursor was just created");
                 if let Some(index) = cursor.next_node() {
-                    if target.breakpoints & (1 << index) != 0 {
-                        if target.skip_breakpoint_once {
-                            target.skip_breakpoint_once = false;
-                        } else {
-                            self.paused_at = Some((target.index, index));
-                            return TickResult::PausedAt { object: target.index, node: index };
-                        }
+                    let bypass_current = std::mem::take(&mut target.skip_breakpoint_once);
+                    if self.pause_after_node && !bypass_current {
+                        self.pause_after_node = false;
+                        self.paused_at = Some((target.index, index));
+                        return TickResult::PausedAt { object: target.index, node: index };
+                    }
+                    if !bypass_current && target.breakpoints & (1 << index) != 0 {
+                        self.paused_at = Some((target.index, index));
+                        return TickResult::PausedAt { object: target.index, node: index };
                     }
                 }
                 match target.state.step(cursor) {
@@ -288,6 +292,20 @@ impl Playback {
 
     pub fn paused_at(&self) -> Option<(usize, usize)> {
         self.paused_at
+    }
+
+    /// Request one effective graph operation, then pause before its successor.
+    pub fn step_one_node(&mut self) {
+        let Some((object, _)) = self.paused_at.take() else { return };
+        if let Some(target) = self.targets.iter_mut().find(|target| target.index == object) {
+            target.skip_breakpoint_once = true;
+            self.pause_after_node = true;
+            self.node_step_requested = true;
+        }
+    }
+
+    pub fn take_node_step_request(&mut self) -> bool {
+        std::mem::take(&mut self.node_step_requested)
     }
 
     pub fn variables(&self, object: usize) -> Option<&[gv_core::visual_script::graph::Value]> {
@@ -632,6 +650,17 @@ mod tests {
         assert_eq!(playback.variables(0), Some(&[Value::Bool(true)][..]));
         assert_eq!(playback.node_hits(0, 0), Some(1));
         assert_eq!(playback.node_hits(0, 1), Some(0));
+
+        playback.step_one_node();
+        assert!(playback.take_node_step_request());
+        assert!(!playback.take_node_step_request());
+        assert_eq!(
+            playback.tick_debug(std::slice::from_mut(&mut object), Duration::from_millis(8), |_, _| false),
+            TickResult::PausedAt { object: 0, node: 2 }
+        );
+        assert_eq!(playback.branch_result(0, 1), Some(true));
+        assert_eq!(playback.node_hits(0, 1), Some(1));
+        assert_eq!(playback.node_hits(0, 2), Some(0));
 
         playback.continue_from_breakpoint();
         assert_eq!(playback.paused_at(), None);

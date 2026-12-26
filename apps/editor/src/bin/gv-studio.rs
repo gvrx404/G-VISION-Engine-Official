@@ -830,8 +830,9 @@ impl Studio {
     }
 
     fn advance_play(&mut self, dt: f32) {
-        if self.playing && (!self.paused || self.step_requested) {
-            let delta = if self.step_requested {
+        let node_step_requested = self.scripts.take_node_step_request();
+        if self.playing && (!self.paused || self.step_requested || node_step_requested) {
+            let delta = if self.step_requested || node_step_requested {
                 self.clock.state().fixed_delta
             } else {
                 std::time::Duration::from_secs_f32(dt)

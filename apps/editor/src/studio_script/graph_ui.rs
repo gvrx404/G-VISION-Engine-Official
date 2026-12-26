@@ -472,6 +472,15 @@ fn draw_draft(ui: &mut Ui, draft: &mut Draft, allow_impulse: bool) {
 }
 
 fn summary(ui: &mut Ui, graph: &Graph, mut runtime: Option<(&mut super::Playback, usize)>) {
+    if let Some((play, _)) = runtime.as_mut() {
+        let can_step = play.paused_at().is_some();
+        if ui.add_enabled(can_step, egui::Button::new("Step node")).clicked() {
+            play.step_one_node();
+        }
+        if can_step {
+            ui.weak("Runs one effective operation, then pauses at its next node.");
+        }
+    }
     let values =
         runtime.as_ref().and_then(|(play, object)| play.variables(*object)).unwrap_or_else(|| graph.defaults());
     ui.horizontal_wrapped(|ui| {
