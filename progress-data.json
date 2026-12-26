@@ -902,6 +902,17 @@
           "evidencePresent": true
         },
         {
+          "name": "Studio screen-target budget, resolution memory preview, and Full HD ceiling",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md"
+          ],
+          "evidencePresent": true
+        },
+        {
           "name": "HDR and tone mapping",
           "status": "done",
           "paths": [
@@ -1525,6 +1536,19 @@
             "crates/gv-render-wgpu/src/forward.rs",
             "apps/editor/src/studio_gpu.rs",
             "apps/editor/src/bin/gv-studio.rs"
+          ],
+          "evidencePresent": true
+        },
+        {
+          "name": "Explicit water capacity trim with measured GPU and CPU release",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/water_surface.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "crates/gv-render-wgpu/examples/water_capacity_benchmark.rs",
+            "benchmarks/results/water-capacity-rtx3050.json"
           ],
           "evidencePresent": true
         },
@@ -2861,8 +2885,8 @@
     }
   ],
   "roadmap": {
-    "total": 1519,
-    "done": 421,
+    "total": 1521,
+    "done": 423,
     "partial": 85,
     "productionTotal": 1265,
     "areas": [
@@ -2985,6 +3009,11 @@
   },
   "commits": [
     {
+      "hash": "8fecbc4",
+      "subject": "Trim water memory and cap Studio resolution",
+      "date": "2026-12-26T06:19:37+05:30"
+    },
+    {
       "hash": "8448e0e",
       "subject": "Budget and report persistent screen targets",
       "date": "2026-12-26T06:01:35+05:30"
@@ -3018,11 +3047,6 @@
       "hash": "98abb16",
       "subject": "Improve streamed residency and native editor builds",
       "date": "2026-12-26T00:17:47+05:30"
-    },
-    {
-      "hash": "310ca2f",
-      "subject": "Reduce streamed scene and shadow allocation churn",
-      "date": "2026-12-25T23:17:16+05:30"
     }
   ],
   "groups": [
@@ -8371,5 +8395,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "8448e0e"
+  "head": "8fecbc4"
 }
