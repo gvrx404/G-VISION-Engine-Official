@@ -37,6 +37,8 @@ For a mesh object, the Inspector’s **Material** section edits color and emissi
 
 Choose **Validate scene mesh references** in the Assets panel to check scene mesh filenames against the active project catalog and inspect JSON glTF sidecars for missing files or unsafe dependency paths. The report lists unique issues. Importing a valid file with the referenced filename repairs a missing scene mesh entry. A complete export preflight remains unimplemented.
 
+For a headless fresh-process startup check, run `gv-studio --check-project <project-folder>`. Studio opens the descriptor and scene, binds the relocated project asset libraries, and decodes every mesh referenced by the scene; invalid referenced assets return a nonzero exit code with the asset preflight report. This verifies project loading and mesh dependencies without opening a GPU window.
+
 ## Physics contact event
 
 In **Visual scripting**, connect **On contact** to a typed action. The default box-physics Play backend reports unique overlapping body pairs after each fixed step. Studio delivers the event to each participant on the next script tick; it is consumed once for that tick. Scene object indices are the physics body identities, so a loaded scene routes contacts back to its owning objects. Contact detection is bounded to 16,384 reported pairs; if a step exceeds that limit or cannot reserve memory, Studio pauses with a processing error. The native Jolt backend does not expose integrated contact callbacks yet; Play blocks scripts that use **On contact** in native builds.

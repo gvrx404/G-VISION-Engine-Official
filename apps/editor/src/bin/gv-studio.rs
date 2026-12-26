@@ -4321,6 +4321,10 @@ fn check_project_startup(path: &std::path::Path) -> Result<String, String> {
     let scene = load_scene_at(&studio_project::scene_path(&root)).map_err(|error| error.to_string())?;
     let mut app = initial_studio();
     app.activate_project(root.clone(), scene)?;
+    let asset_issues = app.asset_index.export_asset_preflight(&app.objects);
+    if !asset_issues.is_empty() {
+        return Err(format!("Project asset preflight failed: {}", asset_issues.join("; ")));
+    }
     Ok(format!(
         "Opened project {} · {} scene object(s) · {} mesh asset(s)",
         root.display(),
