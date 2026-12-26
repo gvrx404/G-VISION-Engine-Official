@@ -574,6 +574,11 @@ impl MeshLibrary {
             rotation: transform.rotation,
         })
     }
+
+    pub fn local_half_extents(&self, name: &str) -> Option<Vec3> {
+        let mesh = self.cache.get(name)?;
+        Some((mesh.bounds_max - mesh.bounds_min).max(Vec3::splat(0.0001)) * 0.5)
+    }
 }
 
 #[test]

@@ -1,0 +1,480 @@
+use eframe::egui;
+use glam::{Mat4, Vec3};
+use gv_core::scene::{PlayCamera, SceneDocument, SceneToneMapper};
+use gv_render_wgpu::{PointLight, SpotLight, ToneMapper};
+use gv_viewport::{GpuViewport, SceneRenderData, ViewportLights};
+use std::path::{Path, PathBuf};
+
+struct Player {
+    root: PathBuf,
+    scene: SceneDocument,
+    render_data: SceneRenderData,
+    gpu_state: Option<egui_wgpu::RenderState>,
+    viewport: Option<GpuViewport>,
+    viewport_error: Option<String>,
+    simulation: Option<gv_runtime::PlaySession>,
+    simulation_objects: Option<Vec<gv_core::scene::SceneObject>>,
+    simulation_error: Option<String>,
+    last_frame: std::time::Instant,
+    camera_target: Vec3,
+    camera: PlayCamera,
+}
+
+impl Player {
+    fn open(root: &Path, gpu_state: Option<egui_wgpu::RenderState>) -> Result<Self, String> {
+        let project = gv_project::open_document(root)?;
+        let render_data = gv_viewport::prepare_project_scene(&project.root, &project.scene)?;
+        let (scene_center, radius) = scene_bounds(&render_data);
+        let transforms = gv_core::scene::scene_world_transforms(&project.scene.objects)
+            .ok_or_else(|| "Project scene hierarchy became invalid during player startup".to_owned())?;
+        let camera_target = project
+            .scene
+            .objects
+            .iter()
+            .zip(transforms)
+            .find_map(|(object, transform)| object.camera.map(|_| transform.position))
+            .unwrap_or(scene_center);
+        let camera = project.scene.objects.iter().find_map(|object| object.camera).unwrap_or(PlayCamera {
+            yaw: 0.65,
+            pitch: -0.2,
+            distance: radius * 2.8,
+            fov: 60.,
+        });
+        Ok(Self {
+            root: project.root,
+            scene: project.scene,
+            render_data,
+            gpu_state,
+            viewport: None,
+            viewport_error: None,
+            simulation: None,
+            simulation_objects: None,
+            simulation_error: None,
+            last_frame: std::time::Instant::now(),
+            camera_target,
+            camera,
+        })
+    }
+
+    fn initialize_viewport(&mut self) {
+        if self.viewport.is_some() || self.viewport_error.is_some() {
+            return;
+        }
+        let Some(state) = &self.gpu_state else {
+            self.viewport_error = Some("The WGPU render state is unavailable".into());
+            return;
+        };
+        match GpuViewport::new(state) {
+            Ok(mut viewport) => {
+                viewport.play_fov = Some(self.camera.fov);
+                if let Err(error) = viewport.upload_mesh(
+                    &self.render_data.mesh_vertices,
+                    &self.render_data.mesh_indices,
+                    &self.render_data.mesh_sections,
+                ) {
+                    self.viewport_error = Some(error);
+                } else {
+                    self.viewport = Some(viewport);
+                }
+            }
+            Err(error) => self.viewport_error = Some(error),
+        }
+    }
+
+    fn lights(&self) -> ViewportLights {
+        let sun = self.scene.sun;
+        let azimuth = sun.azimuth.to_radians();
+        let elevation = sun.elevation.to_radians();
+        let point = self.scene.point.enabled.then_some(PointLight {
+            position: self.scene.point.position,
+            radiance: self.scene.point.color * self.scene.point.intensity,
+            radius: self.scene.point.radius,
+        });
+        let spot = self.scene.spot.enabled.then_some(SpotLight {
+            position: self.scene.spot.position,
+            direction: Vec3::new(
+                self.scene.spot.elevation.to_radians().cos() * self.scene.spot.azimuth.to_radians().cos(),
+                self.scene.spot.elevation.to_radians().sin(),
+                self.scene.spot.elevation.to_radians().cos() * self.scene.spot.azimuth.to_radians().sin(),
+            ),
+            radiance: self.scene.spot.color * self.scene.spot.intensity,
+            range: self.scene.spot.range,
+            inner_angle: self.scene.spot.inner_angle.to_radians(),
+            outer_angle: self.scene.spot.outer_angle.to_radians(),
+        });
+        ViewportLights {
+            sun: [elevation.cos() * azimuth.cos(), elevation.sin(), elevation.cos() * azimuth.sin(), sun.intensity],
+            ambient: sun.ambient,
+            shadow_bias: sun.shadow_bias,
+            shadow_radius: sun.shadow_radius,
+            exposure_ev: sun.exposure_ev,
+            tone_mapper: match sun.tone_mapper {
+                SceneToneMapper::Filmic => ToneMapper::Filmic,
+                SceneToneMapper::Reinhard => ToneMapper::Reinhard,
+                SceneToneMapper::Linear => ToneMapper::Linear,
+            },
+            point,
+            spot,
+        }
+    }
+
+    fn start_play(&mut self) {
+        let started = gv_runtime::box_world_for_scene(&self.scene.objects, &self.render_data.mesh_local_half_extents)
+            .ok_or_else(|| "Could not create the built-in box physics world".to_owned())
+            .and_then(|physics| {
+                let objects = self.scene.objects.clone();
+                gv_runtime::PlaySession::new(&objects, physics, std::time::Duration::from_nanos(7_812_500), 8)
+                    .map(|session| (session, objects))
+            });
+        match started {
+            Ok((simulation, objects)) => {
+                self.simulation = Some(simulation);
+                self.simulation_objects = Some(objects);
+                self.simulation_error = None;
+                self.last_frame = std::time::Instant::now();
+            }
+            Err(error) => self.simulation_error = Some(error),
+        }
+    }
+
+    fn stop_play(&mut self) {
+        self.simulation = None;
+        self.simulation_objects = None;
+        self.simulation_error = None;
+        self.render_data.boxes = gv_viewport::document_box_instances(&self.scene).unwrap_or_default();
+    }
+}
+
+impl eframe::App for Player {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.initialize_viewport();
+        ui.horizontal(|ui| {
+            ui.strong("G-VISION Player");
+            ui.separator();
+            ui.label(self.root.display().to_string());
+            ui.separator();
+            ui.label(format!("{} scene objects", self.scene.objects.len()));
+            ui.separator();
+            ui.label("RMB orbit · wheel zoom · WASD move · Q/E vertical · Space interact");
+            ui.separator();
+            if self.simulation.is_some() {
+                if ui.button("Stop").clicked() {
+                    self.stop_play();
+                }
+            } else if ui.button("Play").clicked() {
+                self.start_play();
+            }
+        });
+        ui.separator();
+        if let Some(error) = &self.simulation_error {
+            ui.colored_label(egui::Color32::LIGHT_RED, format!("Simulation stopped: {error}"));
+        }
+        let now = std::time::Instant::now();
+        let frame_delta = now.duration_since(self.last_frame).min(std::time::Duration::from_millis(250));
+        self.last_frame = now;
+        self.update_camera(&ctx, frame_delta);
+        if let (Some(simulation), Some(objects)) = (&mut self.simulation, &mut self.simulation_objects) {
+            if ctx.input(|input| input.key_pressed(egui::Key::Space)) {
+                simulation.queue_space();
+            }
+            match simulation.advance(objects, frame_delta) {
+                Ok(_) => {
+                    if let Some(boxes) = gv_viewport::scene_box_instances(objects) {
+                        self.render_data.boxes = boxes;
+                    }
+                    ctx.request_repaint_after(std::time::Duration::from_millis(8));
+                }
+                Err(error) => {
+                    self.simulation_error = Some(error);
+                    self.simulation = None;
+                    self.simulation_objects = None;
+                }
+            }
+        }
+        if let Some(error) = &self.viewport_error {
+            ui.colored_label(egui::Color32::LIGHT_RED, format!("Viewport initialization failed: {error}"));
+            return;
+        }
+        let size = ui.available_size().max(egui::vec2(1., 1.));
+        let aspect = size.x / size.y;
+        let eye = self.camera.eye(self.camera_target);
+        let view = Mat4::look_at_rh(eye, self.camera_target, Vec3::Y);
+        let distance = self.camera.distance.max(0.1);
+        let lights = self.lights();
+        let output = self.viewport.as_mut().expect("viewport initialized").render(
+            &ctx,
+            &self.render_data.boxes,
+            view,
+            eye,
+            [distance, aspect],
+            lights,
+        );
+        match output {
+            Ok(Some(texture)) => {
+                ui.image((texture, size));
+                ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            }
+            Ok(None) => {
+                ui.spinner();
+                ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            }
+            Err(error) => {
+                self.viewport_error = Some(error);
+            }
+        }
+    }
+}
+
+impl Player {
+    fn update_camera(&mut self, ctx: &egui::Context, frame_delta: std::time::Duration) {
+        let (orbit, zoom, forward, backward, left, right, down, up, keyboard_allowed) = ctx.input(|input| {
+            let orbit = if input.pointer.button_down(egui::PointerButton::Secondary) {
+                input.pointer.delta()
+            } else {
+                egui::Vec2::ZERO
+            };
+            (
+                orbit,
+                input.smooth_scroll_delta.y,
+                input.key_down(egui::Key::W),
+                input.key_down(egui::Key::S),
+                input.key_down(egui::Key::A),
+                input.key_down(egui::Key::D),
+                input.key_down(egui::Key::Q),
+                input.key_down(egui::Key::E),
+                !ctx.egui_wants_keyboard_input(),
+            )
+        });
+        self.camera.yaw = (self.camera.yaw + orbit.x * 0.005 + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+            - std::f32::consts::PI;
+        self.camera.pitch = (self.camera.pitch - orbit.y * 0.005).clamp(-1.52, 1.52);
+        self.camera.distance = (self.camera.distance * (-zoom * 0.001).exp()).clamp(0.1, 5000.);
+        if !keyboard_allowed {
+            return;
+        }
+        let speed = self.camera.distance.max(1.) * frame_delta.as_secs_f32() * 0.8;
+        let (forward_axis, right_axis) = camera_planar_axes(self.camera.yaw);
+        let pressed = |value| if value { 1. } else { 0. };
+        self.camera_target += forward_axis * (pressed(forward) - pressed(backward)) * speed;
+        self.camera_target += right_axis * (pressed(right) - pressed(left)) * speed;
+        self.camera_target.y += (pressed(up) - pressed(down)) * speed;
+    }
+}
+
+fn camera_planar_axes(yaw: f32) -> (Vec3, Vec3) {
+    (Vec3::new(-yaw.sin(), 0., -yaw.cos()), Vec3::new(yaw.cos(), 0., -yaw.sin()))
+}
+
+fn scene_bounds(data: &SceneRenderData) -> (Vec3, f32) {
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for instance in &data.boxes {
+        let center = Vec3::from_array(instance.center);
+        let half = Vec3::from_array(instance.half_size);
+        min = min.min(center - half);
+        max = max.max(center + half);
+    }
+    for vertex in &data.mesh_vertices {
+        let position = Vec3::from_array(vertex.position);
+        min = min.min(position);
+        max = max.max(position);
+    }
+    if !min.is_finite() || !max.is_finite() {
+        return (Vec3::ZERO, 4.);
+    }
+    let center = (min + max) * 0.5;
+    (center, (max - min).length().max(1.) * 0.5)
+}
+
+fn check_project(root: &Path) -> Result<String, String> {
+    let project = gv_project::open_document(root)?;
+    let render_data = gv_viewport::prepare_project_scene(&project.root, &project.scene)?;
+    Ok(format!(
+        "Opened {} · {} scene object(s) · {} mesh vertex/{} index records",
+        project.root.display(),
+        project.scene.objects.len(),
+        render_data.mesh_vertices.len(),
+        render_data.mesh_indices.len()
+    ))
+}
+
+fn run() -> eframe::Result {
+    let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|arg| arg == "--check-project") {
+        let Some(root) = args.get(1) else {
+            eprintln!("Missing project folder after --check-project");
+            std::process::exit(2);
+        };
+        match check_project(Path::new(root)) {
+            Ok(summary) => println!("{summary}"),
+            Err(error) => {
+                eprintln!("Could not open startup project: {error}");
+                std::process::exit(2);
+            }
+        }
+        return Ok(());
+    }
+
+    let Some(project_root) = args.iter().position(|arg| arg == "--project").and_then(|i| args.get(i + 1)) else {
+        eprintln!("Usage: gv-player --project <project-folder> | --check-project <project-folder>");
+        std::process::exit(2);
+    };
+    let root = PathBuf::from(project_root);
+    let options = eframe::NativeOptions { renderer: eframe::Renderer::Wgpu, ..Default::default() };
+    eframe::run_native(
+        "G-VISION Player",
+        options,
+        Box::new(move |cc| Ok(Box::new(Player::open(&root, cc.wgpu_render_state.clone())?))),
+    )
+}
+
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("G-VISION Player failed: {error}");
+        std::process::exit(2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Quat;
+
+    #[test]
+    fn free_camera_forward_and_right_axes_are_orthogonal() {
+        let (forward, right) = camera_planar_axes(0.);
+        assert_eq!(forward, -Vec3::Z);
+        assert_eq!(right, Vec3::X);
+        assert!(forward.dot(right).abs() < f32::EPSILON);
+        assert!((camera_planar_axes(0.7).0.length() - 1.).abs() < f32::EPSILON);
+    }
+    use gv_core::scene::{
+        encode_document, PointSettings, SceneDocument, SceneObject, SceneProgram, SpotSettings, SunSettings,
+    };
+
+    #[test]
+    fn player_project_check_uses_shared_project_render_preparation() {
+        let root = std::env::temp_dir().join(format!("gv-player-project-{}", uuid::Uuid::new_v4()));
+        let scene = SceneDocument {
+            objects: vec![SceneObject {
+                id: uuid::Uuid::new_v4(),
+                parent: None,
+                name: "Box".into(),
+                position: Vec3::ZERO,
+                size: Vec3::ONE,
+                rotation: Quat::IDENTITY,
+                mesh: None,
+                material: [0.3, 0.5, 0.8, 0.],
+                pbr_override: None,
+                dynamic_body: false,
+                script: SceneProgram::default(),
+                camera: None,
+            }],
+            sun: SunSettings::default(),
+            point: PointSettings::default(),
+            spot: SpotSettings::default(),
+        };
+        gv_project::create(&root, &encode_document(&scene)).unwrap();
+        let summary = check_project(&root).unwrap();
+        assert!(summary.contains("1 scene object(s)"));
+        assert!(summary.contains("0 mesh vertex/0 index records"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn project_play_runs_shared_script_and_physics_then_stop_restores_authored_scene() {
+        use gv_core::visual_script::{Action, Event, Link};
+
+        let root = std::env::temp_dir().join(format!("gv-player-play-{}", uuid::Uuid::new_v4()));
+        let object = SceneObject {
+            id: uuid::Uuid::new_v4(),
+            parent: None,
+            name: "Dynamic scripted body".into(),
+            position: Vec3::new(0., 2., 0.),
+            size: Vec3::ONE,
+            rotation: Quat::IDENTITY,
+            mesh: None,
+            material: [0.3, 0.5, 0.8, 0.],
+            pbr_override: None,
+            dynamic_body: true,
+            script: SceneProgram::Links(
+                gv_core::visual_script::Script::compile(&[Link {
+                    event: Event::Start,
+                    condition: Default::default(),
+                    action: Action::Impulse([0., 5., 0.]),
+                }])
+                .unwrap(),
+            ),
+            camera: None,
+        };
+        let scene = SceneDocument {
+            objects: vec![object.clone()],
+            sun: SunSettings::default(),
+            point: PointSettings::default(),
+            spot: SpotSettings::default(),
+        };
+        gv_project::create(&root, &encode_document(&scene)).unwrap();
+        let mut player = Player::open(&root, None).unwrap();
+        player.start_play();
+        assert!(player.simulation.is_some(), "player should create a shared play session");
+        player
+            .simulation
+            .as_mut()
+            .unwrap()
+            .advance(player.simulation_objects.as_mut().unwrap(), std::time::Duration::from_nanos(7_812_500))
+            .unwrap();
+        assert!(player.simulation_objects.as_ref().unwrap()[0].position.y > object.position.y);
+        assert_eq!(player.scene.objects[0], object, "play should not mutate the authored scene");
+
+        player.stop_play();
+        assert!(player.simulation.is_none());
+        assert!(player.simulation_objects.is_none());
+        assert_eq!(player.scene.objects[0], object);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn player_host_renders_a_project_frame_through_the_shared_viewport() {
+        let root = std::env::temp_dir().join(format!("gv-player-gpu-{}", uuid::Uuid::new_v4()));
+        let scene = SceneDocument {
+            objects: vec![SceneObject {
+                id: uuid::Uuid::new_v4(),
+                parent: None,
+                name: "GPU frame box".into(),
+                position: Vec3::ZERO,
+                size: Vec3::ONE,
+                rotation: Quat::IDENTITY,
+                mesh: None,
+                material: [0.3, 0.5, 0.8, 0.],
+                pbr_override: None,
+                dynamic_body: false,
+                script: SceneProgram::default(),
+                camera: None,
+            }],
+            sun: SunSettings::default(),
+            point: PointSettings::default(),
+            spot: SpotSettings::default(),
+        };
+        gv_project::create(&root, &encode_document(&scene)).unwrap();
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let state = pollster::block_on(egui_wgpu::RenderState::create(
+            &egui_wgpu::WgpuConfiguration::default(),
+            &instance,
+            None,
+            egui_wgpu::RendererOptions::default(),
+        ))
+        .expect("GPU adapter required for player render test");
+        let mut player = Player::open(&root, Some(state)).unwrap();
+        player.initialize_viewport();
+        let eye = player.camera.eye(player.camera_target);
+        let view = Mat4::look_at_rh(eye, player.camera_target, Vec3::Y);
+        let lights = player.lights();
+        let boxes = &player.render_data.boxes;
+        let viewport = player.viewport.as_mut().expect("player viewport initialized");
+        let output = viewport.render(&egui::Context::default(), boxes, view, eye, [8., 1.6], lights).unwrap();
+        assert!(output.is_some(), "player should submit a rendered viewport texture");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

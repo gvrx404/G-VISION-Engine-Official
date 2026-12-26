@@ -1240,6 +1240,7 @@ dependencies = [
  "gv-project",
  "gv-render",
  "gv-render-wgpu",
+ "gv-runtime",
  "gv-terrain",
  "gv-viewport",
  "gv-voxel",
@@ -1336,6 +1337,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "gv-player"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui-wgpu",
+ "glam",
+ "gv-core",
+ "gv-project",
+ "gv-render-wgpu",
+ "gv-runtime",
+ "gv-viewport",
+ "pollster 0.4.0",
+ "uuid",
+ "wgpu",
+]
+
+[[package]]
 name = "gv-project"
 version = "0.1.0"
 dependencies = [
@@ -1387,6 +1405,16 @@ dependencies = [
  "thiserror 2.0.21",
  "wgpu",
  "winit",
+]
+
+[[package]]
+name = "gv-runtime"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "gv-core",
+ "gv-physics",
+ "uuid",
 ]
 
 [[package]]

@@ -1,0 +1,25 @@
+[package]
+name = "gv-player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "gv-player"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
+egui-wgpu = "0.38.1"
+glam.workspace = true
+gv-core = { path = "../../crates/gv-core" }
+gv-project = { path = "../../crates/gv-project" }
+gv-runtime = { path = "../../crates/gv-runtime" }
+gv-viewport = { path = "../../crates/gv-viewport" }
+gv-render-wgpu = { path = "../../crates/gv-render-wgpu", features = ["asset-skinning"] }
+
+[dev-dependencies]
+uuid.workspace = true
+pollster.workspace = true
+wgpu.workspace = true

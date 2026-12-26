@@ -14,6 +14,7 @@ mod graph_ui;
 pub use gv_core::visual_script::codec::{decode, encode};
 
 #[derive(Default)]
+#[cfg(any(feature = "native", test))]
 pub struct Playback(gv_core::visual_script::playback::Playback);
 
 fn impulse_supported(object: &Object) -> bool {
@@ -33,6 +34,7 @@ const IMPULSE_HINT: &str = "Apply impulse needs a dynamic primitive in the defau
 const CONTACT_HINT: &str =
     "Contact events need the default box physics backend; native contact callbacks are not integrated yet.";
 
+#[cfg(any(feature = "native", test))]
 impl Playback {
     pub fn prepare(objects: &[Object]) -> Result<Self, String> {
         for object in objects {
@@ -57,6 +59,7 @@ impl Playback {
     }
 }
 
+#[cfg(any(feature = "native", test))]
 impl std::ops::Deref for Playback {
     type Target = gv_core::visual_script::playback::Playback;
 
@@ -65,9 +68,76 @@ impl std::ops::Deref for Playback {
     }
 }
 
+#[cfg(any(feature = "native", test))]
 impl std::ops::DerefMut for Playback {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
+    }
+}
+
+pub trait RuntimePlayback {
+    fn ticks(&self) -> u64;
+    fn node_hits(&self, object: usize, node: usize) -> Option<u64>;
+    fn paused_at(&self) -> Option<(usize, usize)>;
+    fn step_one_node(&mut self);
+    fn variables(&self, object: usize) -> Option<&[gv_core::visual_script::graph::Value]>;
+    fn branch_result(&self, object: usize, node: usize) -> Option<bool>;
+    fn has_breakpoint(&self, object: usize, node: usize) -> bool;
+    fn set_breakpoint(&mut self, object: usize, node: usize, enabled: bool);
+}
+
+#[cfg(any(feature = "native", test))]
+impl RuntimePlayback for Playback {
+    fn ticks(&self) -> u64 {
+        self.0.ticks()
+    }
+    fn node_hits(&self, object: usize, node: usize) -> Option<u64> {
+        self.0.node_hits(object, node)
+    }
+    fn paused_at(&self) -> Option<(usize, usize)> {
+        self.0.paused_at()
+    }
+    fn step_one_node(&mut self) {
+        self.0.step_one_node();
+    }
+    fn variables(&self, object: usize) -> Option<&[gv_core::visual_script::graph::Value]> {
+        self.0.variables(object)
+    }
+    fn branch_result(&self, object: usize, node: usize) -> Option<bool> {
+        self.0.branch_result(object, node)
+    }
+    fn has_breakpoint(&self, object: usize, node: usize) -> bool {
+        self.0.has_breakpoint(object, node)
+    }
+    fn set_breakpoint(&mut self, object: usize, node: usize, enabled: bool) {
+        self.0.set_breakpoint(object, node, enabled);
+    }
+}
+
+impl RuntimePlayback for gv_runtime::PlaySession {
+    fn ticks(&self) -> u64 {
+        gv_runtime::PlaySession::ticks(self)
+    }
+    fn node_hits(&self, object: usize, node: usize) -> Option<u64> {
+        gv_runtime::PlaySession::node_hits(self, object, node)
+    }
+    fn paused_at(&self) -> Option<(usize, usize)> {
+        gv_runtime::PlaySession::paused_at(self)
+    }
+    fn step_one_node(&mut self) {
+        gv_runtime::PlaySession::step_one_node(self);
+    }
+    fn variables(&self, object: usize) -> Option<&[gv_core::visual_script::graph::Value]> {
+        gv_runtime::PlaySession::variables(self, object)
+    }
+    fn branch_result(&self, object: usize, node: usize) -> Option<bool> {
+        gv_runtime::PlaySession::branch_result(self, object, node)
+    }
+    fn has_breakpoint(&self, object: usize, node: usize) -> bool {
+        gv_runtime::PlaySession::has_breakpoint(self, object, node)
+    }
+    fn set_breakpoint(&mut self, object: usize, node: usize, enabled: bool) {
+        gv_runtime::PlaySession::set_breakpoint(self, object, node, enabled);
     }
 }
 
@@ -198,7 +268,12 @@ fn draw_link(ui: &mut Ui, link: &mut Link, allow_impulse: bool) {
     });
 }
 
-pub fn editor(ctx: &Context, open: &mut bool, object: &mut Object, mut runtime: Option<(&mut Playback, usize)>) {
+pub fn editor<P: RuntimePlayback>(
+    ctx: &Context,
+    open: &mut bool,
+    object: &mut Object,
+    mut runtime: Option<(&mut P, usize)>,
+) {
     egui::Window::new("Visual scripting").open(open).default_width(525.).vscroll(true).show(ctx, |ui| {
         ui.heading(&object.name);
         if let Some((play, _)) = runtime.as_ref() {
@@ -626,17 +701,17 @@ mod tests {
         for _ in 0..2 {
             reopened.toggle_play();
             assert!(reopened.playing);
-            reopened.scripts.queue_space();
+            reopened.runtime_session.as_mut().unwrap().queue_space();
             reopened.advance_play(1. / 128.);
             assert_eq!(reopened.objects[1].material[3], 1.);
             reopened.paused = true;
-            reopened.scripts.queue_space();
+            reopened.runtime_session.as_mut().unwrap().queue_space();
             reopened.advance_play(0.02);
             assert_eq!(reopened.objects[1].material[3], 1.);
             reopened.step_requested = true;
             reopened.advance_play(0.02);
             assert_eq!(reopened.objects[1].material[3], 0.);
-            reopened.scripts.queue_space();
+            reopened.runtime_session.as_mut().unwrap().queue_space();
             reopened.step_requested = true;
             reopened.advance_play(0.02);
             assert_eq!(reopened.objects[1].material[3], 1.);

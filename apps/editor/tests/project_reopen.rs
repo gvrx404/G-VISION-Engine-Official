@@ -151,6 +151,13 @@ fn opened_project_mesh_uses_shared_asset_loader_and_viewport_batch() {
 
     let opened = gv_project::open_document(&project).unwrap();
     let render_data = gv_viewport::prepare_project_scene(&opened.root, &opened.scene).unwrap();
+    assert_eq!(render_data.mesh_local_half_extents.len(), opened.scene.objects.len());
+    let triangle_half = render_data.mesh_local_half_extents[0].unwrap();
+    assert!((triangle_half.x - 0.5).abs() < 0.00001 && (triangle_half.y - 0.5).abs() < 0.00001);
+    assert!(render_data.mesh_local_half_extents[2].is_none());
+    let physics = gv_runtime::box_world_for_scene(&opened.scene.objects, &render_data.mesh_local_half_extents).unwrap();
+    assert!((physics.bodies()[0].half.x - 1.).abs() < 0.00001);
+    assert!((physics.bodies()[0].half.y - 1.).abs() < 0.00001);
     assert!(scene_world_transforms(&opened.scene.objects).is_some());
     assert_eq!(render_data.boxes.len(), 1);
     assert_eq!(render_data.boxes[0].center, [-2., 0., 1.]);

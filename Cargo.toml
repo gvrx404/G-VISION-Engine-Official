@@ -4,6 +4,7 @@ members = [
     "crates/gv-core",
     "crates/gv-project",
     "crates/gv-viewport",
+    "crates/gv-runtime",
     "crates/gv-ecs",
     "crates/gv-jobs",
     "crates/gv-assets",
@@ -25,6 +26,7 @@ members = [
     "crates/gv-effekseer-sys",
     "apps/sandbox",
     "apps/editor",
+    "apps/player",
 ]
 
 [workspace.package]

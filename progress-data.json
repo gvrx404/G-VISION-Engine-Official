@@ -3,7 +3,7 @@
   "roadmap": {
     "total": 36,
     "done": 13,
-    "partial": 4
+    "partial": 5
   },
   "groups": [
     {
@@ -313,7 +313,22 @@
         {
           "id": "runtime",
           "name": "Run the packaged scene with the same input, camera, scripts and physics outside Studio",
-          "status": "planned"
+          "status": "partial",
+          "verification": "clean_player_process_prepares_valid_project_and_rejects_missing_mesh verifies clean-process project open and render preparation. The ignored player_host_renders_a_project_frame_through_the_shared_viewport test ran successfully on the local adapter and submits a viewport frame (interactive window input remains unverified). gv-runtime PlaySession tests cover fixed-clock catch-up, Start impulse, pose sync, queued Space, breakpoint pause, node stepping, same-tick resume, invalid impulse-target rejection and identical fixed-step replay outcomes. Default Studio uses PlaySession and its graph inspector controls the same debugger state; Studio tests cover Play/Stop, Space, fixed stepping, breakpoint behavior and restoration. Player project integration opens a saved scripted scene, starts PlaySession, applies a Start impulse, advances physics, and verifies Stop leaves the authored scene intact. Player tests also cover camera axes and clean-process missing-mesh diagnostics. Project integration verifies decoded mesh local half-extents feed the shared physics builder. Full Studio/player and native Jolt parity remain unverified.",
+          "paths": [
+            "apps/player/src/main.rs",
+            "apps/player/tests/project_startup.rs",
+            "apps/player/Cargo.toml",
+            "crates/gv-runtime/src/lib.rs",
+            "crates/gv-runtime/benches/play_session.rs",
+            "crates/gv-core/src/scene.rs",
+            "crates/gv-viewport/src/lib.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "apps/editor/src/studio_script.rs",
+            "apps/editor/src/studio_script/graph_ui.rs",
+            "apps/editor/tests/project_reopen.rs",
+            "docs/ENGINE_INTEGRATION.md"
+          ]
         },
         {
           "id": "portable",
@@ -351,5 +366,5 @@
   ],
   "branch": "dev/shared-runtime-next",
   "dirty": false,
-  "head": "fb5f0c0c"
+  "head": "05f32b1d"
 }
