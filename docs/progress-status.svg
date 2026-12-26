@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1278" viewBox="0 0 1000 1278" role="img" aria-label="G-VISION production integration"><rect width="1000" height="1278" rx="14" fill="#000000"/><g font-family="Segoe UI,Arial,sans-serif">
 <text x="28" y="34" fill="#a8a8a8" font-size="12" font-weight="700" text-anchor="start">G-VISION / ENGINE PROGRESS</text>
 <text x="28" y="72" fill="#ffffff" font-size="31" font-weight="700" text-anchor="start">Development status</text>
-<text x="972" y="72" fill="#ffffff" font-size="34" font-weight="700" text-anchor="end">25.0%</text>
+<text x="972" y="72" fill="#ffffff" font-size="34" font-weight="700" text-anchor="end">30.6%</text>
 <rect x="28" y="90" width="944" height="8" rx="4" fill="#292929"/>
-<rect x="28" y="90" width="236.0" height="8" rx="4" fill="#30c96b"/>
-<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">9/36 complete · 1 partial · 26 planned</text>
+<rect x="28" y="90" width="288.9" height="8" rx="4" fill="#30c96b"/>
+<text x="28" y="125" fill="#dddddd" font-size="14" font-weight="400" text-anchor="start">11/36 complete · 3 partial · 22 planned</text>
 <text x="28" y="164" fill="#ffffff" font-size="19" font-weight="700" text-anchor="start">Integrated workflows</text>
 <circle cx="720" cy="159" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="730" y="164" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Done</text>
@@ -72,20 +72,20 @@
 <text x="698" y="499" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">fixed steps and scene reloads</text>
 <rect x="28" y="546" width="304" height="332" rx="8" fill="#0b0b0b" stroke="#303030"/>
 <text x="42" y="569" fill="#ffffff" font-size="15" font-weight="700" text-anchor="start">Content pipeline</text>
-<text x="42" y="594" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">0/4 complete</text>
-<circle cx="46" cy="615" r="4" fill="#555d68" stroke="#666666" stroke-width="1"/>
+<text x="42" y="594" fill="#aaaaaa" font-size="12" font-weight="400" text-anchor="start">2/4 complete</text>
+<circle cx="46" cy="615" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
 <text x="58" y="619" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Import a mesh and textures,</text>
 <text x="58" y="635" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">move the project and reopen it</text>
 <text x="58" y="651" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">without broken references</text>
-<circle cx="46" cy="675" r="4" fill="#555d68" stroke="#666666" stroke-width="1"/>
+<circle cx="46" cy="675" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="58" y="679" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Edit material parameters and</text>
 <text x="58" y="695" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">confirm the same appearance</text>
 <text x="58" y="711" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">during Play and after reload</text>
-<circle cx="46" cy="735" r="4" fill="#555d68" stroke="#666666" stroke-width="1"/>
+<circle cx="46" cy="735" r="4" fill="#30c96b" stroke="#666666" stroke-width="1"/>
 <text x="58" y="739" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Refresh changed source assets</text>
 <text x="58" y="755" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">while preserving overrides,</text>
 <text x="58" y="771" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">references and undo history</text>
-<circle cx="46" cy="795" r="4" fill="#555d68" stroke="#666666" stroke-width="1"/>
+<circle cx="46" cy="795" r="4" fill="#e9bd42" stroke="#666666" stroke-width="1"/>
 <text x="58" y="799" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Find missing dependencies,</text>
 <text x="58" y="815" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">repair their paths and validate</text>
 <text x="58" y="831" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">the project before export</text>
@@ -187,5 +187,5 @@
 <text x="698" y="1163" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">Publish a versioned build with</text>
 <text x="698" y="1179" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">compatibility notes and</text>
 <text x="698" y="1195" fill="#dddddd" font-size="12" font-weight="400" text-anchor="start">verified recovery instructions</text>
-<text x="28" y="1262" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision fc87230 · Production integration checks</text>
+<text x="28" y="1262" fill="#aaaaaa" font-size="11" font-weight="400" text-anchor="start">Source revision fc87230e · Production integration checks</text>
 </g></svg>

@@ -25,6 +25,14 @@ In the Inspector, change **Interact** to Space, E, F, Q or R. Visual script node
 
 After a project scene becomes dirty, Studio writes a validated recovery checkpoint every five seconds. Checkpoints live under the project’s `.gvision/recovery` folder; at most three published snapshots are retained. On project open, Studio searches newest to oldest and ignores incomplete, oversized or invalid snapshots. If it finds one, choose **Recover changes** to restore it as unsaved work, or **Discard recovery** to remove the checkpoints and keep the saved scene. Normal **Save** writes the project scene and clears recovery files. Loose scenes do not create recovery checkpoints yet.
 
+## Project mesh import
+
+Importing from the Assets panel copies a validated mesh into the active project’s `assets/meshes` folder. glTF sidecars are embedded when the source is read. Scene objects keep the mesh filename, and both the mesh library and asset catalog resolve against an explicit project root; registry IDs remain project-relative after moving the folder. If a mesh reference is missing, import a valid file with the same filename; Studio refreshes the library and loads it. **Reimport existing** validates the replacement before swapping the file, restores the original if promotion fails, reloads only that mesh, and keeps scene references, overrides, and undo/redo history. The complete Studio process reopen flow still needs an end-to-end check.
+
+For a mesh object, the Inspector’s **Material** section edits color and emission and can override metallic and roughness. The values are stored in the scene and flow into the same GPU mesh payload before and during Play. Imported glTF texture maps and material sections remain attached to the mesh.
+
+Choose **Validate scene mesh references** in the Assets panel to check scene mesh filenames against the active project catalog and inspect JSON glTF sidecars for missing files or unsafe dependency paths. The report lists unique issues. Importing a valid file with the referenced filename repairs a missing scene mesh entry. A complete export preflight remains unimplemented.
+
 ## Physics contact event
 
 In **Visual scripting**, connect **On contact** to a typed action. The default box-physics Play backend reports unique overlapping body pairs after each fixed step. Studio delivers the event to each participant on the next script tick; it is consumed once for that tick. Scene object indices are the physics body identities, so a loaded scene routes contacts back to its owning objects. Contact detection is bounded to 16,384 reported pairs; if a step exceeds that limit or cannot reserve memory, Studio pauses with a processing error. The native Jolt backend does not expose integrated contact callbacks yet; Play blocks scripts that use **On contact** in native builds.

@@ -2,8 +2,8 @@
   "series": "studio-integration-1",
   "roadmap": {
     "total": 36,
-    "done": 9,
-    "partial": 1
+    "done": 11,
+    "partial": 3
   },
   "groups": [
     {
@@ -140,22 +140,46 @@
         {
           "id": "assets",
           "name": "Import a mesh and textures, move the project and reopen it without broken references",
-          "status": "planned"
+          "status": "partial",
+          "verification": "studio_import_repairs_missing_project_mesh_after_relocation; project_import_remains_loadable_after_moving_project_root; project_gltf_import_embeds_external_buffer_and_survives_relocation; asset_index_scans_saves_ids_and_reopens_after_project_relocation; local_gltf_source_embeds_sidecars_on_reload. Full Studio process reopen is still unverified.",
+          "paths": [
+            "apps/editor/src/studio_mesh.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/STUDIO_PHASES.md"
+          ]
         },
         {
           "id": "material",
           "name": "Edit material parameters and confirm the same appearance during Play and after reload",
-          "status": "planned"
+          "status": "done",
+          "verification": "project_material_override_survives_save_reload_and_play_render_data; object_pbr_override_reaches_gpu_mesh_and_can_be_cleared",
+          "paths": [
+            "apps/editor/src/bin/gv-studio.rs",
+            "apps/editor/src/studio_mesh.rs",
+            "docs/STUDIO_PHASES.md"
+          ]
         },
         {
           "id": "reimport",
           "name": "Refresh changed source assets while preserving overrides, references and undo history",
-          "status": "planned"
+          "status": "done",
+          "verification": "studio_import_repairs_missing_project_mesh_after_relocation verifies valid replacement reload, rejects invalid source without changing the project asset, and preserves PBR override, object reference, undo and redo stacks.",
+          "paths": [
+            "apps/editor/src/studio_mesh.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/STUDIO_PHASES.md"
+          ]
         },
         {
           "id": "dependencies",
           "name": "Find missing dependencies, repair their paths and validate the project before export",
-          "status": "planned"
+          "status": "partial",
+          "verification": "asset_validation_reports_unique_missing_and_invalid_mesh_references; asset_validation_reports_missing_and_unsafe_gltf_dependencies; Studio reports scene mesh references and JSON glTF sidecars against the active project catalog. Scene dependencies and export preflight remain.",
+          "paths": [
+            "apps/editor/src/studio_mesh.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/STUDIO_PHASES.md"
+          ]
         }
       ]
     },
@@ -297,5 +321,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "fc87230"
+  "head": "fc87230e"
 }

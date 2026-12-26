@@ -179,6 +179,35 @@ pub fn import_file(path: &std::path::Path) -> Result<String, String> {
     import_file_into(path, std::path::Path::new("assets/meshes"))
 }
 
+/// Import into the active project when a root is supplied. The stored mesh
+/// name stays project-relative, so moving the project keeps the reference.
+pub fn import_file_for_project(
+    path: &std::path::Path,
+    project_root: Option<&std::path::Path>,
+) -> Result<String, String> {
+    match project_root {
+        Some(root) => import_file_into(path, &root.join("assets/meshes")),
+        None => import_file(path),
+    }
+}
+
+/// Replace an existing project mesh only after its source decodes and validates.
+pub fn reimport_file_for_project(
+    path: &std::path::Path,
+    project_root: Option<&std::path::Path>,
+) -> Result<String, String> {
+    let directory = project_root.map_or_else(|| PathBuf::from("assets/meshes"), |root| root.join("assets/meshes"));
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| valid_mesh_name(name))
+        .ok_or("Use an OBJ, GLB, glTF or GVC filename with ASCII letters, numbers, hyphens or underscores")?;
+    let source = read_asset_source(path)?;
+    decode_mesh(name, &source)?;
+    replace_file(&directory.join(name), &source).map_err(|error| error.to_string())?;
+    Ok(name.to_owned())
+}
+
 fn import_file_into(path: &std::path::Path, directory: &std::path::Path) -> Result<String, String> {
     let name = path
         .file_name()
@@ -207,6 +236,40 @@ fn write_new_file(destination: &std::path::Path, bytes: &[u8]) -> std::io::Resul
         let _ = std::fs::remove_file(destination);
     }
     result
+}
+
+fn replace_file(destination: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    if !destination.is_file() {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    let temp = destination.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let backup = destination.with_extension(format!("{}.bak", uuid::Uuid::new_v4()));
+    let stage = (|| {
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()
+    })();
+    if let Err(error) = stage {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    if let Err(error) = std::fs::rename(destination, &backup) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    if let Err(error) = std::fs::rename(&temp, destination) {
+        let _ = std::fs::remove_file(&temp);
+        return match std::fs::rename(&backup, destination) {
+            Ok(()) => Err(error),
+            Err(restore) => Err(std::io::Error::other(format!(
+                "Replacement failed ({error}) and original asset restoration failed ({restore}); backup remains at {}",
+                backup.display()
+            ))),
+        };
+    }
+    let _ = std::fs::remove_file(backup);
+    Ok(())
 }
 
 #[test]
@@ -252,8 +315,58 @@ fn mesh_import_validates_source_and_never_overwrites_project_asset() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn project_import_remains_loadable_after_moving_project_root() {
+    let workspace = std::env::temp_dir().join(format!("gv-move-project-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&workspace).unwrap();
+    let source = workspace.join("source.obj");
+    let project = workspace.join("Project");
+    let moved = workspace.join("MovedProject");
+    let mesh = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+    std::fs::write(&source, mesh).unwrap();
+
+    assert_eq!(import_file_for_project(&source, Some(&project)).unwrap(), "source.obj");
+    std::fs::rename(&project, &moved).unwrap();
+    let moved_mesh = moved.join("assets/meshes/source.obj");
+    assert_eq!(std::fs::read(&moved_mesh).unwrap(), mesh);
+    assert!(decode_mesh("source.obj", &std::fs::read(moved_mesh).unwrap()).is_ok());
+    std::fs::remove_dir_all(workspace).unwrap();
+}
+
+#[test]
+fn project_gltf_import_embeds_external_buffer_and_survives_relocation() {
+    let workspace = std::env::temp_dir().join(format!("gv-gltf-project-{}", uuid::Uuid::new_v4()));
+    let project = workspace.join("Project");
+    let moved = workspace.join("MovedProject");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let source = workspace.join("mesh.gltf");
+    let buffer = workspace.join("mesh.bin");
+    let mut binary = Vec::new();
+    for value in [0.0f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
+        binary.extend_from_slice(&value.to_le_bytes());
+    }
+    for value in [0u16, 1, 2] {
+        binary.extend_from_slice(&value.to_le_bytes());
+    }
+    std::fs::write(&buffer, binary).unwrap();
+    std::fs::write(
+        &source,
+        br#"{"asset":{"version":"2.0"},"buffers":[{"uri":"mesh.bin","byteLength":42}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36,"target":34962},{"buffer":0,"byteOffset":36,"byteLength":6,"target":34963}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],"nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0}"#,
+    )
+    .unwrap();
+
+    assert_eq!(import_file_for_project(&source, Some(&project)).unwrap(), "mesh.gltf");
+    std::fs::rename(&project, &moved).unwrap();
+    let imported = moved.join("assets/meshes/mesh.gltf");
+    let bytes = std::fs::read(&imported).unwrap();
+    assert!(std::str::from_utf8(&bytes).unwrap().contains("data:application/octet-stream;base64,"));
+    assert_eq!(decode_mesh("mesh.gltf", &bytes).unwrap().indices.len(), 3);
+    std::fs::remove_dir_all(workspace).unwrap();
+}
+
 #[derive(Default)]
 pub struct MeshLibrary {
+    project_root: Option<PathBuf>,
     cache: HashMap<String, Mesh>,
     collision: HashMap<String, gv_physics::triangle_mesh::TriangleMesh>,
     pending_reload: std::collections::HashSet<String>,
@@ -271,6 +384,21 @@ pub struct MeshLibrary {
 }
 
 impl MeshLibrary {
+    /// Bind filename-based scene references to the active project root.
+    pub fn set_project_root(&mut self, root: Option<PathBuf>) {
+        if self.project_root != root {
+            self.project_root = root;
+            self.refresh();
+        }
+    }
+
+    fn mesh_path(&self, name: &str) -> PathBuf {
+        self.project_root
+            .as_ref()
+            .map_or_else(|| PathBuf::from("assets/meshes"), |root| root.join("assets/meshes"))
+            .join(name)
+    }
+
     /// Retained decoded mesh capacities and shared image payloads.
     /// Allocator and hash-map bookkeeping are excluded.
     pub fn decoded_mesh_cache_bytes(&self) -> usize {
@@ -470,13 +598,13 @@ impl MeshLibrary {
                 continue;
             }
             if self.pending_reload.remove(name) {
-                let path = std::path::Path::new("assets/meshes").join(name);
+                let path = self.mesh_path(name);
                 if let Err(error) = self.reload_mesh_from(name, &path) {
                     self.error = Some(format!("{name}: reload failed, keeping previous mesh: {error}"));
                 }
             }
             if !self.cache.contains_key(name) {
-                let path = std::path::Path::new("assets/meshes").join(name);
+                let path = self.mesh_path(name);
                 let mesh = read_asset_source(&path)
                     .and_then(|bytes| decode_mesh(name, &bytes))
                     .map_err(|error| format!("{}: {error}", path.display()));
@@ -729,6 +857,7 @@ fn asset_search_combines_type_extension_and_name() {
 /// Scanned catalog of mesh and scene assets under assets/meshes and assets/scenes.
 /// Re-scan on demand to pick up newly dropped or deleted files.
 pub struct AssetIndex {
+    project_root: Option<PathBuf>,
     entries: Vec<AssetEntry>,
     registry: gv_assets::AssetServer,
     registry_error: Option<String>,
@@ -738,8 +867,17 @@ pub struct AssetIndex {
     directory_stamps: [Option<std::time::SystemTime>; 2],
 }
 
-fn catalog_directory_stamps() -> [Option<std::time::SystemTime>; 2] {
-    ["assets/meshes", "assets/scenes"].map(|path| std::fs::metadata(path).ok().and_then(|m| m.modified().ok()))
+fn rooted_path(root: Option<&std::path::Path>, relative: &str) -> PathBuf {
+    root.map_or_else(|| PathBuf::from(relative), |root| root.join(relative))
+}
+
+fn registry_asset_path(path: &std::path::Path, project_root: Option<&std::path::Path>) -> PathBuf {
+    project_root.map_or_else(|| path.to_owned(), |root| path.strip_prefix(root).unwrap_or(path).to_owned())
+}
+
+fn catalog_directory_stamps(root: Option<&std::path::Path>) -> [Option<std::time::SystemTime>; 2] {
+    ["assets/meshes", "assets/scenes"]
+        .map(|path| std::fs::metadata(rooted_path(root, path)).ok().and_then(|metadata| metadata.modified().ok()))
 }
 
 type FileStamp = Option<(u64, Option<std::time::SystemTime>)>;
@@ -762,11 +900,12 @@ fn sidecar_changes_invalidate_the_referencing_mesh() {
     std::fs::write(&path, b"a").unwrap();
     let now = std::time::Instant::now();
     let mut index = AssetIndex {
+        project_root: None,
         entries: Vec::new(),
         registry: gv_assets::AssetServer::default(),
         registry_error: None,
         registry_baseline: None,
-        directory_stamps: catalog_directory_stamps(),
+        directory_stamps: catalog_directory_stamps(None),
         last_poll: now - std::time::Duration::from_secs(2),
         dependencies: HashMap::from([(
             "model.gltf".into(),
@@ -786,6 +925,7 @@ fn source_poll_detects_changes_and_throttles_checks() {
     let id = registry.register(&path);
     let now = std::time::Instant::now();
     let mut index = AssetIndex {
+        project_root: None,
         entries: vec![AssetEntry {
             id,
             name: "test.obj".into(),
@@ -799,7 +939,7 @@ fn source_poll_detects_changes_and_throttles_checks() {
         registry_baseline: None,
         last_poll: now - std::time::Duration::from_secs(2),
         dependencies: HashMap::new(),
-        directory_stamps: catalog_directory_stamps(),
+        directory_stamps: catalog_directory_stamps(None),
     };
     std::fs::write(&path, b"changed").unwrap();
     assert_eq!(index.poll_changed_meshes(now), ["test.obj"]);
@@ -807,9 +947,9 @@ fn source_poll_detects_changes_and_throttles_checks() {
     std::fs::remove_file(path).unwrap();
 }
 
-fn read_asset_registry() -> Result<Option<String>, String> {
+fn read_asset_registry(path: &std::path::Path) -> Result<Option<String>, String> {
     use std::io::Read;
-    let file = match std::fs::File::open(ASSET_REGISTRY) {
+    let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.to_string()),
@@ -830,7 +970,16 @@ impl Default for AssetIndex {
 
 impl AssetIndex {
     pub fn scan() -> Self {
-        let loaded = read_asset_registry().and_then(|baseline| {
+        Self::scan_at(None)
+    }
+
+    pub fn for_project(root: PathBuf) -> Self {
+        Self::scan_at(Some(root))
+    }
+
+    fn scan_at(project_root: Option<PathBuf>) -> Self {
+        let registry_path = rooted_path(project_root.as_deref(), ASSET_REGISTRY);
+        let loaded = read_asset_registry(&registry_path).and_then(|baseline| {
             let registry = match &baseline {
                 Some(json) => gv_assets::AssetServer::from_registry_json(json)?,
                 None => gv_assets::AssetServer::default(),
@@ -842,6 +991,7 @@ impl AssetIndex {
             Err(error) => (gv_assets::AssetServer::default(), None, Some(error)),
         };
         let mut index = Self {
+            project_root,
             entries: Vec::new(),
             registry,
             registry_error,
@@ -856,8 +1006,8 @@ impl AssetIndex {
 
     /// Refresh the catalog while retaining IDs assigned during this session.
     pub fn refresh(&mut self) {
-        self.entries = Self::scan_entries(&mut self.registry);
-        self.directory_stamps = catalog_directory_stamps();
+        self.entries = Self::scan_entries(&mut self.registry, self.project_root.as_deref());
+        self.directory_stamps = catalog_directory_stamps(self.project_root.as_deref());
         self.dependencies.clear();
         for entry in self.entries.iter().filter(|e| e.kind == AssetKind::Mesh && e.name.ends_with(".gltf")) {
             if let Ok(paths) = gv_assets::gltf_file::gltf_dependencies(&entry.path) {
@@ -894,7 +1044,10 @@ impl AssetIndex {
                 meshes.insert(name.clone());
             }
         }
-        if changed.is_empty() && meshes.is_empty() && self.directory_stamps == catalog_directory_stamps() {
+        if changed.is_empty()
+            && meshes.is_empty()
+            && self.directory_stamps == catalog_directory_stamps(self.project_root.as_deref())
+        {
             return Vec::new();
         }
         let previous: std::collections::HashSet<_> = self.entries.iter().map(|entry| entry.id).collect();
@@ -913,11 +1066,14 @@ impl AssetIndex {
         if let Some(error) = &self.registry_error {
             return Err(format!("Existing asset registry could not be loaded: {error}"));
         }
-        if read_asset_registry()? != self.registry_baseline {
+        let path = rooted_path(self.project_root.as_deref(), ASSET_REGISTRY);
+        if read_asset_registry(&path)? != self.registry_baseline {
             return Err("Asset registry changed on disk. Restart Studio to reload it before saving.".into());
         }
         let json = self.registry.registry_json()?;
-        let path = std::path::Path::new(ASSET_REGISTRY);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
         let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
         let result = (|| -> std::io::Result<()> {
             let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
@@ -934,9 +1090,9 @@ impl AssetIndex {
         Ok(())
     }
 
-    fn scan_entries(registry: &mut gv_assets::AssetServer) -> Vec<AssetEntry> {
+    fn scan_entries(registry: &mut gv_assets::AssetServer, project_root: Option<&std::path::Path>) -> Vec<AssetEntry> {
         let mut entries: Vec<AssetEntry> = Vec::new();
-        let mesh_dir = std::path::Path::new("assets/meshes");
+        let mesh_dir = rooted_path(project_root, "assets/meshes");
         if mesh_dir.is_dir() {
             for entry in std::fs::read_dir(mesh_dir).into_iter().flatten().filter_map(Result::ok) {
                 let path = entry.path();
@@ -951,7 +1107,7 @@ impl AssetIndex {
                 }
                 let Ok(metadata) = entry.metadata() else { continue };
                 entries.push(AssetEntry {
-                    id: registry.register(&path),
+                    id: registry.register(registry_asset_path(&path, project_root)),
                     name,
                     kind: AssetKind::Mesh,
                     path,
@@ -960,7 +1116,7 @@ impl AssetIndex {
                 });
             }
         }
-        let scene_dir = std::path::Path::new("assets/scenes");
+        let scene_dir = rooted_path(project_root, "assets/scenes");
         if scene_dir.is_dir() {
             for entry in std::fs::read_dir(scene_dir).into_iter().flatten().filter_map(Result::ok) {
                 let path = entry.path();
@@ -978,7 +1134,7 @@ impl AssetIndex {
                 }
                 let Ok(metadata) = entry.metadata() else { continue };
                 entries.push(AssetEntry {
-                    id: registry.register(&path),
+                    id: registry.register(registry_asset_path(&path, project_root)),
                     name,
                     kind: AssetKind::Scene,
                     path,
@@ -993,6 +1149,40 @@ impl AssetIndex {
 
     pub fn meshes(&self) -> Vec<&AssetEntry> {
         self.entries.iter().filter(|e| e.kind == AssetKind::Mesh).collect()
+    }
+
+    /// Return unique scene mesh filenames that are invalid or absent from the
+    /// current project catalog, in stable order.
+    pub fn missing_mesh_references(&self, objects: &[Object]) -> Vec<String> {
+        let available: std::collections::HashSet<&str> =
+            self.meshes().into_iter().map(|entry| entry.name.as_str()).collect();
+        let mut missing = std::collections::BTreeSet::new();
+        for name in objects.iter().filter_map(|object| object.mesh.as_deref()) {
+            if !valid_mesh_name(name) || !available.contains(name) {
+                missing.insert(name.to_owned());
+            }
+        }
+        missing.into_iter().collect()
+    }
+
+    /// Report unresolved external resources and malformed dependency URIs in
+    /// imported JSON glTF assets. Binary GLB and embedded data URIs need no sidecar.
+    pub fn invalid_gltf_dependencies(&self) -> Vec<String> {
+        let mut issues = std::collections::BTreeSet::new();
+        for entry in self.meshes().into_iter().filter(|entry| entry.name.ends_with(".gltf")) {
+            match gv_assets::gltf_file::gltf_dependencies(&entry.path) {
+                Ok(paths) => {
+                    for path in paths.into_iter().filter(|path| !path.is_file()) {
+                        let dependency = path.file_name().and_then(|name| name.to_str()).unwrap_or("unknown file");
+                        issues.insert(format!("{} → missing {dependency}", entry.name));
+                    }
+                }
+                Err(error) => {
+                    issues.insert(format!("{} → invalid dependency: {error}", entry.name));
+                }
+            }
+        }
+        issues.into_iter().collect()
     }
 
     pub fn scenes(&self) -> Vec<&AssetEntry> {
@@ -1023,6 +1213,111 @@ mod collision_tests {
     }
 
     #[test]
+    fn asset_validation_reports_unique_missing_and_invalid_mesh_references() {
+        let mut registry = gv_assets::AssetServer::default();
+        let available_path = PathBuf::from("assets/meshes/present.obj");
+        let available = AssetEntry {
+            id: registry.register(&available_path),
+            name: "present.obj".into(),
+            kind: AssetKind::Mesh,
+            path: available_path,
+            size: 128,
+            modified: None,
+        };
+        let index = AssetIndex {
+            project_root: None,
+            entries: vec![available],
+            registry,
+            registry_error: None,
+            registry_baseline: None,
+            last_poll: std::time::Instant::now(),
+            dependencies: HashMap::new(),
+            directory_stamps: [None; 2],
+        };
+        let objects = vec![
+            object(Some("present.obj")),
+            object(Some("missing.obj")),
+            object(Some("missing.obj")),
+            object(Some("../escape.obj")),
+            object(None),
+        ];
+        assert_eq!(index.missing_mesh_references(&objects), ["../escape.obj", "missing.obj"]);
+    }
+
+    #[test]
+    fn asset_validation_reports_missing_and_unsafe_gltf_dependencies() {
+        let directory = std::env::temp_dir().join(format!("gv-asset-validation-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("mesh.gltf");
+        std::fs::write(&path, br#"{"asset":{"version":"2.0"},"buffers":[{"uri":"mesh.bin","byteLength":4}]}"#).unwrap();
+        let mut registry = gv_assets::AssetServer::default();
+        let entry = AssetEntry {
+            id: registry.register(&path),
+            name: "mesh.gltf".into(),
+            kind: AssetKind::Mesh,
+            path: path.clone(),
+            size: 80,
+            modified: None,
+        };
+        let index = AssetIndex {
+            project_root: None,
+            entries: vec![entry],
+            registry,
+            registry_error: None,
+            registry_baseline: None,
+            last_poll: std::time::Instant::now(),
+            dependencies: HashMap::new(),
+            directory_stamps: [None; 2],
+        };
+        assert_eq!(index.invalid_gltf_dependencies(), ["mesh.gltf → missing mesh.bin"]);
+
+        std::fs::write(&path, br#"{"asset":{"version":"2.0"},"buffers":[{"uri":"../escape.bin","byteLength":4}]}"#)
+            .unwrap();
+        assert!(index.invalid_gltf_dependencies()[0].contains("invalid dependency"));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn asset_index_scans_saves_ids_and_reopens_after_project_relocation() {
+        let workspace = std::env::temp_dir().join(format!("gv-asset-index-root-{}", uuid::Uuid::new_v4()));
+        let project = workspace.join("Project");
+        let moved = workspace.join("MovedProject");
+        let meshes = project.join("assets/meshes");
+        std::fs::create_dir_all(&meshes).unwrap();
+        std::fs::write(meshes.join("sample.obj"), b"mesh bytes").unwrap();
+
+        let mut index = AssetIndex::for_project(project.clone());
+        assert_eq!(index.meshes().iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(), ["sample.obj"]);
+        std::fs::write(meshes.join("second.obj"), b"second mesh").unwrap();
+        let now = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        index.directory_stamps = [None; 2];
+        assert_eq!(index.poll_changed_meshes(now), ["second.obj"]);
+        let ids_before_move: Vec<_> = index.meshes().into_iter().map(|entry| entry.id).collect();
+        index.save_registry().unwrap();
+        assert!(project.join("assets/asset-registry.json").is_file());
+
+        std::fs::rename(&project, &moved).unwrap();
+        let mut index = AssetIndex::for_project(moved.clone());
+        assert_eq!(index.meshes().len(), 2);
+        assert_eq!(index.meshes().iter().map(|entry| entry.id).collect::<Vec<_>>(), ids_before_move);
+        assert_eq!(index.meshes()[0].path, moved.join("assets/meshes/sample.obj"));
+        assert_eq!(index.meshes()[1].path, moved.join("assets/meshes/second.obj"));
+        assert!(index.registry_error.is_none());
+        assert!(index.save_registry().is_ok());
+        std::fs::remove_dir_all(workspace).unwrap();
+    }
+
+    #[test]
+    fn asset_registry_save_creates_missing_project_asset_directory() {
+        let project = std::env::temp_dir().join(format!("gv-empty-project-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&project).unwrap();
+        let mut index = AssetIndex::for_project(project.clone());
+        index.save_registry().unwrap();
+        assert!(project.join("assets/asset-registry.json").is_file());
+        std::fs::remove_dir_all(project).unwrap();
+    }
+
+    #[test]
     fn failed_mesh_reload_preserves_previous_geometry() {
         let path = std::env::temp_dir().join(format!("gv-mesh-reload-{}.obj", uuid::Uuid::new_v4()));
         let mut library = MeshLibrary::default();
@@ -1036,6 +1331,36 @@ mod collision_tests {
         library.reload_mesh_from("test.obj", &path).unwrap();
         assert_eq!(library.cache["test.obj"].bounds_max.x, 2.);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn mesh_library_reopens_project_mesh_after_project_relocation() {
+        let workspace = std::env::temp_dir().join(format!("gv-mesh-project-{}", uuid::Uuid::new_v4()));
+        let project = workspace.join("Project");
+        let moved = workspace.join("MovedProject");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let source = workspace.join("source.obj");
+        std::fs::write(&source, b"v 0 0 0\nv 1 0 0\nv 0 0 1\nf 1 2 3\n").unwrap();
+
+        let mut library = MeshLibrary::default();
+        library.set_project_root(Some(project.clone()));
+        let object = object(Some("source.obj"));
+        library.update(std::slice::from_ref(&object), &[crate::Transform::IDENTITY]);
+        assert!(library.error.as_deref().is_some_and(|error| error.contains("source.obj")));
+        assert!(library.vertices.is_empty());
+
+        import_file_for_project(&source, Some(&project)).unwrap();
+        library.refresh();
+        library.update(std::slice::from_ref(&object), &[crate::Transform::IDENTITY]);
+        assert!(!library.vertices.is_empty(), "mesh loads from the original project root");
+        assert!(library.error.is_none(), "importing the missing filename repairs its scene reference");
+
+        std::fs::rename(&project, &moved).unwrap();
+        library.set_project_root(Some(moved));
+        library.update(&[object], &[crate::Transform::IDENTITY]);
+        assert!(!library.vertices.is_empty(), "same scene mesh reference resolves after project relocation");
+        assert!(library.error.is_none());
+        std::fs::remove_dir_all(workspace).unwrap();
     }
 
     #[test]

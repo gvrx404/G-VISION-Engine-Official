@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="630" viewBox="0 0 1000 630" role="img" aria-label="G-VISION engine status map"><rect width="1000" height="630" fill="#000000"/><g font-family="Segoe UI,Arial,sans-serif"><text x="24.00" y="34.00" font-size="15" fill="#ffffff">G-VISION / PRODUCTION INTEGRATION</text>
-<text x="24.00" y="65.00" font-size="23" fill="#ffffff">25.0% complete · 9/36 tracked</text>
+<text x="24.00" y="65.00" font-size="23" fill="#ffffff">30.6% complete · 11/36 tracked</text>
 <rect x="610.00" y="43.00" width="12.00" height="12.00" fill="#30c96b" stroke="#555555" stroke-width="0.7"/>
 <text x="628.00" y="54.00" font-size="12" fill="#dddddd">Complete</text>
 <rect x="730.00" y="43.00" width="12.00" height="12.00" fill="#e9bd42" stroke="#555555" stroke-width="0.7"/>
@@ -53,18 +53,18 @@
 </g>
 <rect x="22.00" y="254.00" width="316.00" height="166.00" fill="#080808" stroke="#383838" stroke-width="0.7"/>
 <text x="36.00" y="281.00" font-size="17" fill="#eeeeee">Content pipeline</text>
-<text x="283.00" y="281.00" font-size="14" fill="#aaaaaa">0/4</text>
-<g><title>Import a mesh and textures, move the project and reopen it without broken references · planned</title>
-<rect x="36.00" y="296.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
+<text x="283.00" y="281.00" font-size="14" fill="#aaaaaa">2/4</text>
+<g><title>Import a mesh and textures, move the project and reopen it without broken references · partial</title>
+<rect x="36.00" y="296.00" width="66.00" height="66.00" fill="#e9bd42" stroke="none" stroke-width="0.7"/>
 </g>
-<g><title>Edit material parameters and confirm the same appearance during Play and after reload · planned</title>
-<rect x="108.00" y="296.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
+<g><title>Edit material parameters and confirm the same appearance during Play and after reload · done</title>
+<rect x="108.00" y="296.00" width="66.00" height="66.00" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
-<g><title>Refresh changed source assets while preserving overrides, references and undo history · planned</title>
-<rect x="180.00" y="296.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
+<g><title>Refresh changed source assets while preserving overrides, references and undo history · done</title>
+<rect x="180.00" y="296.00" width="66.00" height="66.00" fill="#30c96b" stroke="none" stroke-width="0.7"/>
 </g>
-<g><title>Find missing dependencies, repair their paths and validate the project before export · planned</title>
-<rect x="252.00" y="296.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
+<g><title>Find missing dependencies, repair their paths and validate the project before export · partial</title>
+<rect x="252.00" y="296.00" width="66.00" height="66.00" fill="#e9bd42" stroke="none" stroke-width="0.7"/>
 </g>
 <rect x="342.00" y="254.00" width="316.00" height="166.00" fill="#080808" stroke="#383838" stroke-width="0.7"/>
 <text x="356.00" y="281.00" font-size="17" fill="#eeeeee">Rendering</text>
@@ -141,4 +141,4 @@
 <g><title>Publish a versioned build with compatibility notes and verified recovery instructions · planned</title>
 <rect x="892.00" y="466.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
 </g>
-<text x="24.00" y="615.00" font-size="11" fill="#aaaaaa">Each square is one integration check · Source fc87230</text></g></svg>
+<text x="24.00" y="615.00" font-size="11" fill="#aaaaaa">Each square is one integration check · Source fc87230e</text></g></svg>

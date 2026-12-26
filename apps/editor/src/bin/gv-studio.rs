@@ -642,6 +642,7 @@ struct Studio {
     gpu_failed: bool,
     assets_open: bool,
     asset_index: studio_mesh::AssetIndex,
+    asset_validation: Option<Vec<String>>,
     asset_name: String,
     asset_filter: String,
     asset_import_path: String,
@@ -699,6 +700,7 @@ impl Studio {
         trim_history(&mut self.undo, &mut self.redo, HISTORY_MAX_ENTRIES, HISTORY_MAX_BYTES);
         self.selected = self.selected.min(self.objects.len() - 1);
         self.extra_selection.clear();
+        self.asset_validation = None;
         true
     }
 
@@ -706,6 +708,7 @@ impl Studio {
         if self.playing || self.objects == before {
             return;
         }
+        self.asset_validation = None;
         if !pointer_down || !self.pointer_edit_recorded {
             self.undo.push(before);
             self.pointer_edit_recorded = pointer_down;
@@ -929,6 +932,29 @@ impl Studio {
         };
     }
 
+    fn import_mesh_file(&mut self, path: &std::path::Path) -> Result<String, String> {
+        let name = studio_mesh::import_file_for_project(path, self.project.as_deref())?;
+        self.asset_index.refresh();
+        self.meshes.invalidate(&name);
+        self.asset_validation = None;
+        Ok(name)
+    }
+
+    fn reimport_mesh_file(&mut self, path: &std::path::Path) -> Result<String, String> {
+        let name = studio_mesh::reimport_file_for_project(path, self.project.as_deref())?;
+        self.asset_index.refresh();
+        self.meshes.invalidate(&name);
+        self.asset_validation = None;
+        Ok(name)
+    }
+
+    fn bind_project_asset_libraries(&mut self, root: std::path::PathBuf) {
+        self.meshes = studio_mesh::MeshLibrary::default();
+        self.meshes.set_project_root(Some(root.clone()));
+        self.asset_index = studio_mesh::AssetIndex::for_project(root);
+        self.asset_validation = None;
+    }
+
     fn scene_document(&self) -> SceneDocument {
         SceneDocument { objects: self.objects.clone(), sun: self.sun, point: self.point, spot: self.spot }
     }
@@ -1099,9 +1125,7 @@ impl Studio {
         }
         self.palette_query.clear();
         self.palette_command = None;
-        self.meshes = studio_mesh::MeshLibrary::default();
-        self.asset_index = studio_mesh::AssetIndex::default();
-        self.asset_index.refresh();
+        self.bind_project_asset_libraries(self.project.clone().expect("project just assigned"));
         self.pending_scene_change = None;
         self.asset_name.clear();
         self.asset_filter.clear();
@@ -2450,12 +2474,10 @@ impl eframe::App for Studio {
                     continue;
                 }
                 if !path.as_os_str().is_empty() {
-                    match studio_mesh::import_file(path) {
+                    match self.import_mesh_file(path) {
                         Ok(name) => {
                             self.status = format!("Imported {name}");
-                            self.asset_index.refresh();
                             self.assets_open = true;
-                            self.meshes.refresh();
                         }
                         Err(error) => self.status = error,
                     }
@@ -3328,6 +3350,7 @@ impl eframe::App for Studio {
                     if ui.button("Refresh").clicked() {
                         self.asset_index.refresh();
                         self.meshes.refresh();
+                        self.asset_validation = None;
                         #[cfg(feature = "native")]
                         {
                             self.terrain_route = None;
@@ -3351,8 +3374,45 @@ impl eframe::App for Studio {
                                     Some(studio_terrain::TerrainBrush::new(None, gv_editor::Cell::default()));
                             }
                         });
+                        if ui.button("Validate scene mesh references").clicked() {
+                            let mut issues = self.asset_index.missing_mesh_references(&self.objects);
+                            issues.extend(self.asset_index.invalid_gltf_dependencies());
+                            self.asset_validation = Some(issues);
+                        }
+                        if let Some(missing_meshes) = &self.asset_validation {
+                            if missing_meshes.is_empty() {
+                                ui.colored_label(Color32::from_rgb(75, 205, 125), "Scene mesh references: valid");
+                            } else {
+                                let shown = missing_meshes.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
+                                ui.colored_label(
+                                    Color32::from_rgb(245, 178, 72),
+                                    format!(
+                                        "{} project asset issue(s): {}{}",
+                                        missing_meshes.len(),
+                                        shown,
+                                        if missing_meshes.len() > 8 { " …" } else { "" }
+                                    ),
+                                );
+                                if missing_meshes.len() > 8 {
+                                    ui.collapsing("Show all project asset issues", |ui| {
+                                        let row_height = ui.text_style_height(&TextStyle::Body);
+                                        ScrollArea::vertical().max_height(120.).show_rows(
+                                            ui,
+                                            row_height,
+                                            missing_meshes.len(),
+                                            |ui, rows| {
+                                                for row in rows {
+                                                    ui.label(&missing_meshes[row]);
+                                                }
+                                            },
+                                        );
+                                    });
+                                }
+                            }
+                        }
                         ui.small("Drop a supported file onto Studio or enter its path here.");
                         let mut import_path = None;
+                        let mut reimport = false;
                         ui.horizontal(|ui| {
                             let path =
                                 ui.add(TextEdit::singleline(&mut self.asset_import_path).hint_text("Source file path"));
@@ -3360,15 +3420,20 @@ impl eframe::App for Studio {
                             if ui.button("Import file").clicked() || enter {
                                 import_path =
                                     Some(std::path::PathBuf::from(normalize_project_path(&self.asset_import_path)));
+                            } else if ui.button("Reimport existing").clicked() {
+                                reimport = true;
+                                import_path =
+                                    Some(std::path::PathBuf::from(normalize_project_path(&self.asset_import_path)));
                             }
                         });
                         if let Some(path) = import_path {
-                            match studio_mesh::import_file(&path) {
+                            let result =
+                                if reimport { self.reimport_mesh_file(&path) } else { self.import_mesh_file(&path) };
+                            match result {
                                 Ok(name) => {
-                                    self.status = format!("Imported {name}");
+                                    self.status =
+                                        format!("{} {name}", if reimport { "Reimported" } else { "Imported" });
                                     self.asset_import_path.clear();
-                                    self.asset_index.refresh();
-                                    self.meshes.refresh();
                                 }
                                 Err(error) => self.status = error,
                             }
@@ -4074,6 +4139,7 @@ fn initial_studio() -> Studio {
         gpu_failed: false,
         assets_open: false,
         asset_index: studio_mesh::AssetIndex::default(),
+        asset_validation: None,
         asset_name: String::new(),
         asset_filter: String::new(),
         asset_import_path: String::new(),
@@ -4346,7 +4412,7 @@ mod tests {
         let loaded = decode_scene_document(&saved).unwrap();
         assert_eq!(loaded.objects, studio.objects);
         let authored = loaded.objects.clone();
-        studio.objects = loaded.objects;
+        studio.objects = loaded.objects.clone();
 
         studio.toggle_play();
         assert!(studio.playing);
@@ -4462,6 +4528,136 @@ mod tests {
         assert_eq!(load_scene_at(&studio_project::scene_path(&root)).unwrap().objects, saved.objects);
         let _ = studio_recovery::clear(&directory);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn studio_import_repairs_missing_project_mesh_after_relocation() {
+        let workspace = std::env::temp_dir().join(format!("gv-studio-mesh-{}", uuid::Uuid::new_v4()));
+        let project = workspace.join("Project");
+        let moved = workspace.join("MovedProject");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let source = workspace.join("sample.obj");
+        std::fs::write(&source, b"v 0 0 0\nv 1 0 0\nv 0 0 1\nf 1 2 3\n").unwrap();
+
+        let mut studio = initial_studio();
+        studio.project = Some(project.clone());
+        studio.bind_project_asset_libraries(project.clone());
+        let mut mesh_object = object(Vec3::ZERO, None);
+        mesh_object.mesh = Some("sample.obj".into());
+        mesh_object.pbr_override = Some([0.8, 0.2]);
+        studio.objects = vec![mesh_object];
+        studio.undo = vec![studio.objects.clone()];
+        studio.redo = vec![vec![object(Vec3::new(3., 0., 0.), None)]];
+        let undo_before_import = studio.undo.clone();
+        let redo_before_import = studio.redo.clone();
+        assert_eq!(studio.asset_index.missing_mesh_references(&studio.objects), ["sample.obj"]);
+        studio.meshes.update(&studio.objects, &[Transform::IDENTITY]);
+        assert!(studio.meshes.error.is_some());
+
+        assert_eq!(studio.import_mesh_file(&source).unwrap(), "sample.obj");
+        assert_eq!(
+            studio.asset_index.meshes().iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(),
+            ["sample.obj"]
+        );
+        assert!(studio.asset_index.missing_mesh_references(&studio.objects).is_empty());
+        assert_eq!(studio.undo, undo_before_import);
+        assert_eq!(studio.redo, redo_before_import);
+        studio.meshes.update(&studio.objects, &[Transform::IDENTITY]);
+        assert!(studio.meshes.error.is_none());
+        assert!(!studio.meshes.vertices.is_empty());
+        assert_eq!(studio.meshes.vertices[0].pbr, [0.8, 0.2]);
+
+        let imported_bytes = std::fs::read(project.join("assets/meshes/sample.obj")).unwrap();
+        std::fs::write(&source, b"not a valid mesh").unwrap();
+        assert!(studio.reimport_mesh_file(&source).is_err());
+        assert_eq!(studio.undo, undo_before_import);
+        assert_eq!(studio.redo, redo_before_import);
+        assert_eq!(std::fs::read(project.join("assets/meshes/sample.obj")).unwrap(), imported_bytes);
+        std::fs::write(&source, b"v 0 0 0\nv 2 0 0\nv 0 0 1\nf 1 2 3\n").unwrap();
+        assert_eq!(studio.reimport_mesh_file(&source).unwrap(), "sample.obj");
+        assert_eq!(studio.undo, undo_before_import);
+        assert_eq!(studio.redo, redo_before_import);
+        studio.meshes.update(&studio.objects, &[Transform::IDENTITY]);
+        assert!(studio.meshes.vertices.iter().any(|vertex| vertex.position[0] == 2.));
+        assert_eq!(studio.meshes.vertices[0].pbr, [0.8, 0.2]);
+
+        std::fs::rename(&project, &moved).unwrap();
+        studio.project = Some(moved.clone());
+        studio.bind_project_asset_libraries(moved.clone());
+        studio.meshes.update(&studio.objects, &[Transform::IDENTITY]);
+        assert_eq!(studio.asset_index.meshes().len(), 1);
+        assert!(studio.meshes.error.is_none());
+        assert!(!studio.meshes.vertices.is_empty());
+        std::fs::remove_dir_all(workspace).unwrap();
+    }
+
+    #[test]
+    fn mesh_validation_result_is_invalidated_by_scene_edit_and_undo() {
+        let mut studio = initial_studio();
+        studio.asset_validation = Some(Vec::new());
+        let before = studio.objects.clone();
+        studio.objects[0].mesh = Some("missing.obj".into());
+        studio.record_edit(before, false);
+        assert!(studio.asset_validation.is_none());
+
+        studio.asset_validation = Some(Vec::new());
+        assert!(studio.restore_edit(false));
+        assert!(studio.asset_validation.is_none());
+    }
+
+    #[cfg(not(feature = "native"))]
+    #[test]
+    fn project_material_override_survives_save_reload_and_play_render_data() {
+        let workspace = std::env::temp_dir().join(format!("gv-studio-material-{}", uuid::Uuid::new_v4()));
+        let root = workspace.join("Project");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let starter = starter_scene_objects();
+        let starter_text =
+            encode_scene_document(&starter, SunSettings::default(), PointSettings::default(), SpotSettings::default());
+        studio_project::create(&root, &starter_text).unwrap();
+        let source = workspace.join("material.obj");
+        std::fs::write(&source, b"v 0 0 0\nv 1 0 0\nv 0 0 1\nf 1 2 3\n").unwrap();
+        studio_mesh::import_file_for_project(&source, Some(&root)).unwrap();
+
+        let mut mesh_object = object(Vec3::new(0., 2., 0.), None);
+        mesh_object.name = "Material mesh".into();
+        mesh_object.mesh = Some("material.obj".into());
+        mesh_object.dynamic_body = false;
+        mesh_object.material = [0.7, 0.4, 0.2, 0.3];
+        mesh_object.pbr_override = Some([0.8, 0.2]);
+        let authored = vec![mesh_object];
+        let scene_path = studio_project::scene_path(&root);
+        save_scene_at(
+            &authored,
+            SunSettings::default(),
+            PointSettings::default(),
+            SpotSettings::default(),
+            &scene_path,
+        )
+        .unwrap();
+        let loaded = load_scene_at(&scene_path).unwrap();
+        assert_eq!(loaded.objects, authored);
+
+        let mut studio = initial_studio();
+        studio.project = Some(root.clone());
+        studio.objects = loaded.objects.clone();
+        studio.saved_scene = Some(loaded);
+        studio.selected = 0;
+        studio.meshes.set_project_root(Some(root));
+        let transforms = world_transforms(&studio.objects).unwrap();
+        studio.meshes.update(&studio.objects, &transforms);
+        assert_eq!(studio.meshes.vertices[0].material, [0.7, 0.4, 0.2, 0.3]);
+        assert_eq!(studio.meshes.vertices[0].pbr, [0.8, 0.2]);
+
+        studio.toggle_play();
+        studio.advance_play(1. / 128.);
+        let transforms = world_transforms(&studio.objects).unwrap();
+        studio.meshes.update(&studio.objects, &transforms);
+        assert_eq!(studio.meshes.vertices[0].material, [0.7, 0.4, 0.2, 0.3]);
+        assert_eq!(studio.meshes.vertices[0].pbr, [0.8, 0.2]);
+        studio.toggle_play();
+        assert_eq!(studio.objects[0], authored[0]);
+        std::fs::remove_dir_all(workspace).unwrap();
     }
 
     #[test]
