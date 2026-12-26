@@ -106,6 +106,15 @@ pub struct GpuContext {
     pub queue: wgpu::Queue,
 }
 
+/// Adapter support and limits negotiated for one active GPU device.
+#[derive(Debug, Clone)]
+pub struct GpuCapabilities {
+    pub adapter: wgpu::AdapterInfo,
+    pub supported_features: wgpu::Features,
+    pub enabled_features: wgpu::Features,
+    pub limits: wgpu::Limits,
+}
+
 impl GpuContext {
     pub fn headless() -> Result<Self, GpuError> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -154,6 +163,16 @@ impl GpuContext {
 
     pub fn adapter_name(&self) -> String {
         self.adapter.get_info().name.to_string()
+    }
+
+    /// Snapshot adapter identity, supported features, enabled features, and negotiated limits.
+    pub fn capabilities(&self) -> GpuCapabilities {
+        GpuCapabilities {
+            adapter: self.adapter.get_info(),
+            supported_features: self.adapter.features(),
+            enabled_features: self.device.features(),
+            limits: self.device.limits(),
+        }
     }
 
     fn shader(&self, label: &str, source: &str) -> Result<wgpu::ShaderModule, GpuError> {

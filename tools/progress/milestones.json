@@ -755,6 +755,30 @@
             "crates/gv-render-wgpu/examples/material_table.rs",
             "docs/INDEXED_MATERIALS.md"
           ]
+        },
+        {
+          "name": "Expose active GPU adapter identity, driver, device limits and enabled timestamp support in Studio",
+          "status": "done",
+          "paths": [
+            "crates/gv-render-wgpu/src/forward.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "docs/FRAME_GRAPH.md",
+            "docs/PRODUCTION_ROADMAP.md",
+            "tools/progress/backlog.txt",
+            "crates/gv-render-wgpu/examples/gpu_capabilities.rs"
+          ]
+        },
+        {
+          "name": "Capture asynchronous GPU opaque-to-tonemap timing in Studio",
+          "status": "done",
+          "paths": [
+            "apps/editor/src/bin/gv-studio.rs",
+            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-render-wgpu/src/forward.rs",
+            "crates/gv-render-wgpu/examples/gpu_benchmark.rs",
+            "docs/FRAME_GRAPH.md"
+          ]
         }
       ]
     },

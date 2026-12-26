@@ -53,3 +53,9 @@ Run `cargo run --locked --release -p gv-render-wgpu --features world-vegetation 
 Renderer CPU totals include retained shader source and water-grid capacities. Renderer GPU totals include persistent frame, exposure, atmosphere, and rendering-effect parameter buffers as well as the five resident one-pixel material fallbacks; externally created mesh textures remain separately accounted with scene texture residency. `MeshTexture::estimated_gpu_payload_bytes` reports each texture's RGBA8 mip-chain payload.
 
 Retained CPU totals also include the handle-vector capacities for Hi-Z pyramid levels and cascaded shadow bindings; the integrated benchmark checks the sum against the component values on each frame.
+
+Studio's tracked viewport resources panel shows the active adapter, backend and driver, plus negotiated texture, buffer and storage-binding limits and whether timestamp queries are enabled. These are the limits for the actual device used by the renderer, not a separate adapter probe.
+
+Run `cargo run --locked --release -p gv-render-wgpu --example gpu_capabilities` to print the same adapter and device capability snapshot in a terminal.
+
+When timestamp queries are supported by the active adapter, Studio requests that optional device feature at creation and exposes **Capture GPU render-pass time** in Tracked viewport resources. The displayed interval covers the renderer's opaque-to-tonemap passes; the timing readback is asynchronous, so the newest result can trail the visible frame. CPU submission time remains a separate measurement. Unsupported adapters keep the editor usable and report that GPU timing is unavailable. Run `cargo run --locked --release -p gv-render-wgpu --example gpu_benchmark` for repeated CPU submit, wall and GPU-pass samples; results are workload- and machine-specific, and this microbenchmark is not a whole-game frame-time claim.

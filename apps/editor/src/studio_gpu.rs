@@ -6,7 +6,7 @@ use gv_render_wgpu::{
     BoxInstance, ForwardRenderer, GpuContext, MeshDraw, MeshTexture, MeshVertex, PointLight, SpotLight,
 };
 use std::collections::HashMap;
-use std::sync::{Arc, Weak};
+use std::sync::{mpsc, Arc, Weak};
 use std::time::{Duration, Instant};
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
@@ -34,9 +34,15 @@ pub struct ViewportLights {
 }
 
 /// Viewport measurements. Submission time is CPU wall time, not GPU execution time.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ViewportStats {
     pub size: [u32; 2],
+    /// Adapter and active device capabilities used by the renderer.
+    pub gpu_capabilities: Arc<gv_render_wgpu::GpuCapabilities>,
+    /// Last non-blocking GPU render interval, separate from CPU submission time.
+    pub gpu_render_time: Option<Duration>,
+    pub gpu_timing_enabled: bool,
+    pub gpu_timing_error: Option<String>,
     /// RGBA8 offscreen color target size, excluding backend allocation overhead.
     pub viewport_color_bytes: u64,
     /// Logical RGBA8 texel bytes for retained scene textures, including mips.
@@ -96,6 +102,14 @@ pub struct ViewportStats {
 
 pub struct GpuViewport {
     renderer: ForwardRenderer,
+    gpu_capabilities: Arc<gv_render_wgpu::GpuCapabilities>,
+    timestamp_queries: Option<wgpu::QuerySet>,
+    timestamp_resolve: Option<wgpu::Buffer>,
+    timestamp_readback: Option<wgpu::Buffer>,
+    timestamp_receiver: Option<mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>>,
+    gpu_timing_enabled: bool,
+    gpu_render_time: Option<Duration>,
+    gpu_timing_error: Option<String>,
     ui_renderer: egui_wgpu::RenderState,
     target: wgpu::Texture,
     size: [u32; 2],
@@ -127,7 +141,61 @@ fn attachments(renderer: &ForwardRenderer, size: [u32; 2]) -> wgpu::Texture {
     })
 }
 
+fn decode_timestamp_pair(bytes: &[u8]) -> Option<(u64, u64)> {
+    let start = u64::from_ne_bytes(bytes.get(..8)?.try_into().ok()?);
+    let end = u64::from_ne_bytes(bytes.get(8..16)?.try_into().ok()?);
+    Some((start, end))
+}
+
 impl GpuViewport {
+    fn poll_gpu_timing(&mut self) {
+        if self.timestamp_receiver.is_none() {
+            return;
+        }
+        if let Err(error) = self.renderer.gpu.device.poll(wgpu::PollType::Poll) {
+            self.gpu_timing_error = Some(error.to_string());
+            self.timestamp_receiver = None;
+            return;
+        }
+        let result = self.timestamp_receiver.as_ref().map(mpsc::Receiver::try_recv);
+        match result {
+            Some(Ok(Ok(()))) => {
+                let Some(readback) = self.timestamp_readback.as_ref() else {
+                    self.gpu_timing_error = Some("timestamp readback buffer is missing".into());
+                    self.timestamp_receiver = None;
+                    return;
+                };
+                let ticks = match readback.slice(..).get_mapped_range() {
+                    Ok(bytes) => {
+                        let pair = decode_timestamp_pair(&bytes);
+                        drop(bytes);
+                        readback.unmap();
+                        pair
+                    }
+                    Err(error) => {
+                        self.gpu_timing_error = Some(error.to_string());
+                        self.timestamp_receiver = None;
+                        return;
+                    }
+                };
+                self.gpu_render_time = ticks.and_then(|(start, end)| self.renderer.gpu.timestamp_duration(start, end));
+                if self.gpu_render_time.is_none() {
+                    self.gpu_timing_error = Some("GPU timestamp readback was truncated or invalid".into());
+                }
+                self.timestamp_receiver = None;
+            }
+            Some(Ok(Err(error))) => {
+                self.gpu_timing_error = Some(error.to_string());
+                self.timestamp_receiver = None;
+            }
+            Some(Err(mpsc::TryRecvError::Disconnected)) => {
+                self.gpu_timing_error = Some("timestamp readback callback disconnected".into());
+                self.timestamp_receiver = None;
+            }
+            Some(Err(mpsc::TryRecvError::Empty)) | None => {}
+        }
+    }
+
     /// Set an offscreen Studio resolution up to the supported 1920 × 1080 maximum.
     pub fn set_render_resolution(&mut self, size: [u32; 2]) {
         if size[0] > 0 && size[0] <= 1920 && size[1] > 0 && size[1] <= 1080 {
@@ -138,6 +206,19 @@ impl GpuViewport {
             self.requested_size = Some(size);
             self.last_resolution_error = None;
         }
+    }
+
+    /// Enable non-blocking render-pass timestamp capture when the device supports it.
+    pub fn set_gpu_timing_enabled(&mut self, enabled: bool) -> Result<(), String> {
+        if enabled && self.timestamp_queries.is_none() {
+            return Err("GPU timestamp queries are not enabled on this device".into());
+        }
+        if self.gpu_timing_enabled != enabled {
+            self.gpu_timing_enabled = enabled;
+            self.mesh_dirty = true;
+        }
+        self.gpu_timing_error = None;
+        Ok(())
     }
 
     /// Take a non-fatal resolution-change error while keeping the old viewport active.
@@ -212,6 +293,10 @@ impl GpuViewport {
         let (clustered_light_gpu_bytes, clustered_light_cpu_bytes) = self.renderer.clustered_light_memory_bytes();
         ViewportStats {
             size: self.size,
+            gpu_capabilities: Arc::clone(&self.gpu_capabilities),
+            gpu_render_time: self.gpu_render_time,
+            gpu_timing_enabled: self.gpu_timing_enabled,
+            gpu_timing_error: self.gpu_timing_error.clone(),
             viewport_color_bytes: u64::from(self.size[0]) * u64::from(self.size[1]) * 4,
             mesh_texture_bytes: self.mesh_texture_bytes,
             mesh_buffer_bytes: self.renderer.mesh_buffer_bytes(),
@@ -262,9 +347,41 @@ impl GpuViewport {
         let size = [640, 400];
         let renderer =
             ForwardRenderer::new(gpu, wgpu::TextureFormat::Rgba8Unorm, size[0], size[1]).map_err(|e| e.to_string())?;
+        let gpu_capabilities = Arc::new(renderer.gpu_capabilities());
+        let (timestamp_queries, timestamp_resolve, timestamp_readback) =
+            if gpu_capabilities.enabled_features.contains(wgpu::Features::TIMESTAMP_QUERY) {
+                let queries = renderer.gpu.device.create_query_set(&wgpu::QuerySetDescriptor {
+                    label: Some("Studio render timestamps"),
+                    ty: wgpu::QueryType::Timestamp,
+                    count: 2,
+                });
+                let resolve = renderer.gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Studio timestamp resolve"),
+                    size: 16,
+                    usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                });
+                let readback = renderer.gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("Studio timestamp readback"),
+                    size: 16,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                (Some(queries), Some(resolve), Some(readback))
+            } else {
+                (None, None, None)
+            };
         let target = attachments(&renderer, size);
         Ok(Self {
             renderer,
+            gpu_capabilities,
+            timestamp_queries,
+            timestamp_resolve,
+            timestamp_readback,
+            timestamp_receiver: None,
+            gpu_timing_enabled: false,
+            gpu_render_time: None,
+            gpu_timing_error: None,
             ui_renderer: ui_renderer.clone(),
             target,
             size,
@@ -368,6 +485,7 @@ impl GpuViewport {
         lights: ViewportLights,
         skin: Option<&gv_render_wgpu::asset_skinning::ImportedSkinning>,
     ) -> Result<Option<egui::TextureId>, String> {
+        self.poll_gpu_timing();
         let [distance, aspect] = viewport;
         if !distance.is_finite() || distance <= 0. || !aspect.is_finite() || aspect <= 0. {
             return Err("Viewport distance and aspect must be finite and positive".into());
@@ -388,6 +506,9 @@ impl GpuViewport {
             || self.previous_camera != camera_key;
         let changed = changed || self.previous_lights != Some(lights);
         if !changed {
+            if self.timestamp_receiver.is_some() {
+                ctx.request_repaint_after(Duration::from_millis(8));
+            }
             return Ok(self.texture);
         }
         if let Some(remaining) = FRAME_INTERVAL.checked_sub(self.last_frame.elapsed()) {
@@ -424,11 +545,34 @@ impl GpuViewport {
             self.renderer.update_imported_skin(skin).map_err(|e| e.to_string())?;
         }
         let output = self.target.create_view(&Default::default());
+        let capture_gpu_timing = self.gpu_timing_enabled && self.timestamp_receiver.is_none();
         {
             let mut frame = self.renderer.frame(&output);
+            if capture_gpu_timing {
+                let queries = self.timestamp_queries.as_ref().ok_or("GPU timestamp query set is missing")?;
+                frame.set_timestamps(queries).map_err(|error| error.to_string())?;
+            }
             frame.begin_frame(Camera { view, projection, position: eye }).map_err(|e| e.to_string())?;
             frame.execute(&RenderGraph::forward()).map_err(|e| e.to_string())?;
             frame.end_frame().map_err(|e| e.to_string())?;
+        }
+        if capture_gpu_timing {
+            let queries = self.timestamp_queries.as_ref().ok_or("GPU timestamp query set is missing")?;
+            let resolve = self.timestamp_resolve.as_ref().ok_or("GPU timestamp resolve buffer is missing")?;
+            let readback = self.timestamp_readback.as_ref().ok_or("GPU timestamp readback buffer is missing")?;
+            let mut encoder =
+                self.renderer.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("Studio timestamp resolve"),
+                });
+            encoder.resolve_query_set(queries, 0..2, resolve, 0);
+            encoder.copy_buffer_to_buffer(resolve, 0, readback, 0, 16);
+            self.renderer.gpu.queue.submit([encoder.finish()]);
+            let (sender, receiver) = mpsc::channel();
+            readback.slice(..).map_async(wgpu::MapMode::Read, move |result| {
+                let _ = sender.send(result);
+            });
+            self.timestamp_receiver = Some(receiver);
+            ctx.request_repaint_after(Duration::from_millis(8));
         }
         if resized || self.texture.is_none() {
             let view = self.target.create_view(&Default::default());
@@ -536,6 +680,17 @@ fn upload_material_texture(renderer: &ForwardRenderer, texture: &MaterialTexture
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timestamp_readback_requires_a_complete_pair() {
+        let mut bytes = [0; 16];
+        bytes[..8].copy_from_slice(&123u64.to_ne_bytes());
+        bytes[8..].copy_from_slice(&456u64.to_ne_bytes());
+        assert_eq!(decode_timestamp_pair(&bytes), Some((123, 456)));
+        assert_eq!(decode_timestamp_pair(&bytes[..15]), None);
+        assert_eq!(decode_timestamp_pair(&bytes[..8]), None);
+        assert_eq!(decode_timestamp_pair(&[]), None);
+    }
 
     #[test]
     #[ignore = "requires a GPU adapter"]

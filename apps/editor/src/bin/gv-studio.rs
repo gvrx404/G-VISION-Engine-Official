@@ -2443,6 +2443,56 @@ impl eframe::App for Studio {
                 let viewport = gpu.viewport_stats();
                 ui.collapsing("Tracked viewport resources", |ui| {
                     ui.label(format!("Render size: {} x {}", viewport.size[0], viewport.size[1]));
+                    let timestamps_enabled = viewport
+                        .gpu_capabilities
+                        .enabled_features
+                        .contains(wgpu::Features::TIMESTAMP_QUERY);
+                    let mut capture_timestamps = viewport.gpu_timing_enabled;
+                    ui.add_enabled(
+                        timestamps_enabled,
+                        Checkbox::new(&mut capture_timestamps, "Capture GPU render-pass time"),
+                    );
+                    if timestamps_enabled && capture_timestamps != viewport.gpu_timing_enabled {
+                        if let Err(error) = gpu.set_gpu_timing_enabled(capture_timestamps) {
+                            self.status = format!("Could not enable GPU timing: {error}");
+                        }
+                    }
+                    if !timestamps_enabled {
+                        ui.small("GPU timestamp queries are unavailable on this device.");
+                    } else if capture_timestamps {
+                        match viewport.gpu_render_time {
+                            Some(time) => ui.label(format!("GPU opaque-to-tonemap: {:.3} ms", time.as_secs_f64() * 1000.)),
+                            None => ui.label("GPU opaque-to-tonemap: waiting for readback"),
+                        };
+                    }
+                    if let Some(error) = &viewport.gpu_timing_error {
+                        ui.colored_label(Color32::LIGHT_RED, format!("GPU timing: {error}"));
+                    }
+                    ui.collapsing("GPU adapter capabilities", |ui| {
+                        let capabilities = &viewport.gpu_capabilities;
+                        ui.label(format!(
+                            "{} · {:?} · {:?}",
+                            capabilities.adapter.name,
+                            capabilities.adapter.backend,
+                            capabilities.adapter.device_type
+                        ));
+                        ui.small(format!("Driver: {} {}", capabilities.adapter.driver, capabilities.adapter.driver_info));
+                        ui.small(format!(
+                            "Limits: {}px 2D textures · {:.1} GiB buffers · {:.0} MiB storage bindings · {} bind groups",
+                            capabilities.limits.max_texture_dimension_2d,
+                            capabilities.limits.max_buffer_size as f64 / 1_073_741_824.,
+                            capabilities.limits.max_storage_buffer_binding_size as f64 / 1_048_576.,
+                            capabilities.limits.max_bind_groups
+                        ));
+                        let timestamp_supported =
+                            capabilities.supported_features.contains(wgpu::Features::TIMESTAMP_QUERY);
+                        let timestamp_enabled = capabilities.enabled_features.contains(wgpu::Features::TIMESTAMP_QUERY);
+                        ui.small(format!(
+                            "Timestamp queries: {} by adapter, {} on device",
+                            if timestamp_supported { "supported" } else { "unsupported" },
+                            if timestamp_enabled { "enabled" } else { "not enabled" }
+                        ));
+                    });
                     let decoded_mesh_bytes = self.meshes.decoded_mesh_cache_bytes();
                     let collision_bytes = self.meshes.collision_cache_bytes();
                     let scene_scratch_bytes = self.meshes.scene_scratch_capacity_bytes();
@@ -3512,6 +3562,10 @@ impl eframe::App for Studio {
     }
 }
 
+fn optional_studio_gpu_features(supported: wgpu::Features) -> wgpu::Features {
+    supported & wgpu::Features::TIMESTAMP_QUERY
+}
+
 fn main() -> eframe::Result {
     let app = Studio {
         project: None,
@@ -3640,9 +3694,19 @@ fn main() -> eframe::Result {
             }
         }
     }
+    let mut wgpu_options = egui_wgpu::WgpuConfiguration::default();
+    if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut wgpu_options.wgpu_setup {
+        let device_descriptor = std::sync::Arc::clone(&setup.device_descriptor);
+        setup.device_descriptor = std::sync::Arc::new(move |adapter| {
+            let mut descriptor = device_descriptor(adapter);
+            descriptor.required_features |= optional_studio_gpu_features(adapter.features());
+            descriptor
+        });
+    }
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default().with_inner_size([1920., 1080.]).with_maximized(true),
         renderer: eframe::Renderer::Wgpu,
+        wgpu_options,
         ..Default::default()
     };
     eframe::run_native(
@@ -3659,6 +3723,14 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn studio_requests_only_adapter_supported_optional_timestamp_queries() {
+        let timestamp = wgpu::Features::TIMESTAMP_QUERY;
+        assert_eq!(optional_studio_gpu_features(wgpu::Features::empty()), wgpu::Features::empty());
+        assert_eq!(optional_studio_gpu_features(timestamp), timestamp);
+        assert_eq!(optional_studio_gpu_features(timestamp | wgpu::Features::TEXTURE_COMPRESSION_BC), timestamp);
+    }
 
     #[test]
     fn framing_centers_multiple_bounds_and_accounts_for_viewport_aspect() {

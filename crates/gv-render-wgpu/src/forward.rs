@@ -1592,6 +1592,11 @@ pub struct ForwardRenderer {
 }
 
 impl ForwardRenderer {
+    /// Adapter and active-device capability snapshot used by this renderer.
+    pub fn gpu_capabilities(&self) -> crate::GpuCapabilities {
+        self.gpu.capabilities()
+    }
+
     fn refresh_foliage_lighting(&mut self) {
         self.foliage_lighting = foliage_lighting_binding(
             &self.gpu.device,

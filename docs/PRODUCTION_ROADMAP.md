@@ -1,6 +1,6 @@
 # G-VISION production roadmap
 
-This is a planning inventory, not a promise of commercial engine parity. Each checkbox is a scoped deliverable or verification task.
+This is a planning inventory, not a promise of commercial engine parity. Each checkbox is a scoped deliverable or verification task. The [active execution queue](ENGINEERING_EXECUTION_QUEUE.md) orders the next engine slices and lists the evidence required to close them.
 Prototype milestones are tracked separately in [the milestone manifest](../tools/progress/milestones.json).
 Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). A checked box requires implementation and verification.
 
@@ -834,10 +834,10 @@ Statuses are reviewed manually in [backlog.txt](../tools/progress/backlog.txt). 
 
 ## Rendering / GPU infrastructure
 
-- [ ] Adapter capability discovery
+- [~] Adapter capability discovery
 - [ ] Device loss recovery
 - [ ] Swapchain recreation
-- [ ] GPU timestamp queries
+- [~] GPU timestamp queries (opt-in Studio opaque-to-tonemap timing; other passes and whole-frame coverage remain)
 - [ ] GPU memory budgeting
 - [ ] Resource lifetime tracking
 - [ ] Transient resource aliasing
