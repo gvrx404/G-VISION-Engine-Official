@@ -659,8 +659,8 @@ impl Studio {
                 self.runtime_session = match gv_runtime::PlaySession::new(
                     &self.objects,
                     world,
-                    std::time::Duration::from_nanos(7_812_500),
-                    8,
+                    gv_runtime::DEFAULT_FIXED_DELTA,
+                    gv_runtime::DEFAULT_MAX_STEPS,
                 ) {
                     Ok(session) => Some(session),
                     Err(message) => {
@@ -697,7 +697,7 @@ impl Studio {
                 }
                 self.physics = world;
             }
-            self.clock = gv_core::FixedClock::new(std::time::Duration::from_nanos(7_812_500), 8);
+            self.clock = gv_core::FixedClock::new(gv_runtime::DEFAULT_FIXED_DELTA, gv_runtime::DEFAULT_MAX_STEPS);
             self.snapshot = Some(PlaySnapshot {
                 camera: self.objects.iter().position(|o| o.camera.is_some()),
                 objects: self.objects.clone(),
@@ -789,12 +789,14 @@ impl Studio {
                     match session.tick_fixed(&mut self.objects, frame.fixed_delta) {
                         studio_script::TickResult::PausedAt { object, node } => {
                             self.paused = true;
+                            session.pause();
                             self.status =
                                 format!("Paused at script node #{node} on object {}", self.objects[object].name);
                             break;
                         }
                         studio_script::TickResult::Failed => {
                             self.paused = true;
+                            session.pause();
                             self.status =
                                 "Script, physics, or contact processing failed. Stop to restore the authored scene."
                                     .into();
@@ -803,6 +805,18 @@ impl Studio {
                         studio_script::TickResult::Complete => {}
                     }
                 }
+            }
+        }
+    }
+
+    fn set_play_paused(&mut self, paused: bool) {
+        self.paused = paused;
+        #[cfg(not(feature = "native"))]
+        if let Some(session) = &mut self.runtime_session {
+            if paused {
+                session.pause();
+            } else {
+                session.resume();
             }
         }
     }
@@ -2412,7 +2426,7 @@ impl eframe::App for Studio {
                     if self.paused && self.runtime_session.as_ref().is_some_and(|session| session.paused_at().is_some()) {
                         if let Some(session) = &mut self.runtime_session { session.continue_from_breakpoint(); }
                     }
-                    self.paused = !self.paused;
+                    self.set_play_paused(!self.paused);
                     self.status = if self.paused { "Simulation paused" } else { "Simulation resumed" }.into();
                 }
                 if ui.add_enabled(self.playing && self.paused, Button::new("Step")).clicked() {
@@ -3995,7 +4009,7 @@ fn initial_studio() -> Studio {
         last: std::time::Instant::now(),
         #[cfg(feature = "native")]
         physics: None,
-        clock: gv_core::FixedClock::new(std::time::Duration::from_nanos(7_812_500), 8),
+        clock: gv_core::FixedClock::new(gv_runtime::DEFAULT_FIXED_DELTA, gv_runtime::DEFAULT_MAX_STEPS),
     };
     let mut app = app;
     app.saved_scene = Some(app.scene_document());
@@ -4217,7 +4231,8 @@ mod tests {
             assert_eq!(studio.objects[1].material[..3], [0., 1., 0.]);
             let vy = studio.runtime_session.as_ref().unwrap().physics().bodies()[1].velocity.y;
             assert!((5.0..6.0).contains(&vy), "impulse fired more or less than once");
-            studio.paused = true;
+            studio.set_play_paused(true);
+            assert!(studio.runtime_session.as_ref().unwrap().is_paused());
             let paused = studio.objects.clone();
             studio.advance_play(0.04);
             assert_eq!(studio.objects, paused);
@@ -4227,6 +4242,8 @@ mod tests {
             let stepped = studio.objects.clone();
             studio.advance_play(0.04);
             assert_eq!(studio.objects, stepped);
+            studio.set_play_paused(false);
+            assert!(!studio.runtime_session.as_ref().unwrap().is_paused());
             assert!(!studio.scene_is_dirty());
             studio.toggle_play();
             assert!(!studio.playing && studio.snapshot.is_none() && studio.runtime_session.is_none());
@@ -4277,6 +4294,7 @@ mod tests {
         studio.runtime_session.as_mut().unwrap().set_breakpoint(1, 1, true);
         studio.advance_play(1. / 128.);
         assert_eq!(studio.runtime_session.as_ref().unwrap().paused_at(), Some((1, 1)));
+        assert!(studio.runtime_session.as_ref().unwrap().is_paused());
         assert_eq!(studio.objects[1].position.y, initial_y);
         assert_eq!(studio.objects[1].material[3], DEFAULT_MATERIAL[3]);
 
@@ -4288,7 +4306,7 @@ mod tests {
         assert_eq!(studio.objects[1].material[3], DEFAULT_MATERIAL[3]);
 
         studio.runtime_session.as_mut().unwrap().continue_from_breakpoint();
-        studio.paused = false;
+        studio.set_play_paused(false);
         studio.advance_play(1. / 128.);
         assert_eq!(studio.objects[1].material[3], 0.75);
         assert!(studio.objects[1].position.y < initial_y);

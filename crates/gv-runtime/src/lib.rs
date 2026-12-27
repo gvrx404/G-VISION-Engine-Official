@@ -9,6 +9,11 @@ use gv_physics::box_world::BoxWorld;
 use std::time::Duration;
 use uuid::Uuid;
 
+/// Default simulation rate shared by Studio Play and the standalone Player (128 Hz).
+pub const DEFAULT_FIXED_DELTA: Duration = Duration::from_nanos(7_812_500);
+/// Maximum fixed ticks consumed by one rendered frame before excess time is dropped.
+pub const DEFAULT_MAX_STEPS: u32 = 8;
+
 /// Script playback and a selected physics world advanced from the same bounded fixed clock.
 pub struct PlaySession {
     scripts: Playback,
@@ -17,6 +22,7 @@ pub struct PlaySession {
     object_ids: Vec<Uuid>,
     contacts: Vec<(usize, usize)>,
     ticks: u64,
+    paused: bool,
 }
 
 impl PlaySession {
@@ -44,7 +50,7 @@ impl PlaySession {
         let scripts = Playback::prepare(objects)?;
         let clock = FixedClock::try_new(fixed_delta, max_steps).map_err(|error| error.to_string())?;
         let object_ids = objects.iter().map(|object| object.id).collect();
-        Ok(Self { scripts, physics, clock, object_ids, contacts: Vec::new(), ticks: 0 })
+        Ok(Self { scripts, physics, clock, object_ids, contacts: Vec::new(), ticks: 0, paused: false })
     }
 
     pub fn physics(&self) -> &BoxWorld {
@@ -53,6 +59,18 @@ impl PlaySession {
 
     pub fn queue_space(&mut self) {
         self.scripts.queue_space();
+    }
+
+    pub fn pause(&mut self) {
+        self.paused = true;
+    }
+
+    pub fn resume(&mut self) {
+        self.paused = false;
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused
     }
 
     pub fn set_breakpoint(&mut self, object: usize, node: usize, enabled: bool) {
@@ -97,7 +115,8 @@ impl PlaySession {
 
     /// Advance scripts and physics together; excess suspended-frame time is bounded by the clock.
     pub fn advance(&mut self, objects: &mut [SceneObject], frame_delta: Duration) -> Result<FrameTime, String> {
-        let mut timing = self.clock.advance(frame_delta);
+        let mut timing = self.clock.advance(if self.paused { Duration::ZERO } else { frame_delta });
+        timing.frame_delta = frame_delta;
         for _ in 0..timing.fixed_steps {
             match self.tick_fixed(objects, timing.fixed_delta) {
                 TickResult::Complete => {}
@@ -109,6 +128,18 @@ impl PlaySession {
         }
         timing.simulation_tick = self.ticks;
         Ok(timing)
+    }
+
+    /// Advance exactly one fixed step while paused, preserving the fractional remainder.
+    pub fn step_fixed(&mut self, objects: &mut [SceneObject]) -> TickResult {
+        if !self.paused {
+            return TickResult::Failed;
+        }
+        let timing = self.clock.advance(self.clock.state().fixed_delta);
+        if timing.fixed_steps != 1 {
+            return TickResult::Failed;
+        }
+        self.tick_fixed(objects, timing.fixed_delta)
     }
 
     /// Advance one fixed simulation tick, preserving an in-progress script tick at a breakpoint.
@@ -232,6 +263,41 @@ mod tests {
         assert!(
             PlaySession::new(&[body], BoxWorld::new(Vec::new(), None).unwrap(), Duration::from_millis(10), 2).is_err()
         );
+    }
+
+    #[test]
+    fn single_fixed_step_preserves_clock_fraction_for_resume() {
+        let mut body = object("stepped", Vec3::ZERO);
+        body.script = SceneProgram::Links(
+            Script::compile(&[Link {
+                event: Event::SpacePressed,
+                condition: Default::default(),
+                action: Action::Emission(0.4),
+            }])
+            .unwrap(),
+        );
+        let physics = box_world_for_scene(std::slice::from_ref(&body), &[None]).unwrap();
+        let mut objects = vec![body];
+        let mut session = PlaySession::new(&objects, physics, Duration::from_millis(10), 4).unwrap();
+        assert_eq!(session.step_fixed(&mut objects), TickResult::Failed, "a single step requires paused state");
+        assert_eq!(session.ticks(), 0, "a rejected step must not advance the fixed clock");
+        session.advance(&mut objects, Duration::from_millis(4)).unwrap();
+        assert_eq!(session.ticks(), 0);
+
+        session.pause();
+        let paused_frame = session.advance(&mut objects, Duration::from_secs(1)).unwrap();
+        assert_eq!(paused_frame.frame_delta, Duration::from_secs(1));
+        assert_eq!(paused_frame.fixed_steps, 0);
+        assert_eq!(session.ticks(), 0);
+        session.queue_space();
+        assert_eq!(objects[0].material[3], 0.);
+        assert_eq!(session.step_fixed(&mut objects), TickResult::Complete);
+        assert_eq!(session.ticks(), 1);
+        assert_eq!(objects[0].material[3], 0.4, "queued Space should be delivered on the paused step");
+        assert!(session.is_paused(), "single-step must keep the session paused");
+        session.resume();
+        session.advance(&mut objects, Duration::from_millis(6)).unwrap();
+        assert_eq!(session.ticks(), 2);
     }
 
     #[test]

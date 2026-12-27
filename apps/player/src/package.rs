@@ -118,9 +118,13 @@ pub fn package_project(project_root: &Path, output: &Path, executable: &Path) ->
         std::fs::copy(executable, staging.join(player_name))
             .map_err(|error| format!("Copy player executable: {error}"))?;
         let run_instructions = if cfg!(windows) {
-            format!("Verify .\\{player_name} --verify-package .\r\nRun .\\{player_name} --project .\\project\r\n")
+            format!(
+                "Verify .\\{player_name} --verify-package .\r\nRun .\\{player_name} --project .\\project\r\nControls: RMB orbit, MMB pan, wheel zoom, WASD/QE fly, Shift fast, Space interact (focus viewport first).\r\n"
+            )
         } else {
-            format!("Verify ./{player_name} --verify-package .\nRun ./{player_name} --project ./project\n")
+            format!(
+                "Verify ./{player_name} --verify-package .\nRun ./{player_name} --project ./project\nControls: RMB orbit, MMB pan, wheel zoom, WASD/QE fly, Shift fast, Space interact (focus viewport first).\n"
+            )
         };
         std::fs::write(staging.join("RUN.txt"), run_instructions)
             .map_err(|error| format!("Write package manifest: {error}"))?;
@@ -514,6 +518,8 @@ mod tests {
         assert!(output.join("project/gvision.gvproject").is_file());
         let run_instructions = std::fs::read_to_string(output.join("RUN.txt")).unwrap();
         assert!(run_instructions.contains("--verify-package ."));
+        assert!(run_instructions.contains("RMB orbit, MMB pan, wheel zoom, WASD/QE fly, Shift fast"));
+        assert!(run_instructions.contains("focus viewport first"));
         assert!(run_instructions.contains(if cfg!(windows) {
             "gv-player.exe --project .\\project"
         } else {
