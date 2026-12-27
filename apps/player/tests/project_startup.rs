@@ -226,3 +226,34 @@ fn package_cli_rejects_extra_arguments_without_creating_output() {
     assert!(!output.exists());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn project_cli_modes_reject_missing_or_extra_roots_before_startup() {
+    let root = project_with_primitive("project-args");
+    let executable = env!("CARGO_BIN_EXE_gv-player");
+    for args in [
+        vec!["--project"],
+        vec!["--project", root.to_str().unwrap(), "unexpected"],
+        vec!["--check-project"],
+        vec!["--check-project", root.to_str().unwrap(), "unexpected"],
+    ] {
+        let context = format!("{args:?}");
+        let result = Command::new(executable).args(args).output().unwrap();
+        assert_eq!(result.status.code(), Some(2), "unexpected status for args {context}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("exactly one project folder"),
+            "unexpected stderr for args {context}"
+        );
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn verify_package_cli_rejects_extra_arguments_before_reading_package() {
+    let result = Command::new(env!("CARGO_BIN_EXE_gv-player"))
+        .args(["--verify-package", "missing-package", "unexpected"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Usage: gv-player --verify-package"));
+}

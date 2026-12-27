@@ -3,9 +3,14 @@ use glam::{Mat4, Vec3};
 use gv_core::scene::{PlayCamera, SceneDocument, SceneToneMapper};
 use gv_render_wgpu::{PointLight, SpotLight, ToneMapper};
 use gv_viewport::{GpuViewport, SceneRenderData, ViewportLights};
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 mod package;
+
+const PLAYER_USAGE: &str = "Usage:\n  gv-player --project <project-folder>\n  gv-player --check-project <project-folder>\n  gv-player --package <project-folder> <new-output-folder>\n  gv-player --verify-package <package-folder>\n";
+const PLAYER_CONTROLS: &str =
+    "RMB orbit · MMB pan · wheel zoom · WASD/QE fly · Shift fast · Space interact (focus viewport first)";
 
 struct Player {
     root: PathBuf,
@@ -192,14 +197,14 @@ impl eframe::App for Player {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.initialize_viewport();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.strong("G-VISION Player");
             ui.separator();
-            ui.label(self.root.display().to_string());
+            ui.label(project_display_name(&self.root)).on_hover_text(self.root.display().to_string());
             ui.separator();
             ui.label(format!("{} scene objects", self.scene.objects.len()));
             ui.separator();
-            ui.label("RMB orbit · MMB pan · wheel zoom · WASD/QE fly · Shift fast · Space interact");
+            ui.label("Controls").on_hover_text(PLAYER_CONTROLS);
             ui.separator();
             if self.simulation.is_some() {
                 if ui.button("Stop").clicked() {
@@ -296,6 +301,10 @@ impl eframe::App for Player {
             }
         }
     }
+}
+
+fn project_display_name(root: &Path) -> &str {
+    root.file_name().and_then(OsStr::to_str).filter(|name| !name.is_empty()).unwrap_or("Project")
 }
 
 impl Player {
@@ -414,8 +423,16 @@ fn check_project(root: &Path) -> Result<String, String> {
     ))
 }
 
+fn exact_mode_argument<'a>(args: &'a [OsString], mode: &str) -> Option<&'a OsStr> {
+    (args.len() == 2 && args[0] == mode).then(|| args[1].as_os_str())
+}
+
 fn run() -> eframe::Result {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|arg| arg == "--help" || arg == "-h") {
+        println!("{PLAYER_USAGE}");
+        return Ok(());
+    }
     if args.first().is_some_and(|arg| arg == "--package") {
         if args.len() != 3 {
             eprintln!("Usage: gv-player --package <project-folder> <new-output-folder>");
@@ -452,8 +469,8 @@ fn run() -> eframe::Result {
         return Ok(());
     }
     if args.first().is_some_and(|arg| arg == "--check-project") {
-        let Some(root) = args.get(1) else {
-            eprintln!("Missing project folder after --check-project");
+        let Some(root) = exact_mode_argument(&args, "--check-project") else {
+            eprintln!("Expected exactly one project folder after --check-project.\n{PLAYER_USAGE}");
             std::process::exit(2);
         };
         match check_project(Path::new(root)) {
@@ -466,8 +483,8 @@ fn run() -> eframe::Result {
         return Ok(());
     }
 
-    let Some(project_root) = args.iter().position(|arg| arg == "--project").and_then(|i| args.get(i + 1)) else {
-        eprintln!("Usage: gv-player --project <project-folder> | --check-project <project-folder>");
+    let Some(project_root) = exact_mode_argument(&args, "--project") else {
+        eprintln!("Expected exactly one project folder after --project.\n{PLAYER_USAGE}");
         std::process::exit(2);
     };
     let root = PathBuf::from(project_root);
@@ -498,6 +515,30 @@ mod tests {
         assert_eq!(right, Vec3::X);
         assert!(forward.dot(right).abs() < f32::EPSILON);
         assert!((camera_planar_axes(0.7).0.length() - 1.).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn player_help_lists_every_supported_cli_mode() {
+        for mode in ["--project", "--check-project", "--package", "--verify-package"] {
+            assert!(PLAYER_USAGE.contains(mode), "missing CLI help for {mode}");
+        }
+    }
+
+    #[test]
+    fn player_project_modes_accept_exactly_one_root() {
+        let valid = vec!["--project".into(), "project".into()];
+        let extra = vec!["--project".into(), "project".into(), "ignored".into()];
+        let missing = vec!["--check-project".into()];
+        assert_eq!(exact_mode_argument(&valid, "--project"), Some(OsStr::new("project")));
+        assert_eq!(exact_mode_argument(&extra, "--project"), None);
+        assert_eq!(exact_mode_argument(&missing, "--check-project"), None);
+        assert_eq!(exact_mode_argument(&valid, "--check-project"), None);
+    }
+
+    #[test]
+    fn player_toolbar_uses_project_name_instead_of_full_path() {
+        assert_eq!(project_display_name(Path::new(r"C:\Users\Player\Projects\Island")), "Island");
+        assert_eq!(project_display_name(Path::new(".")), "Project");
     }
 
     #[test]
