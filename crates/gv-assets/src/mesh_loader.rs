@@ -7,7 +7,8 @@ const MAX_COOKED_BYTES: usize = 256 * 1024 * 1024;
 
 /// Read a supported mesh file with format-specific size and resource bounds.
 pub fn read_mesh_file(path: &Path) -> Result<Vec<u8>, String> {
-    match path.extension().and_then(|extension| extension.to_str()) {
+    let extension = path.extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase);
+    match extension.as_deref() {
         Some("gltf" | "glb") => crate::gltf_file::read_gltf_file(path),
         Some("gvm") => read_bounded(path, MAX_COOKED_BYTES),
         Some("obj") => crate::gltf_file::read_mesh_source(path),
@@ -17,14 +18,13 @@ pub fn read_mesh_file(path: &Path) -> Result<Vec<u8>, String> {
 
 /// Decode and validate a supported mesh source using the same rules for editor and runtime hosts.
 pub fn decode_mesh(name: &str, bytes: &[u8]) -> Result<Mesh, String> {
-    let mesh = if name.ends_with(".gvm") {
-        crate::mesh_asset::decode(bytes)?
-    } else if name.ends_with(".obj") {
-        import_obj(std::str::from_utf8(bytes).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?
-    } else if name.ends_with(".gltf") || name.ends_with(".glb") {
-        crate::gltf_mesh::import_gltf(bytes)?
-    } else {
-        return Err("Unsupported mesh source extension".into());
+    let extension = Path::new(name).extension().and_then(|extension| extension.to_str()).map(str::to_ascii_lowercase);
+    let mesh = match extension.as_deref() {
+        Some("gvm") => crate::mesh_asset::decode(bytes)?,
+        Some("obj") => import_obj(std::str::from_utf8(bytes).map_err(|error| error.to_string())?)
+            .map_err(|error| error.to_string())?,
+        Some("gltf" | "glb") => crate::gltf_mesh::import_gltf(bytes)?,
+        _ => return Err("Unsupported mesh source extension".into()),
     };
     validate_mesh(&mesh)?;
     Ok(mesh)
@@ -152,5 +152,23 @@ mod tests {
         let decoded = decode_mesh("triangle.gvm", &cooked).unwrap();
         assert_eq!(decoded.indices, source.indices);
         assert_eq!(decoded.vertices.len(), source.vertices.len());
+    }
+
+    #[test]
+    fn supported_mesh_extensions_are_case_insensitive() {
+        let gltf = include_bytes!("../../../assets/meshes/Tetrahedron.gltf");
+        assert!(!decode_mesh("TETRAHEDRON.GLTF", gltf).unwrap().indices.is_empty());
+        let obj = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+        assert_eq!(decode_mesh("TRIANGLE.OBJ", obj).unwrap().indices, [0, 1, 2]);
+
+        let gltf_path = std::env::temp_dir().join(format!("gv-mesh-loader-{}.GLTF", uuid::Uuid::new_v4()));
+        std::fs::write(&gltf_path, gltf).unwrap();
+        assert!(!load_mesh_file(&gltf_path).unwrap().indices.is_empty());
+        std::fs::remove_file(gltf_path).unwrap();
+
+        let path = std::env::temp_dir().join(format!("gv-mesh-loader-{}.OBJ", uuid::Uuid::new_v4()));
+        std::fs::write(&path, obj).unwrap();
+        assert_eq!(load_mesh_file(&path).unwrap().indices, [0, 1, 2]);
+        std::fs::remove_file(path).unwrap();
     }
 }

@@ -5,6 +5,8 @@ use gv_render_wgpu::{PointLight, SpotLight, ToneMapper};
 use gv_viewport::{GpuViewport, SceneRenderData, ViewportLights};
 use std::path::{Path, PathBuf};
 
+mod package;
+
 struct Player {
     root: PathBuf,
     scene: SceneDocument,
@@ -22,7 +24,11 @@ struct Player {
 
 impl Player {
     fn open(root: &Path, gpu_state: Option<egui_wgpu::RenderState>) -> Result<Self, String> {
-        let project = gv_project::open_document(root)?;
+        let project = gv_project::open_document_readonly(root)?;
+        let issues = gv_project::validate_scene_assets(&project.root, &project.scene);
+        if !issues.is_empty() {
+            return Err(format!("Project asset preflight failed: {}", issues.join("; ")));
+        }
         let render_data = gv_viewport::prepare_project_scene(&project.root, &project.scene)?;
         let (scene_center, radius) = scene_bounds(&render_data);
         let transforms = gv_core::scene::scene_world_transforms(&project.scene.objects)
@@ -288,7 +294,11 @@ fn scene_bounds(data: &SceneRenderData) -> (Vec3, f32) {
 }
 
 fn check_project(root: &Path) -> Result<String, String> {
-    let project = gv_project::open_document(root)?;
+    let project = gv_project::open_document_readonly(root)?;
+    let issues = gv_project::validate_scene_assets(&project.root, &project.scene);
+    if !issues.is_empty() {
+        return Err(format!("Project asset preflight failed: {}", issues.join("; ")));
+    }
     let render_data = gv_viewport::prepare_project_scene(&project.root, &project.scene)?;
     Ok(format!(
         "Opened {} · {} scene object(s) · {} mesh vertex/{} index records",
@@ -301,6 +311,41 @@ fn check_project(root: &Path) -> Result<String, String> {
 
 fn run() -> eframe::Result {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|arg| arg == "--package") {
+        if args.len() != 3 {
+            eprintln!("Usage: gv-player --package <project-folder> <new-output-folder>");
+            std::process::exit(2);
+        }
+        let executable = match std::env::current_exe() {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("Could not locate player executable: {error}");
+                std::process::exit(2);
+            }
+        };
+        match package::package_project(Path::new(&args[1]), Path::new(&args[2]), &executable) {
+            Ok(path) => println!("Packaged player and project at {}", path.display()),
+            Err(error) => {
+                eprintln!("Could not package project: {error}");
+                std::process::exit(2);
+            }
+        }
+        return Ok(());
+    }
+    if args.first().is_some_and(|arg| arg == "--verify-package") {
+        if args.len() != 2 {
+            eprintln!("Usage: gv-player --verify-package <package-folder>");
+            std::process::exit(2);
+        }
+        match package::verify_package(Path::new(&args[1])) {
+            Ok(files) => println!("Package verified: {files} inventoried file(s)"),
+            Err(error) => {
+                eprintln!("Package verification failed: {error}");
+                std::process::exit(2);
+            }
+        }
+        return Ok(());
+    }
     if args.first().is_some_and(|arg| arg == "--check-project") {
         let Some(root) = args.get(1) else {
             eprintln!("Missing project folder after --check-project");
