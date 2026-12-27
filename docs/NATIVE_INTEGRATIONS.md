@@ -14,6 +14,8 @@ git -C third_party/Effekseer sparse-checkout set Dev/Cpp/Effekseer Examples/Reso
 
 Alternatively point JOLT_SOURCE_DIR, EFFEKSEER_SOURCE_DIR and RECAST_SOURCE_DIR at absolute Git checkout paths. Effekseer tests read Examples/Resources/CullingSprite.efkefc from the checkout. Keep test data separate from game packaging.
 
+Jolt and Recast build scripts check for the expected checkout layout before invoking Git, then report the path and expected pinned revision when setup is missing or mismatched. The native feature check will stop at this preflight until those source trees are available; the default workspace build does not require them.
+
 The Windows optional libclang fallback for Effekseer was installed using `python -m pip install --target target/clang-sdk libclang==18.1.1`. Cargo clean removes that local fallback. Reinstall it or point LIBCLANG_PATH to another SDK after cleaning. Jolt's native shim uses handwritten Rust declarations and does not use this fallback.
 
 | Library | Revision | License and use |

@@ -17,6 +17,8 @@ struct ProjectDescriptor {
 #[derive(Debug)]
 pub struct OpenedProject {
     pub root: PathBuf,
+    /// Descriptor-selected, project-relative startup scene path.
+    pub startup_scene: PathBuf,
     pub scene: gv_core::scene::SceneDocument,
 }
 
@@ -119,7 +121,7 @@ fn open_document_inner(path: &Path, migrate: bool) -> Result<OpenedProject, Stri
     if needs_migration && migrate {
         migrate_descriptor(&descriptor_path, &bytes, &descriptor.encode())?;
     }
-    Ok(OpenedProject { root, scene })
+    Ok(OpenedProject { root, startup_scene: descriptor.startup_scene, scene })
 }
 
 /// Load the descriptor-selected scene using the same bounded decoder as Studio.

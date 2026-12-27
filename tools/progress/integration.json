@@ -311,7 +311,7 @@
           "id": "cook",
           "name": "Produce a reproducible asset bundle for the selected project and entry scene",
           "status": "partial",
-          "verification": "gv-player --package validates the project and referenced meshes, stages a bounded project-tree copy plus the current player executable, writes a run hint and publishes the directory by rename only when the destination is new. Entry count and copied bytes are bounded; project symlinks and special files are refused. Tests cover success, executable launch against the copied project, invalid-reference rejection, nested-output rejection and preservation of existing output. This is an initial directory package, not deterministic asset cooking: content hashing, dependency closure/minimization, cross-machine runtime dependencies, signing and clean-machine installation are not implemented.",
+          "verification": "gv-player --package validates the source project, bounds its tree and refuses symlinks/special files, then stages only the descriptor, selected startup scene, referenced meshes and local glTF sidecars required for cooking. Referenced OBJ/glTF/GLB meshes cook into checksummed GVM files, the staged startup scene is rewritten/reopened/revalidated, and cooked packages omit source meshes and glTF sidecars. Existing GVM and GVC assets pass through; integration tests cover GVC pass-through and case-insensitive OBJ cooking. A sorted PACKAGE.json records Player version, target architecture/OS, cooked scene dependency paths, sizes and SHA-256 digests; gv-player --verify-package checks bounded inventory parsing, matching version/target, dependency paths and exact file set. Tests reject altered, unlisted and traversal paths and verify textured external-buffer glTF sources cook into runtime GVM with base-color texture retained, open with a cleared environment, and produce identical cooked bytes/inventory for repeated builds. Clean-machine runtime dependency validation, signing and installer qualification remain incomplete.",
           "paths": [
             "apps/player/src/package.rs",
             "apps/player/src/main.rs",
@@ -342,7 +342,7 @@
           "id": "portable",
           "name": "Launch on a clean Windows machine without the source workspace or toolchain",
           "status": "partial",
-          "verification": "An integration test invokes the package CLI, then runs the copied gv-player executable with a cleared environment against the copied project using --check-project. This verifies same-host launch without inherited toolchain or project environment variables. A clean Windows machine validation, GPU/window launch, runtime dependency audit and redistributable release qualification remain outstanding.",
+          "verification": "An integration test invokes the package CLI, then runs the copied gv-player executable with a cleared environment for both --verify-package and --check-project against the copied project. This verifies same-host launch and package integrity checks without inherited toolchain or project environment variables. A clean Windows machine validation, GPU/window launch, runtime dependency audit and redistributable release qualification remain outstanding.",
           "paths": [
             "apps/player/src/package.rs",
             "apps/player/src/main.rs",

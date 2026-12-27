@@ -21,12 +21,22 @@ fn main() {
     println!("cargo:rerun-if-env-changed={key}");
     let root =
         std::env::var_os(key).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("../../third_party/JoltPhysics"));
+    if !root.join(".git").exists() || !root.join("Jolt").is_dir() {
+        panic!(
+            "Jolt source checkout is missing or incomplete at {}; initialize the pinned checkout or set JOLT_SOURCE_DIR (see docs/NATIVE_INTEGRATIONS.md)",
+            root.display()
+        );
+    }
     let rev = Command::new("git")
         .current_dir(&root)
         .args(["rev-parse", "HEAD"])
         .output()
-        .expect("see docs/NATIVE_INTEGRATIONS.md for source setup");
-    assert_eq!(String::from_utf8_lossy(&rev.stdout).trim(), PIN, "wrong JoltPhysics revision");
+        .unwrap_or_else(|error| panic!("Unable to run git for Jolt checkout {}: {error}", root.display()));
+    if !rev.status.success() {
+        panic!("Unable to read Jolt revision at {}: {}", root.display(), String::from_utf8_lossy(&rev.stderr).trim());
+    }
+    let actual = String::from_utf8_lossy(&rev.stdout).trim().to_owned();
+    assert_eq!(actual, PIN, "wrong JoltPhysics revision at {} (expected {PIN})", root.display());
     let dir = root.join("Jolt");
     println!("cargo:rerun-if-changed={}", root.join(".git/HEAD").display());
     println!("cargo:rerun-if-changed={}", dir.display());

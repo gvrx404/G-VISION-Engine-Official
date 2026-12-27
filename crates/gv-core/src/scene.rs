@@ -587,7 +587,7 @@ pub const DEFAULT_SCENE_MATERIAL: [f32; 4] = [0.22, 0.48, 0.63, 0.];
 /// Return whether a project mesh reference is a safe, supported asset filename.
 pub fn valid_mesh_name(name: &str) -> bool {
     let Some((stem, extension)) = name.rsplit_once('.') else { return false };
-    matches!(extension, "obj" | "glb" | "gltf" | "gvc" | "gvm")
+    ["obj", "glb", "gltf", "gvc", "gvm"].iter().any(|supported| extension.eq_ignore_ascii_case(supported))
         && !stem.is_empty()
         && name.len() <= 80
         && stem.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
@@ -845,6 +845,16 @@ pub fn decode_objects(data: &str) -> std::io::Result<Vec<SceneObject>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mesh_names_accept_supported_extensions_case_insensitively() {
+        for name in ["tree.OBJ", "scene.Gltf", "terrain.GVC", "cooked.GVM"] {
+            assert!(valid_mesh_name(name), "{name}");
+        }
+        for name in ["../tree.obj", "tree", ".obj", "tree.fbx"] {
+            assert!(!valid_mesh_name(name), "{name}");
+        }
+    }
 
     #[test]
     fn shared_camera_parser_rejects_non_finite_and_out_of_range_data() {

@@ -8,12 +8,26 @@ fn main() {
     let root = std::env::var_os("RECAST_SOURCE_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("../../third_party/recastnavigation"));
+    if !root.join(".git").exists()
+        || !["Recast", "Detour", "DetourCrowd", "DetourTileCache"]
+            .iter()
+            .all(|project| root.join(project).join("Include").is_dir() && root.join(project).join("Source").is_dir())
+    {
+        panic!(
+            "Recast source checkout is missing or incomplete at {}; initialize the pinned checkout or set RECAST_SOURCE_DIR (see docs/NATIVE_INTEGRATIONS.md)",
+            root.display()
+        );
+    }
     let rev = Command::new("git")
         .current_dir(&root)
         .args(["rev-parse", "HEAD"])
         .output()
-        .expect("fetch Recast v1.6.0 as described in docs/NATIVE_INTEGRATIONS.md");
-    assert_eq!(String::from_utf8_lossy(&rev.stdout).trim(), PIN, "wrong Recast commit");
+        .unwrap_or_else(|error| panic!("Unable to run git for Recast checkout {}: {error}", root.display()));
+    if !rev.status.success() {
+        panic!("Unable to read Recast revision at {}: {}", root.display(), String::from_utf8_lossy(&rev.stderr).trim());
+    }
+    let actual = String::from_utf8_lossy(&rev.stdout).trim().to_owned();
+    assert_eq!(actual, PIN, "wrong Recast commit at {} (expected {PIN})", root.display());
     println!("cargo:rerun-if-changed={}", root.join(".git/HEAD").display());
     println!("cargo:rerun-if-changed=native");
     let mut build = cc::Build::new();
