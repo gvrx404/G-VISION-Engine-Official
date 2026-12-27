@@ -1,0 +1,23 @@
+[package]
+name = "gv-viewport"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+egui = "0.38.1"
+egui-wgpu = "0.38.1"
+glam.workspace = true
+gv-animation = { path = "../gv-animation" }
+gv-assets = { path = "../gv-assets" }
+gv-core = { path = "../gv-core" }
+gv-render = { path = "../gv-render" }
+gv-render-wgpu = { path = "../gv-render-wgpu", features = ["asset-skinning"] }
+gv-project = { path = "../gv-project" }
+gv-terrain = { path = "../gv-terrain" }
+wgpu.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+pollster.workspace = true

@@ -3,7 +3,7 @@
   "roadmap": {
     "total": 36,
     "done": 13,
-    "partial": 4
+    "partial": 8
   },
   "groups": [
     {
@@ -44,11 +44,14 @@
           "id": "migration",
           "name": "Upgrade and back up an older project through Studio with rollback on failure",
           "status": "partial",
-          "verification": "legacy_and_invalid_scenes; scene_lights_round_trip_and_legacy_default; conditional_script_scene_round_trips_and_legacy_script_version_stays_readable; saving_a_legacy_scene_creates_one_synced_pre_migration_backup; current_object_records_roundtrip_shared_scene_data; legacy_project_descriptor_migrates_only_after_scene_validation_and_keeps_backup; invalid_legacy_project_is_not_migrated_and_conflicting_backup_blocks_upgrade; project_open_uses_the_descriptor_selected_startup_scene; fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes. Studio retains outer scene and lighting document validation while GVSC object record encoding and decoding is shared in gv-core. GVPJ1 descriptors upgrade to GVPJ2 after startup-scene validation, preserve the original descriptor and reject unsafe startup paths. Scene-format migration and full export packaging remain.",
+          "verification": "legacy_and_invalid_scenes; scene_lights_round_trip_and_legacy_default; conditional_script_scene_round_trips_and_legacy_script_version_stays_readable; script_breakpoint_and_node_step_hold_physics_until_fixed_tick_resumes; shared_playback_runs_authored_events_and_reports_effect_failure; shared_playback_rejects_a_replaced_or_shorter_scene_without_indexing_it; decoded_document_executes_in_shared_runtime_without_editor_state; scene_hierarchy_validation_rejects_missing_parents_cycles_and_invalid_transforms; editor_world_transforms_match_shared_runtime_scene_composition; saving_a_legacy_scene_creates_one_synced_pre_migration_backup; current_object_records_roundtrip_shared_scene_data; shared_scene_document_carries_lighting_without_renderer_types; shared_document_codec_roundtrips_and_rejects_invalid_headers_and_settings; project_descriptor_and_scene_are_created_and_opened; invalid_scene_blocks_creation_and_legacy_migration; invalid_hierarchy_blocks_project_creation_and_legacy_migration; opened_project_scene_runs_in_the_shared_headless_playback; opened_project_mesh_uses_shared_asset_loader_and_viewport_batch; legacy_project_descriptor_migrates_only_after_scene_validation_and_keeps_backup; invalid_legacy_project_is_not_migrated_and_conflicting_backup_blocks_upgrade; project_open_uses_the_descriptor_selected_startup_scene; fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes. gv-core owns SceneDocument, renderer-independent lighting settings, bounded GVSC document encoding/decoding, hierarchy validation, and UI-independent script playback. gv-project owns project creation, bounded descriptor parsing, safe project-contained asset resolution, startup-scene validation/loading, and guarded GVPJ1-to-GVPJ2 migration. gv-viewport::prepare_project_scene composes project mesh and primitive data with shared transforms for a CPU render batch. Studio retains backend capability checks, camera-count validation, scene-file replacement and migration backup policy. Session orchestration and full export packaging remain editor-owned.",
           "paths": [
             "apps/editor/src/bin/gv-studio.rs",
             "crates/gv-core/src/scene.rs",
-            "apps/editor/src/studio_project.rs",
+            "crates/gv-project/src/lib.rs",
+            "crates/gv-viewport/src/lib.rs",
+            "crates/gv-project/Cargo.toml",
+            "apps/editor/Cargo.toml",
             "docs/STUDIO_PHASES.md"
           ]
         }
@@ -138,7 +141,7 @@
           "verification": "play_camera_persists_follows_and_restores_the_edit_view and renders_and_reuses_viewport_texture",
           "paths": [
             "apps/editor/src/bin/gv-studio.rs",
-            "apps/editor/src/studio_gpu.rs"
+            "crates/gv-viewport/src/lib.rs"
           ]
         },
         {
@@ -164,22 +167,25 @@
           "id": "assets",
           "name": "Import a mesh and textures, move the project and reopen it without broken references",
           "status": "partial",
-          "verification": "studio_import_repairs_missing_project_mesh_after_relocation; project_import_remains_loadable_after_moving_project_root; project_gltf_import_embeds_external_buffer_and_survives_relocation; asset_index_scans_saves_ids_and_reopens_after_project_relocation; fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes; fresh_studio_process_rejects_a_corrupted_referenced_mesh; fresh_studio_process_rejects_a_corrupted_project_scene; local_gltf_source_embeds_sidecars_on_reload. Interactive GPU-window reopen and full export remain unverified.",
+          "verification": "studio_import_repairs_missing_project_mesh_after_relocation; project_import_remains_loadable_after_moving_project_root; project_gltf_import_embeds_external_buffer_and_survives_relocation; asset_index_scans_saves_ids_and_reopens_after_project_relocation; fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes; fresh_studio_process_rejects_a_corrupted_referenced_mesh; fresh_studio_process_rejects_a_corrupted_project_scene; local_gltf_source_embeds_sidecars_on_reload; mesh_loader::tests::decodes_and_validates_supported_source_mesh; mesh_loader::tests::rejects_unsupported_and_malformed_mesh_sources. Interactive GPU-window reopen and full export remain unverified. The opened_project_mesh_uses_shared_asset_loader_and_viewport_batch integration test also verifies project-resolved GVC decoding and mesh batching.",
           "paths": [
             "apps/editor/src/studio_mesh.rs",
+            "crates/gv-assets/src/mesh_loader.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "apps/editor/tests/project_reopen.rs",
-            "docs/STUDIO_PHASES.md"
+            "docs/STUDIO_PHASES.md",
+            "crates/gv-terrain/src/cell.rs"
           ]
         },
         {
           "id": "material",
           "name": "Edit material parameters and confirm the same appearance during Play and after reload",
           "status": "done",
-          "verification": "project_material_override_survives_save_reload_and_play_render_data; object_pbr_override_reaches_gpu_mesh_and_can_be_cleared",
+          "verification": "project_material_override_survives_save_reload_and_play_render_data; object_pbr_override_reaches_gpu_mesh_and_can_be_cleared; mesh_instances_share_world_transform_material_and_index_offsets; mesh_section_textures_and_alpha_modes_survive_instance_batching; invalid_mesh_instance_does_not_partially_mutate_the_batch",
           "paths": [
             "apps/editor/src/bin/gv-studio.rs",
             "apps/editor/src/studio_mesh.rs",
+            "crates/gv-viewport/src/lib.rs",
             "docs/STUDIO_PHASES.md"
           ]
         },
@@ -297,22 +303,56 @@
         {
           "id": "validate",
           "name": "Report broken scene, script and asset references together before packaging",
-          "status": "planned"
+          "status": "partial",
+          "verification": "gv-project::validate_scene_assets aggregates unique missing, unsafe, unsupported and malformed referenced meshes in stable order after the shared project decoder validates the descriptor, scene hierarchy and scripts. It also reports missing or out-of-project local glTF buffer/image sidecars. Player startup, --check-project and package startup use this preflight before render preparation and open legacy projects without migrating their source descriptors. Tests cover missing/corrupt meshes, missing glTF sidecars, read-only legacy open and clean-process missing-mesh diagnostics. Non-mesh scene asset classes and aggregated descriptor/scene/script diagnostics remain unfinished.",
+          "paths": [
+            "crates/gv-project/src/lib.rs",
+            "crates/gv-project/Cargo.toml",
+            "apps/player/src/main.rs",
+            "apps/player/tests/project_startup.rs"
+          ]
         },
         {
           "id": "cook",
           "name": "Produce a reproducible asset bundle for the selected project and entry scene",
-          "status": "planned"
+          "status": "partial",
+          "verification": "gv-player --package validates the source project, bounds its tree and refuses symlinks/special files, then stages only the descriptor, selected startup scene, referenced meshes and local glTF sidecars required for cooking. Referenced OBJ/glTF/GLB meshes cook into checksummed GVM files, the staged startup scene is rewritten/reopened/revalidated, and cooked packages omit source meshes and glTF sidecars. Existing GVM and GVC assets pass through; integration tests cover GVC pass-through and case-insensitive OBJ cooking. A sorted PACKAGE.json records Player version, target architecture/OS, cooked scene dependency paths, sizes and SHA-256 digests; gv-player --verify-package checks bounded inventory parsing, matching version/target, dependency paths and exact file set. Tests reject altered, unlisted and traversal paths and verify textured external-buffer glTF sources cook into runtime GVM with base-color texture retained, open with a cleared environment, and produce identical cooked bytes/inventory for repeated builds. Clean-machine runtime dependency validation, signing and installer qualification remain incomplete.",
+          "paths": [
+            "apps/player/src/package.rs",
+            "apps/player/src/main.rs",
+            "apps/player/tests/project_startup.rs"
+          ]
         },
         {
           "id": "runtime",
           "name": "Run the packaged scene with the same input, camera, scripts and physics outside Studio",
-          "status": "planned"
+          "status": "partial",
+          "verification": "clean_player_process_prepares_valid_project_and_rejects_missing_mesh verifies clean-process project open and render preparation. The ignored player_host_renders_a_project_frame_through_the_shared_viewport test ran successfully on the local adapter and submits a viewport frame (interactive window input remains unverified). Studio and Player share gv-runtime DEFAULT_FIXED_DELTA (128 Hz) and DEFAULT_MAX_STEPS (8). PlaySession tests cover fixed-clock catch-up, pause/resume with no paused ticks, clock-aware single fixed steps preserving fractional time, rejection of single-step while running without clock advancement, Start impulse, pose sync, queued Space, breakpoint pause, node stepping, same-tick resume, invalid impulse-target rejection and identical fixed-step replay outcomes. Default Studio uses PlaySession and mirrors UI/breakpoint pause state into it; Studio tests cover Play/Stop, Space, fixed stepping, breakpoint behavior and restoration. Player integration covers Play/Pause/Resume/Step/Stop, confirms paused time does not advance and each Step advances one fixed tick while preserving clock fraction, starts a saved scripted scene, applies a Start impulse, and verifies Stop leaves the authored scene intact. Camera tests cover viewport focus gating, RMB orbit, MMB pan, wheel zoom, WASD/QE flight, Shift fast flight, normalized diagonal movement and pitch/zoom bounds; Space interaction is also focus-gated. Player tests cover camera axes and clean-process missing-mesh diagnostics. Project integration verifies decoded mesh local half-extents feed the shared physics builder. Interactive window input, full Studio/player parity and native Jolt parity remain unverified.",
+          "paths": [
+            "apps/player/src/main.rs",
+            "apps/player/tests/project_startup.rs",
+            "apps/player/Cargo.toml",
+            "crates/gv-runtime/src/lib.rs",
+            "crates/gv-runtime/benches/play_session.rs",
+            "crates/gv-core/src/scene.rs",
+            "crates/gv-viewport/src/lib.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "apps/editor/src/studio_script.rs",
+            "apps/editor/src/studio_script/graph_ui.rs",
+            "apps/editor/tests/project_reopen.rs",
+            "docs/ENGINE_INTEGRATION.md"
+          ]
         },
         {
           "id": "portable",
           "name": "Launch on a clean Windows machine without the source workspace or toolchain",
-          "status": "planned"
+          "status": "partial",
+          "verification": "An integration test invokes the package CLI, then runs the copied gv-player executable with a cleared environment for both --verify-package and --check-project against the copied project. This verifies same-host launch and package integrity checks without inherited toolchain or project environment variables. A clean Windows machine validation, GPU/window launch, runtime dependency audit and redistributable release qualification remain outstanding.",
+          "paths": [
+            "apps/player/src/package.rs",
+            "apps/player/src/main.rs",
+            "apps/player/tests/project_startup.rs"
+          ]
         }
       ]
     },
@@ -343,7 +383,7 @@
       ]
     }
   ],
-  "branch": "main",
+  "branch": "dev/shared-runtime-next",
   "dirty": false,
-  "head": "0731059"
+  "head": "5b75cd05"
 }

@@ -1,0 +1,13 @@
+[package]
+name = "gv-project"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+gv-core = { path = "../gv-core" }
+gv-assets = { path = "../gv-assets" }
+gv-terrain = { path = "../gv-terrain" }
+uuid.workspace = true

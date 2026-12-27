@@ -1,7 +1,11 @@
 use eframe::egui::*;
 use glam::{EulerRot, Mat4, Quat, Vec3};
-use gv_core::scene::{PlayCamera, SceneObject as Object};
+use gv_core::scene::{
+    PlayCamera, PointSettings, SceneDocument, SceneObject as Object, SceneToneMapper, SpotSettings, SunSettings,
+};
+use gv_project as studio_project;
 use gv_render_wgpu::{PointLight, SpotLight, ToneMapper};
+use gv_viewport::{GpuViewport, ViewportLights};
 #[path = "../camera_recording.rs"]
 mod camera_recording;
 #[path = "../studio_animation.rs"]
@@ -9,12 +13,8 @@ mod studio_animation;
 #[cfg(all(windows, feature = "audio"))]
 #[path = "../studio_audio.rs"]
 mod studio_audio;
-#[path = "../studio_gpu.rs"]
-mod studio_gpu;
 #[path = "../studio_mesh.rs"]
 mod studio_mesh;
-#[path = "../studio_project.rs"]
-mod studio_project;
 #[path = "../studio_recovery.rs"]
 mod studio_recovery;
 #[path = "../studio_script.rs"]
@@ -329,114 +329,33 @@ impl StudioQuality {
 
 const DEFAULT_MATERIAL: [f32; 4] = gv_core::scene::DEFAULT_SCENE_MATERIAL;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct SunSettings {
-    azimuth: f32,
-    elevation: f32,
-    intensity: f32,
-    ambient: f32,
-    shadow_bias: f32,
-    shadow_radius: u32,
-    exposure_ev: f32,
-    tone_mapper: ToneMapper,
-}
-
-impl Default for SunSettings {
-    fn default() -> Self {
-        Self {
-            azimuth: 142.6,
-            elevation: 49.4,
-            intensity: 1.,
-            ambient: 1.,
-            shadow_bias: 0.00065,
-            shadow_radius: 1,
-            exposure_ev: 0.,
-            tone_mapper: ToneMapper::Filmic,
-        }
+fn renderer_tone_mapper(mapper: SceneToneMapper) -> ToneMapper {
+    match mapper {
+        SceneToneMapper::Filmic => ToneMapper::Filmic,
+        SceneToneMapper::Reinhard => ToneMapper::Reinhard,
+        SceneToneMapper::Linear => ToneMapper::Linear,
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct PointSettings {
-    enabled: bool,
-    position: Vec3,
-    color: Vec3,
-    intensity: f32,
-    radius: f32,
+fn point_light(settings: PointSettings) -> Option<PointLight> {
+    settings.enabled.then_some(PointLight {
+        position: settings.position,
+        radiance: settings.color * settings.intensity,
+        radius: settings.radius,
+    })
 }
 
-impl Default for PointSettings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            position: Vec3::new(2., 3., 2.),
-            color: Vec3::new(1., 0.75, 0.5),
-            intensity: 8.,
-            radius: 8.,
-        }
-    }
-}
-
-impl PointSettings {
-    fn light(self) -> Option<PointLight> {
-        self.enabled.then_some(PointLight {
-            position: self.position,
-            radiance: self.color * self.intensity,
-            radius: self.radius,
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct SpotSettings {
-    enabled: bool,
-    position: Vec3,
-    azimuth: f32,
-    elevation: f32,
-    color: Vec3,
-    intensity: f32,
-    range: f32,
-    inner_angle: f32,
-    outer_angle: f32,
-}
-
-impl Default for SpotSettings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            position: Vec3::new(0., 4., 4.),
-            azimuth: -90.,
-            elevation: -45.,
-            color: Vec3::new(1., 1., 0.8),
-            intensity: 10.,
-            range: 12.,
-            inner_angle: 20.,
-            outer_angle: 35.,
-        }
-    }
-}
-
-impl SpotSettings {
-    fn light(self) -> Option<SpotLight> {
-        let azimuth = self.azimuth.to_radians();
-        let elevation = self.elevation.to_radians();
-        self.enabled.then_some(SpotLight {
-            position: self.position,
-            direction: Vec3::new(elevation.cos() * azimuth.cos(), elevation.sin(), elevation.cos() * azimuth.sin()),
-            radiance: self.color * self.intensity,
-            range: self.range,
-            inner_angle: self.inner_angle.to_radians(),
-            outer_angle: self.outer_angle.to_radians(),
-        })
-    }
-}
-
-#[derive(Clone)]
-struct SceneDocument {
-    objects: Vec<Object>,
-    sun: SunSettings,
-    point: PointSettings,
-    spot: SpotSettings,
+fn spot_light(settings: SpotSettings) -> Option<SpotLight> {
+    let azimuth = settings.azimuth.to_radians();
+    let elevation = settings.elevation.to_radians();
+    settings.enabled.then_some(SpotLight {
+        position: settings.position,
+        direction: Vec3::new(elevation.cos() * azimuth.cos(), elevation.sin(), elevation.cos() * azimuth.sin()),
+        radiance: settings.color * settings.intensity,
+        range: settings.range,
+        inner_angle: settings.inner_angle.to_radians(),
+        outer_angle: settings.outer_angle.to_radians(),
+    })
 }
 
 fn starter_scene_objects() -> Vec<Object> {
@@ -594,7 +513,7 @@ struct Studio {
     render_quality: StudioQuality,
     screen_attachment_budget: ScreenAttachmentBudget,
     renderer_payload_budget: RendererPayloadBudget,
-    gpu: Option<studio_gpu::GpuViewport>,
+    gpu: Option<GpuViewport>,
     gpu_state: Option<egui_wgpu::RenderState>,
     gpu_failed: bool,
     assets_open: bool,
@@ -608,7 +527,9 @@ struct Studio {
     viewport_bounds: Vec<Transform>,
     viewport_faces: Vec<(f32, usize, usize, [Pos2; 4])>,
     viewport_boxes: Vec<gv_render_wgpu::BoxInstance>,
+    #[cfg(feature = "native")]
     pose_positions: Vec<Vec3>,
+    #[cfg(feature = "native")]
     pose_rotations: Vec<Quat>,
     terrain_brush: Option<studio_terrain::TerrainBrush>,
     #[cfg(feature = "native")]
@@ -627,9 +548,10 @@ struct Studio {
     frame_all: bool,
     smoke: bool,
     script_open: bool,
+    #[cfg(feature = "native")]
     scripts: studio_script::Playback,
     #[cfg(not(feature = "native"))]
-    contact_pairs: Vec<(usize, usize)>,
+    runtime_session: Option<gv_runtime::PlaySession>,
     interact_key: Key,
     playing: bool,
     snapshot: Option<PlaySnapshot>,
@@ -640,8 +562,6 @@ struct Studio {
     #[cfg(feature = "native")]
     physics: Option<(gv_jolt::Physics, Vec<gv_jolt::RigidBody>)>,
     clock: gv_core::FixedClock,
-    #[cfg(not(feature = "native"))]
-    box_physics: Option<gv_physics::box_world::BoxWorld>,
 }
 
 impl Studio {
@@ -699,7 +619,7 @@ impl Studio {
             }
             #[cfg(not(feature = "native"))]
             {
-                self.box_physics = None;
+                self.runtime_session = None;
             }
             if let Some(snapshot) = self.snapshot.take() {
                 self.objects = snapshot.objects;
@@ -713,12 +633,16 @@ impl Studio {
                 self.pitch = snapshot.pitch;
                 self.distance = snapshot.distance;
             }
-            self.scripts = Default::default();
+            #[cfg(feature = "native")]
+            {
+                self.scripts = Default::default();
+            }
             self.playing = false;
             self.paused = false;
             self.step_requested = false;
             self.status = "Stopped play session".into();
         } else {
+            #[cfg(feature = "native")]
             let scripts = match studio_script::Playback::prepare(&self.objects) {
                 Ok(scripts) => scripts,
                 Err(message) => {
@@ -728,11 +652,22 @@ impl Studio {
             };
             #[cfg(not(feature = "native"))]
             {
-                self.box_physics = scene_box_world(&self.objects, &self.meshes);
-                if self.box_physics.is_none() {
+                let Some(world) = scene_box_world(&self.objects, &self.meshes) else {
                     self.status = "Invalid primitive physics geometry".into();
                     return;
-                }
+                };
+                self.runtime_session = match gv_runtime::PlaySession::new(
+                    &self.objects,
+                    world,
+                    gv_runtime::DEFAULT_FIXED_DELTA,
+                    gv_runtime::DEFAULT_MAX_STEPS,
+                ) {
+                    Ok(session) => Some(session),
+                    Err(message) => {
+                        self.status = message;
+                        return;
+                    }
+                };
             }
             #[cfg(feature = "native")]
             {
@@ -762,7 +697,7 @@ impl Studio {
                 }
                 self.physics = world;
             }
-            self.clock = gv_core::FixedClock::new(std::time::Duration::from_nanos(7_812_500), 8);
+            self.clock = gv_core::FixedClock::new(gv_runtime::DEFAULT_FIXED_DELTA, gv_runtime::DEFAULT_MAX_STEPS);
             self.snapshot = Some(PlaySnapshot {
                 camera: self.objects.iter().position(|o| o.camera.is_some()),
                 objects: self.objects.clone(),
@@ -776,7 +711,10 @@ impl Studio {
                 pitch: self.pitch,
                 distance: self.distance,
             });
-            self.scripts = scripts;
+            #[cfg(feature = "native")]
+            {
+                self.scripts = scripts;
+            }
             self.active_axis = None;
             self.marquee_start = None;
             self.playing = true;
@@ -787,7 +725,11 @@ impl Studio {
     }
 
     fn advance_play(&mut self, dt: f32) {
+        #[cfg(feature = "native")]
         let node_step_requested = self.scripts.take_node_step_request();
+        #[cfg(not(feature = "native"))]
+        let node_step_requested =
+            self.runtime_session.as_mut().is_some_and(gv_runtime::PlaySession::take_node_step_request);
         if self.playing && (!self.paused || self.step_requested || node_step_requested) {
             let delta = if self.step_requested || node_step_requested {
                 self.clock.state().fixed_delta
@@ -842,52 +784,39 @@ impl Studio {
                 }
             }
             #[cfg(not(feature = "native"))]
-            if let Some(physics) = &mut self.box_physics {
+            if let Some(session) = &mut self.runtime_session {
                 for _ in 0..frame.fixed_steps {
-                    match self.scripts.tick_debug(&mut self.objects, frame.fixed_delta, |index, value| {
-                        physics.apply_impulse(index, value)
-                    }) {
+                    match session.tick_fixed(&mut self.objects, frame.fixed_delta) {
                         studio_script::TickResult::PausedAt { object, node } => {
                             self.paused = true;
+                            session.pause();
                             self.status =
                                 format!("Paused at script node #{node} on object {}", self.objects[object].name);
                             break;
                         }
                         studio_script::TickResult::Failed => {
                             self.paused = true;
+                            session.pause();
                             self.status =
                                 "Script, physics, or contact processing failed. Stop to restore the authored scene."
                                     .into();
                             break;
                         }
-                        studio_script::TickResult::Complete => {
-                            if !physics.step(frame.fixed_delta.as_secs_f32())
-                                || !physics.contact_pairs(&mut self.contact_pairs)
-                                || !self.scripts.queue_contacts(&self.contact_pairs)
-                            {
-                                self.paused = true;
-                                self.status = "Script, physics, or contact processing failed. Stop to restore the authored scene.".into();
-                                break;
-                            }
-                        }
+                        studio_script::TickResult::Complete => {}
                     }
                 }
-                if let Some(transforms) = world_transforms(&self.objects) {
-                    let bodies = physics.bodies();
-                    self.pose_positions.clear();
-                    self.pose_rotations.clear();
-                    if bodies.len() != transforms.len() {
-                        self.status = "Physics body count does not match the scene".into();
-                    } else if self.pose_positions.try_reserve(bodies.len()).is_err()
-                        || self.pose_rotations.try_reserve(transforms.len()).is_err()
-                    {
-                        self.status = "Physics pose buffer allocation failed".into();
-                    } else {
-                        self.pose_positions.extend(bodies.iter().map(|body| body.position));
-                        self.pose_rotations.extend(transforms.iter().map(|transform| transform.rotation));
-                        set_world_poses(&mut self.objects, &self.pose_positions, &self.pose_rotations);
-                    }
-                }
+            }
+        }
+    }
+
+    fn set_play_paused(&mut self, paused: bool) {
+        self.paused = paused;
+        #[cfg(not(feature = "native"))]
+        if let Some(session) = &mut self.runtime_session {
+            if paused {
+                session.pause();
+            } else {
+                session.resume();
             }
         }
     }
@@ -1427,14 +1356,10 @@ impl Studio {
                     PointSettings::default(),
                     SpotSettings::default(),
                 );
-                studio_project::create(path, &scene)
+                studio_project::create(path, &scene).and_then(|root| open_project_scene(&root))
             } else {
-                studio_project::open(path)
-            }
-            .and_then(|root| {
-                let scene = load_scene_at(&studio_project::scene_path(&root)).map_err(|error| error.to_string())?;
-                Ok((root, scene))
-            });
+                open_project_scene(path)
+            };
             match result {
                 Ok((root, scene)) => {
                     if let Err(error) = self.activate_project(root, scene) {
@@ -1836,46 +1761,10 @@ fn encode_scene(objects: &[Object]) -> String {
 }
 
 fn encode_scene_document(objects: &[Object], sun: SunSettings, point: PointSettings, spot: SpotSettings) -> String {
-    let encoded_objects = gv_core::scene::encode_objects(objects);
-    let (version, object_records) = encoded_objects.split_once('\n').expect("GVSC encoder emits a version line");
-    let mut data = format!(
-        "{version}\nSUN {} {} {} {} {} {} {} {}\nPOINT {} {} {} {} {} {} {} {} {}\nSPOT {} {} {} {} {} {} {} {} {} {} {} {} {}\n",
-        sun.azimuth,
-        sun.elevation,
-        sun.intensity,
-        sun.ambient,
-        sun.shadow_bias,
-        sun.shadow_radius,
-        sun.exposure_ev,
-        sun.tone_mapper as u32,
-        u8::from(point.enabled),
-        point.position.x,
-        point.position.y,
-        point.position.z,
-        point.color.x,
-        point.color.y,
-        point.color.z,
-        point.intensity,
-        point.radius,
-        u8::from(spot.enabled),
-        spot.position.x,
-        spot.position.y,
-        spot.position.z,
-        spot.azimuth,
-        spot.elevation,
-        spot.color.x,
-        spot.color.y,
-        spot.color.z,
-        spot.intensity,
-        spot.range,
-        spot.inner_angle,
-        spot.outer_angle
-    );
-    data.push_str(object_records);
-    data
+    gv_core::scene::encode_document(&SceneDocument { objects: objects.to_vec(), sun, point, spot })
 }
 
-const MAX_SCENE_BYTES: u64 = 1_000_000;
+const MAX_SCENE_BYTES: u64 = gv_core::scene::MAX_SCENE_DOCUMENT_BYTES as u64;
 
 fn save_scene_at(
     objects: &[Object],
@@ -2018,187 +1907,24 @@ fn load_scene_at(path: &std::path::Path) -> std::io::Result<SceneDocument> {
     decode_scene_document(data)
 }
 
+fn open_project_scene(path: &std::path::Path) -> Result<(std::path::PathBuf, SceneDocument), String> {
+    let project = studio_project::open_document(path)?;
+    let scene = validate_scene_document(project.scene).map_err(|error| error.to_string())?;
+    Ok((project.root, scene))
+}
+
 fn decode_scene_document(data: &str) -> std::io::Result<SceneDocument> {
-    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
-    let (version, objects, has_point, has_spot) = if let Some(objects) = data
-        .strip_prefix("GVSC21\n")
-        .or_else(|| data.strip_prefix("GVSC21\r\n"))
-        .or_else(|| data.strip_prefix("GVSC20\n"))
-        .or_else(|| data.strip_prefix("GVSC20\r\n"))
-        .or_else(|| data.strip_prefix("GVSC19\n"))
-        .or_else(|| data.strip_prefix("GVSC19\r\n"))
-        .or_else(|| data.strip_prefix("GVSC18\n"))
-        .or_else(|| data.strip_prefix("GVSC18\r\n"))
-        .or_else(|| data.strip_prefix("GVSC17\n"))
-        .or_else(|| data.strip_prefix("GVSC17\r\n"))
-        .or_else(|| data.strip_prefix("GVSC16\n"))
-        .or_else(|| data.strip_prefix("GVSC16\r\n"))
-        .or_else(|| data.strip_prefix("GVSC15\n"))
-        .or_else(|| data.strip_prefix("GVSC15\r\n"))
-        .or_else(|| data.strip_prefix("GVSC14\n"))
-        .or_else(|| data.strip_prefix("GVSC14\r\n"))
-        .or_else(|| data.strip_prefix("GVSC13\n"))
-        .or_else(|| data.strip_prefix("GVSC13\r\n"))
-        .or_else(|| data.strip_prefix("GVSC12\n"))
-        .or_else(|| data.strip_prefix("GVSC12\r\n"))
-    {
-        (
-            if data.starts_with("GVSC21") {
-                "GVSC21"
-            } else if data.starts_with("GVSC20") {
-                "GVSC20"
-            } else if data.starts_with("GVSC19") {
-                "GVSC19"
-            } else if data.starts_with("GVSC18") {
-                "GVSC18"
-            } else {
-                "GVSC10"
-            },
-            objects,
-            true,
-            true,
-        )
-    } else if let Some(objects) = data.strip_prefix("GVSC11\n").or_else(|| data.strip_prefix("GVSC11\r\n")) {
-        ("GVSC10", objects, true, false)
-    } else if let Some(objects) = data.strip_prefix("GVSC10\n").or_else(|| data.strip_prefix("GVSC10\r\n")) {
-        ("GVSC10", objects, false, false)
-    } else if let Some(objects) = data.strip_prefix("GVSC9\n").or_else(|| data.strip_prefix("GVSC9\r\n")) {
-        ("GVSC8", objects, false, false)
-    } else {
-        return Ok(SceneDocument {
-            objects: decode_scene_objects(data)?,
-            sun: SunSettings::default(),
-            point: PointSettings::default(),
-            spot: SpotSettings::default(),
-        });
-    };
-    let (settings, objects) = objects.split_once('\n').ok_or_else(invalid)?;
-    let expected = match data.lines().next() {
-        Some("GVSC21" | "GVSC20" | "GVSC19" | "GVSC18" | "GVSC17") => 9,
-        Some("GVSC16") => 8,
-        Some("GVSC15") => 7,
-        Some("GVSC14") => 6,
-        Some("GVSC13") => 5,
-        _ => 4,
-    };
-    if settings.split_whitespace().count() != expected {
-        return Err(invalid());
-    }
-    let settings = settings.split_whitespace().collect::<Vec<_>>();
-    if settings.len() != expected || settings[0] != "SUN" {
-        return Err(invalid());
-    }
-    let values =
-        settings[1..].iter().map(|value| value.parse::<f32>()).collect::<Result<Vec<_>, _>>().map_err(|_| invalid())?;
-    if !(-180. ..=180.).contains(&values[0])
-        || !(-89. ..=89.).contains(&values[1])
-        || !(0. ..=5.).contains(&values[2])
-        || values.get(3).is_some_and(|v| !(0. ..=10.).contains(v))
-        || values.get(4).is_some_and(|v| !(0. ..=0.02).contains(v))
-        || values.get(5).is_some_and(|v| !(0. ..=3.).contains(v) || v.fract() != 0.)
-        || values.get(6).is_some_and(|v| !(-10. ..=10.).contains(v))
-        || values.get(7).is_some_and(|v| !(0. ..=2.).contains(v) || v.fract() != 0.)
-        || values.iter().any(|value| !value.is_finite())
-    {
-        return Err(invalid());
-    }
-    let (point, objects) = if has_point {
-        let (settings, objects) = objects.split_once('\n').ok_or_else(invalid)?;
-        (decode_point_settings(settings)?, objects)
-    } else {
-        (PointSettings::default(), objects)
-    };
-    let (spot, objects) = if has_spot {
-        let (settings, objects) = objects.split_once('\n').ok_or_else(invalid)?;
-        (decode_spot_settings(settings)?, objects)
-    } else {
-        (SpotSettings::default(), objects)
-    };
-    let body = format!("{version}\n{objects}");
-    Ok(SceneDocument {
-        objects: decode_scene_objects(&body)?,
-        sun: SunSettings {
-            azimuth: values[0],
-            elevation: values[1],
-            intensity: values[2],
-            ambient: values.get(3).copied().unwrap_or(1.),
-            shadow_bias: values.get(4).copied().unwrap_or(0.00065),
-            shadow_radius: values.get(5).copied().unwrap_or(1.) as u32,
-            exposure_ev: values.get(6).copied().unwrap_or(0.),
-            tone_mapper: match values.get(7).copied().unwrap_or(0.) as u32 {
-                1 => ToneMapper::Reinhard,
-                2 => ToneMapper::Linear,
-                _ => ToneMapper::Filmic,
-            },
-        },
-        point,
-        spot,
-    })
+    validate_scene_document(gv_core::scene::decode_document(data)?)
 }
 
-fn decode_point_settings(line: &str) -> std::io::Result<PointSettings> {
-    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
-    if line.split_whitespace().count() != 10 {
-        return Err(invalid());
-    }
-    let tokens = line.split_whitespace().collect::<Vec<_>>();
-    if tokens.len() != 10 || tokens[0] != "POINT" || !matches!(tokens[1], "0" | "1") {
-        return Err(invalid());
-    }
-    let values =
-        tokens[2..].iter().map(|value| value.parse::<f32>()).collect::<Result<Vec<_>, _>>().map_err(|_| invalid())?;
-    if values.iter().any(|value| !value.is_finite())
-        || values[..3].iter().any(|value| value.abs() > 1_000.)
-        || values[3..6].iter().any(|value| !(0. ..=1.).contains(value))
-        || !(0. ..=20.).contains(&values[6])
-        || !(0.1..=100.).contains(&values[7])
+fn validate_scene_document(scene: SceneDocument) -> std::io::Result<SceneDocument> {
+    if scene.objects.iter().filter(|object| object.camera.is_some()).count() > 1
+        || !gv_core::scene::validate_hierarchy(&scene.objects)
+        || world_transforms(&scene.objects).is_none()
     {
-        return Err(invalid());
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidData));
     }
-    Ok(PointSettings {
-        enabled: tokens[1] == "1",
-        position: Vec3::from_array([values[0], values[1], values[2]]),
-        color: Vec3::from_array([values[3], values[4], values[5]]),
-        intensity: values[6],
-        radius: values[7],
-    })
-}
-
-fn decode_spot_settings(line: &str) -> std::io::Result<SpotSettings> {
-    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
-    if line.split_whitespace().count() != 14 {
-        return Err(invalid());
-    }
-    let tokens = line.split_whitespace().collect::<Vec<_>>();
-    if tokens.len() != 14 || tokens[0] != "SPOT" || !matches!(tokens[1], "0" | "1") {
-        return Err(invalid());
-    }
-    let values =
-        tokens[2..].iter().map(|value| value.parse::<f32>()).collect::<Result<Vec<_>, _>>().map_err(|_| invalid())?;
-    if values.iter().any(|value| !value.is_finite())
-        || values[..3].iter().any(|value| value.abs() > 1_000.)
-        || !(-180. ..=180.).contains(&values[3])
-        || !(-89. ..=89.).contains(&values[4])
-        || values[5..8].iter().any(|value| !(0. ..=1.).contains(value))
-        || !(0. ..=20.).contains(&values[8])
-        || !(0.1..=100.).contains(&values[9])
-        || !(1. ..=84.).contains(&values[10])
-        || values[11] < values[10] + 1.
-        || values[11] > 85.
-    {
-        return Err(invalid());
-    }
-    Ok(SpotSettings {
-        enabled: tokens[1] == "1",
-        position: Vec3::from_array([values[0], values[1], values[2]]),
-        azimuth: values[3],
-        elevation: values[4],
-        color: Vec3::from_array([values[5], values[6], values[7]]),
-        intensity: values[8],
-        range: values[9],
-        inner_angle: values[10],
-        outer_angle: values[11],
-    })
+    Ok(scene)
 }
 
 fn scene_asset_path(name: &str) -> Option<std::path::PathBuf> {
@@ -2215,15 +1941,6 @@ fn scene_asset_path(name: &str) -> Option<std::path::PathBuf> {
 #[cfg(test)]
 fn decode_scene(data: &str) -> std::io::Result<Vec<Object>> {
     decode_scene_document(data).map(|scene| scene.objects)
-}
-
-fn decode_scene_objects(data: &str) -> std::io::Result<Vec<Object>> {
-    let objects = gv_core::scene::decode_objects(data)?;
-    let invalid = || std::io::Error::from(std::io::ErrorKind::InvalidData);
-    if objects.iter().filter(|object| object.camera.is_some()).count() > 1 || world_transforms(&objects).is_none() {
-        return Err(invalid());
-    }
-    Ok(objects)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -2434,41 +2151,18 @@ fn reparent(objects: &mut [Object], child: usize, parent: Option<uuid::Uuid>) ->
     true
 }
 
+#[cfg(any(feature = "native", test))]
 fn set_world_poses(objects: &mut [Object], positions: &[Vec3], rotations: &[Quat]) {
-    let transforms = world_transforms(objects).expect("valid scene transforms");
-    let indices: std::collections::HashMap<_, _> = objects.iter().enumerate().map(|(i, o)| (o.id, i)).collect();
-    for (i, object) in objects.iter_mut().enumerate() {
-        let (parent, scale, rotation) = object
-            .parent
-            .and_then(|id| indices.get(&id))
-            .map_or((Vec3::ZERO, Vec3::ONE, Quat::IDENTITY), |&j| (positions[j], transforms[j].scale, rotations[j]));
-        object.position = (rotation.inverse() * (positions[i] - parent)) / scale;
-        object.rotation = (rotation.inverse() * rotations[i]).normalize();
-    }
+    assert!(gv_core::scene::apply_scene_world_poses(objects, positions, rotations));
 }
 
 #[cfg(not(feature = "native"))]
 fn scene_box_world(objects: &[Object], meshes: &studio_mesh::MeshLibrary) -> Option<gv_physics::box_world::BoxWorld> {
-    use gv_physics::box_world::{BoxBody, BoxWorld};
-    let transforms = world_transforms(objects)?;
-    let bodies = transforms
+    let local_half_extents = objects
         .iter()
-        .zip(objects)
-        .map(|(transform, object)| {
-            let half = meshes.bounds(object, *transform).map_or(transform.scale, |bounds| bounds.scale) * 0.5;
-            let x = (transform.rotation * Vec3::X).abs() * half.x;
-            let y = (transform.rotation * Vec3::Y).abs() * half.y;
-            let z = (transform.rotation * Vec3::Z).abs() * half.z;
-            BoxBody {
-                position: transform.position,
-                velocity: Vec3::ZERO,
-                half: x + y + z,
-                inverse_mass: f32::from(object.dynamic_body && object.mesh.is_none()),
-            }
-        })
-        .collect();
-    let floor = (!objects.iter().any(Object::is_terrain)).then_some(0.);
-    BoxWorld::new(bodies, floor)
+        .map(|object| object.mesh.as_deref().and_then(|name| meshes.local_half_extents(name)))
+        .collect::<Vec<_>>();
+    gv_runtime::box_world_for_scene(objects, &local_half_extents)
 }
 
 fn hierarchy_order(objects: &[Object]) -> Vec<(usize, usize)> {
@@ -2556,7 +2250,12 @@ impl eframe::App for Studio {
                 input.events.iter().any(|event| studio_script::is_action_press(event, self.interact_key))
             })
         {
+            #[cfg(feature = "native")]
             self.scripts.queue_space();
+            #[cfg(not(feature = "native"))]
+            if let Some(session) = &mut self.runtime_session {
+                session.queue_space();
+            }
         }
         self.advance_play(dt);
         if self.playing && !self.paused {
@@ -2721,15 +2420,21 @@ impl eframe::App for Studio {
                     self.toggle_play();
                 }
                 if ui.add_enabled(self.playing, Button::new(if self.paused { "Resume" } else { "Pause" })).clicked() {
-                    if self.paused && self.scripts.paused_at().is_some() {
-                        self.scripts.continue_from_breakpoint();
+                    #[cfg(feature = "native")]
+                    if self.paused && self.scripts.paused_at().is_some() { self.scripts.continue_from_breakpoint(); }
+                    #[cfg(not(feature = "native"))]
+                    if self.paused && self.runtime_session.as_ref().is_some_and(|session| session.paused_at().is_some()) {
+                        if let Some(session) = &mut self.runtime_session { session.continue_from_breakpoint(); }
                     }
-                    self.paused = !self.paused;
+                    self.set_play_paused(!self.paused);
                     self.status = if self.paused { "Simulation paused" } else { "Simulation resumed" }.into();
                 }
                 if ui.add_enabled(self.playing && self.paused, Button::new("Step")).clicked() {
-                    if self.scripts.paused_at().is_some() {
-                        self.scripts.continue_from_breakpoint();
+                    #[cfg(feature = "native")]
+                    if self.scripts.paused_at().is_some() { self.scripts.continue_from_breakpoint(); }
+                    #[cfg(not(feature = "native"))]
+                    if self.runtime_session.as_ref().is_some_and(|session| session.paused_at().is_some()) {
+                        if let Some(session) = &mut self.runtime_session { session.continue_from_breakpoint(); }
                     }
                     self.step_requested = true;
                 }
@@ -3367,7 +3072,7 @@ impl eframe::App for Studio {
                 ComboBox::from_label("Tone mapping").selected_text(format!("{:?}", self.sun.tone_mapper)).show_ui(
                     ui,
                     |ui| {
-                        for mode in [ToneMapper::Filmic, ToneMapper::Reinhard, ToneMapper::Linear] {
+                        for mode in [SceneToneMapper::Filmic, SceneToneMapper::Reinhard, SceneToneMapper::Linear] {
                             ui.selectable_value(&mut self.sun.tone_mapper, mode, format!("{mode:?}"));
                         }
                     },
@@ -3876,7 +3581,7 @@ impl eframe::App for Studio {
                     .gpu_state
                     .as_ref()
                     .ok_or_else(|| "Studio GPU renderer unavailable".to_string())
-                    .and_then(studio_gpu::GpuViewport::new)
+                    .and_then(GpuViewport::new)
                 {
                     Ok(mut gpu) => {
                         if let Err(error) = gpu.set_screen_attachment_budget(self.screen_attachment_budget.bytes()) {
@@ -3966,15 +3671,15 @@ impl eframe::App for Studio {
                     elevation.cos() * azimuth.sin(),
                     self.sun.intensity,
                 ];
-                let lights = studio_gpu::ViewportLights {
+                let lights = ViewportLights {
                     sun,
                     ambient: self.sun.ambient,
                     shadow_bias: self.sun.shadow_bias,
                     shadow_radius: self.sun.shadow_radius,
                     exposure_ev: self.sun.exposure_ev,
-                    tone_mapper: self.sun.tone_mapper,
-                    point: self.point.light(),
-                    spot: self.spot.light(),
+                    tone_mapper: renderer_tone_mapper(self.sun.tone_mapper),
+                    point: point_light(self.point),
+                    spot: spot_light(self.spot),
                 };
                 gpu.set_render_resolution(self.render_resolution.size());
                 gpu.set_render_quality(self.render_quality.0);
@@ -4165,7 +3870,11 @@ impl eframe::App for Studio {
                 &ctx,
                 &mut self.script_open,
                 &mut self.objects[self.selected],
+                #[cfg(feature = "native")]
                 self.playing.then_some((&mut self.scripts, self.selected)),
+                #[cfg(not(feature = "native"))]
+                self.playing
+                    .then_some((self.runtime_session.as_mut().expect("playing session is present"), self.selected)),
             );
         }
         if paste_to_selection {
@@ -4265,7 +3974,9 @@ fn initial_studio() -> Studio {
         viewport_bounds: Vec::new(),
         viewport_faces: Vec::new(),
         viewport_boxes: Vec::new(),
+        #[cfg(feature = "native")]
         pose_positions: Vec::new(),
+        #[cfg(feature = "native")]
         pose_rotations: Vec::new(),
         terrain_brush: None,
         #[cfg(feature = "native")]
@@ -4285,9 +3996,10 @@ fn initial_studio() -> Studio {
         frame_all: false,
         smoke: std::env::args().any(|s| s == "--smoke"),
         script_open: false,
+        #[cfg(feature = "native")]
         scripts: Default::default(),
         #[cfg(not(feature = "native"))]
-        contact_pairs: Vec::new(),
+        runtime_session: None,
         interact_key: Key::Space,
         playing: false,
         snapshot: None,
@@ -4297,9 +4009,7 @@ fn initial_studio() -> Studio {
         last: std::time::Instant::now(),
         #[cfg(feature = "native")]
         physics: None,
-        clock: gv_core::FixedClock::new(std::time::Duration::from_nanos(7_812_500), 8),
-        #[cfg(not(feature = "native"))]
-        box_physics: None,
+        clock: gv_core::FixedClock::new(gv_runtime::DEFAULT_FIXED_DELTA, gv_runtime::DEFAULT_MAX_STEPS),
     };
     let mut app = app;
     app.saved_scene = Some(app.scene_document());
@@ -4328,8 +4038,7 @@ fn main() -> eframe::Result {
     while let Some(arg) = args.next() {
         if arg == "--project" {
             let result = args.next().ok_or_else(|| "Missing project folder".to_owned()).and_then(|path| {
-                let root = studio_project::open(std::path::Path::new(&path))?;
-                let scene = load_scene_at(&studio_project::scene_path(&root)).map_err(|error| error.to_string())?;
+                let (root, scene) = open_project_scene(std::path::Path::new(&path))?;
                 app.activate_project(root, scene)
             });
             if let Err(error) = result {
@@ -4387,8 +4096,7 @@ fn main() -> eframe::Result {
 }
 
 fn check_project_startup(path: &std::path::Path) -> Result<String, String> {
-    let root = studio_project::open(path)?;
-    let scene = load_scene_at(&studio_project::scene_path(&root)).map_err(|error| error.to_string())?;
+    let (root, scene) = open_project_scene(path)?;
     let mut app = initial_studio();
     app.activate_project(root.clone(), scene)?;
     let asset_issues = app.asset_index.export_asset_preflight(&app.objects);
@@ -4516,14 +4224,15 @@ mod tests {
             assert_eq!(studio.objects[1].material[..3], [0.2, 0.3, 0.4]);
             assert!(studio.objects[1].material[3] > 0.);
             assert!(studio.objects[1].position.y < authored[1].position.y);
-            studio.scripts.queue_space();
+            studio.runtime_session.as_mut().unwrap().queue_space();
             studio.advance_play(0.);
             assert_eq!(studio.objects[1].material[..3], [0.2, 0.3, 0.4]);
             studio.advance_play(3. / 128.);
             assert_eq!(studio.objects[1].material[..3], [0., 1., 0.]);
-            let vy = studio.box_physics.as_ref().unwrap().bodies()[1].velocity.y;
+            let vy = studio.runtime_session.as_ref().unwrap().physics().bodies()[1].velocity.y;
             assert!((5.0..6.0).contains(&vy), "impulse fired more or less than once");
-            studio.paused = true;
+            studio.set_play_paused(true);
+            assert!(studio.runtime_session.as_ref().unwrap().is_paused());
             let paused = studio.objects.clone();
             studio.advance_play(0.04);
             assert_eq!(studio.objects, paused);
@@ -4533,9 +4242,11 @@ mod tests {
             let stepped = studio.objects.clone();
             studio.advance_play(0.04);
             assert_eq!(studio.objects, stepped);
+            studio.set_play_paused(false);
+            assert!(!studio.runtime_session.as_ref().unwrap().is_paused());
             assert!(!studio.scene_is_dirty());
             studio.toggle_play();
-            assert!(!studio.playing && studio.snapshot.is_none() && studio.box_physics.is_none());
+            assert!(!studio.playing && studio.snapshot.is_none() && studio.runtime_session.is_none());
             assert_eq!(studio.objects, authored);
             assert_eq!(studio.selected, selected);
         }
@@ -4580,21 +4291,22 @@ mod tests {
 
         studio.toggle_play();
         assert!(studio.playing);
-        studio.scripts.set_breakpoint(1, 1, true);
+        studio.runtime_session.as_mut().unwrap().set_breakpoint(1, 1, true);
         studio.advance_play(1. / 128.);
-        assert_eq!(studio.scripts.paused_at(), Some((1, 1)));
+        assert_eq!(studio.runtime_session.as_ref().unwrap().paused_at(), Some((1, 1)));
+        assert!(studio.runtime_session.as_ref().unwrap().is_paused());
         assert_eq!(studio.objects[1].position.y, initial_y);
         assert_eq!(studio.objects[1].material[3], DEFAULT_MATERIAL[3]);
 
-        studio.scripts.step_one_node();
+        studio.runtime_session.as_mut().unwrap().step_one_node();
         studio.advance_play(0.);
-        assert_eq!(studio.scripts.paused_at(), Some((1, 2)));
-        assert_eq!(studio.scripts.node_hits(1, 1), Some(1));
+        assert_eq!(studio.runtime_session.as_ref().unwrap().paused_at(), Some((1, 2)));
+        assert_eq!(studio.runtime_session.as_ref().unwrap().node_hits(1, 1), Some(1));
         assert_eq!(studio.objects[1].position.y, initial_y);
         assert_eq!(studio.objects[1].material[3], DEFAULT_MATERIAL[3]);
 
-        studio.scripts.continue_from_breakpoint();
-        studio.paused = false;
+        studio.runtime_session.as_mut().unwrap().continue_from_breakpoint();
+        studio.set_play_paused(false);
         studio.advance_play(1. / 128.);
         assert_eq!(studio.objects[1].material[3], 0.75);
         assert!(studio.objects[1].position.y < initial_y);
@@ -4706,6 +4418,27 @@ mod tests {
     }
 
     #[test]
+    fn editor_world_transforms_match_shared_runtime_scene_composition() {
+        let mut objects = starter_scene_objects();
+        objects[0].position = Vec3::new(3., -2., 1.);
+        objects[0].size = Vec3::new(2., 3., 0.5);
+        objects[0].rotation = Quat::from_rotation_y(0.4);
+        objects[1].parent = Some(objects[0].id);
+        objects[1].position = Vec3::new(-1., 4., 2.);
+        objects[1].size = Vec3::new(0.5, 2., 1.5);
+        objects[1].rotation = Quat::from_rotation_x(-0.2);
+
+        let editor = world_transforms(&objects).unwrap();
+        let shared = gv_core::scene::scene_world_transforms(&objects).unwrap();
+        assert_eq!(editor.len(), shared.len());
+        for (editor, shared) in editor.into_iter().zip(shared) {
+            assert!(editor.position.abs_diff_eq(shared.position, 0.00001));
+            assert!(editor.rotation.abs_diff_eq(shared.rotation, 0.00001));
+            assert!(editor.scale.abs_diff_eq(shared.scale, 0.00001));
+        }
+    }
+
+    #[test]
     fn project_recovery_restores_unsaved_work_and_keeps_checkpoint_until_save() {
         let root = std::env::temp_dir().join(format!("gv-studio-recovery-{}", uuid::Uuid::new_v4()));
         let mut studio = initial_studio();
@@ -4812,11 +4545,14 @@ mod tests {
         let mut studio = initial_studio();
         let mut first = object(Vec3::ZERO, None);
         first.mesh = Some("old-name.obj".into());
+        first.dynamic_body = false;
         let mut second = object(Vec3::X, None);
         second.mesh = Some("old-name.obj".into());
+        second.dynamic_body = false;
         studio.objects = vec![first, second];
         studio.saved_scene = Some(studio.scene_document());
         let saved_text = encode_scene_document(&studio.objects, studio.sun, studio.point, studio.spot);
+        assert!(gv_core::scene::decode_document(&saved_text).is_ok(), "{saved_text}");
         studio_project::create(&project, &saved_text).unwrap();
         studio.project = Some(project.clone());
         studio.bind_project_asset_libraries(project);
@@ -5097,7 +4833,7 @@ mod tests {
             shadow_bias: 0.001,
             shadow_radius: 2,
             exposure_ev: 1.5,
-            tone_mapper: ToneMapper::Reinhard,
+            tone_mapper: SceneToneMapper::Reinhard,
         };
         let point = PointSettings { enabled: true, position: Vec3::new(1., 2., -3.), ..PointSettings::default() };
         let spot = SpotSettings { enabled: true, azimuth: 45., elevation: -30., ..SpotSettings::default() };

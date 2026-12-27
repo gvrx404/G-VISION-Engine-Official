@@ -1,0 +1,458 @@
+//! Fixed-step project simulation shared by runtime hosts.
+use glam::{Quat, Vec3};
+use gv_core::{
+    scene::{apply_scene_world_poses, validate_hierarchy, SceneObject},
+    visual_script::playback::{Playback, TickResult},
+    FixedClock, FrameTime,
+};
+use gv_physics::box_world::BoxWorld;
+use std::time::Duration;
+use uuid::Uuid;
+
+/// Default simulation rate shared by Studio Play and the standalone Player (128 Hz).
+pub const DEFAULT_FIXED_DELTA: Duration = Duration::from_nanos(7_812_500);
+/// Maximum fixed ticks consumed by one rendered frame before excess time is dropped.
+pub const DEFAULT_MAX_STEPS: u32 = 8;
+
+/// Script playback and a selected physics world advanced from the same bounded fixed clock.
+pub struct PlaySession {
+    scripts: Playback,
+    physics: BoxWorld,
+    clock: FixedClock,
+    object_ids: Vec<Uuid>,
+    contacts: Vec<(usize, usize)>,
+    ticks: u64,
+    paused: bool,
+}
+
+impl PlaySession {
+    pub fn new(
+        objects: &[SceneObject],
+        physics: BoxWorld,
+        fixed_delta: Duration,
+        max_steps: u32,
+    ) -> Result<Self, String> {
+        if !validate_hierarchy(objects) {
+            return Err("Cannot start simulation with an invalid scene hierarchy".into());
+        }
+        if let Some(object) = objects
+            .iter()
+            .find(|object| object.script.uses_impulse() && (!object.dynamic_body || object.mesh.is_some()))
+        {
+            return Err(format!(
+                "{} · Apply impulse needs a dynamic primitive in the default physics backend.",
+                object.name
+            ));
+        }
+        if physics.bodies().len() != objects.len() {
+            return Err("Physics body count does not match the scene".into());
+        }
+        let scripts = Playback::prepare(objects)?;
+        let clock = FixedClock::try_new(fixed_delta, max_steps).map_err(|error| error.to_string())?;
+        let object_ids = objects.iter().map(|object| object.id).collect();
+        Ok(Self { scripts, physics, clock, object_ids, contacts: Vec::new(), ticks: 0, paused: false })
+    }
+
+    pub fn physics(&self) -> &BoxWorld {
+        &self.physics
+    }
+
+    pub fn queue_space(&mut self) {
+        self.scripts.queue_space();
+    }
+
+    pub fn pause(&mut self) {
+        self.paused = true;
+    }
+
+    pub fn resume(&mut self) {
+        self.paused = false;
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    pub fn set_breakpoint(&mut self, object: usize, node: usize, enabled: bool) {
+        self.scripts.set_breakpoint(object, node, enabled);
+    }
+
+    pub fn has_breakpoint(&self, object: usize, node: usize) -> bool {
+        self.scripts.has_breakpoint(object, node)
+    }
+
+    pub fn paused_at(&self) -> Option<(usize, usize)> {
+        self.scripts.paused_at()
+    }
+
+    pub fn continue_from_breakpoint(&mut self) {
+        self.scripts.continue_from_breakpoint();
+    }
+
+    pub fn step_one_node(&mut self) {
+        self.scripts.step_one_node();
+    }
+
+    pub fn take_node_step_request(&mut self) -> bool {
+        self.scripts.take_node_step_request()
+    }
+
+    pub fn node_hits(&self, object: usize, node: usize) -> Option<u64> {
+        self.scripts.node_hits(object, node)
+    }
+
+    pub fn variables(&self, object: usize) -> Option<&[gv_core::visual_script::graph::Value]> {
+        self.scripts.variables(object)
+    }
+
+    pub fn branch_result(&self, object: usize, node: usize) -> Option<bool> {
+        self.scripts.branch_result(object, node)
+    }
+
+    pub fn ticks(&self) -> u64 {
+        self.ticks
+    }
+
+    /// Advance scripts and physics together; excess suspended-frame time is bounded by the clock.
+    pub fn advance(&mut self, objects: &mut [SceneObject], frame_delta: Duration) -> Result<FrameTime, String> {
+        let mut timing = self.clock.advance(if self.paused { Duration::ZERO } else { frame_delta });
+        timing.frame_delta = frame_delta;
+        for _ in 0..timing.fixed_steps {
+            match self.tick_fixed(objects, timing.fixed_delta) {
+                TickResult::Complete => {}
+                TickResult::PausedAt { .. } => {
+                    return Err("Runtime playback unexpectedly paused at a debug breakpoint".into())
+                }
+                TickResult::Failed => return Err("Runtime script evaluation failed".into()),
+            }
+        }
+        timing.simulation_tick = self.ticks;
+        Ok(timing)
+    }
+
+    /// Advance exactly one fixed step while paused, preserving the fractional remainder.
+    pub fn step_fixed(&mut self, objects: &mut [SceneObject]) -> TickResult {
+        if !self.paused {
+            return TickResult::Failed;
+        }
+        let timing = self.clock.advance(self.clock.state().fixed_delta);
+        if timing.fixed_steps != 1 {
+            return TickResult::Failed;
+        }
+        self.tick_fixed(objects, timing.fixed_delta)
+    }
+
+    /// Advance one fixed simulation tick, preserving an in-progress script tick at a breakpoint.
+    pub fn tick_fixed(&mut self, objects: &mut [SceneObject], fixed_delta: Duration) -> TickResult {
+        if self.physics.bodies().len() != objects.len()
+            || self.object_ids.iter().zip(objects.iter()).any(|(expected, object)| *expected != object.id)
+        {
+            return TickResult::Failed;
+        }
+        let result =
+            self.scripts.tick_debug(objects, fixed_delta, |index, impulse| self.physics.apply_impulse(index, impulse));
+        if result != TickResult::Complete {
+            return result;
+        }
+        if !self.physics.step(fixed_delta.as_secs_f32())
+            || !self.physics.contact_pairs(&mut self.contacts)
+            || !self.scripts.queue_contacts(&self.contacts)
+        {
+            return TickResult::Failed;
+        }
+        let positions = self.physics.bodies().iter().map(|body| body.position).collect::<Vec<_>>();
+        let Some(transforms) = gv_core::scene::scene_world_transforms(objects) else { return TickResult::Failed };
+        let rotations = transforms.into_iter().map(|transform| transform.rotation).collect::<Vec<Quat>>();
+        if !apply_scene_world_poses(objects, &positions, &rotations) {
+            return TickResult::Failed;
+        }
+        self.ticks = self.ticks.saturating_add(1);
+        TickResult::Complete
+    }
+}
+
+/// Construct the built-in box physics backend for scene transforms.
+/// `mesh_half_extents` supplies local half extents for mesh objects; absent values use scene scale.
+pub fn box_world_for_scene(objects: &[SceneObject], mesh_half_extents: &[Option<Vec3>]) -> Option<BoxWorld> {
+    if mesh_half_extents.len() != objects.len() {
+        return None;
+    }
+    let transforms = gv_core::scene::scene_world_transforms(objects)?;
+    let mut bodies = Vec::new();
+    bodies.try_reserve_exact(objects.len()).ok()?;
+    for ((object, transform), mesh_half) in objects.iter().zip(transforms).zip(mesh_half_extents) {
+        let local_half = mesh_half.unwrap_or(object.size * 0.5);
+        if !local_half.is_finite() || local_half.min_element() <= 0. {
+            return None;
+        }
+        let half = if mesh_half.is_some() {
+            let rotated_x = (transform.rotation * Vec3::X).abs() * local_half.x * transform.scale.x;
+            let rotated_y = (transform.rotation * Vec3::Y).abs() * local_half.y * transform.scale.y;
+            let rotated_z = (transform.rotation * Vec3::Z).abs() * local_half.z * transform.scale.z;
+            rotated_x + rotated_y + rotated_z
+        } else {
+            transform.scale * 0.5
+        };
+        bodies.push(gv_physics::box_world::BoxBody {
+            position: transform.position,
+            velocity: Vec3::ZERO,
+            half,
+            inverse_mass: f32::from(object.dynamic_body && object.mesh.is_none()),
+        });
+    }
+    let floor = (!objects.iter().any(SceneObject::is_terrain)).then_some(0.);
+    BoxWorld::new(bodies, floor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Quat;
+    use gv_core::scene::{PlayCamera, SceneProgram};
+    use gv_core::visual_script::{Action, Event, Link, Script};
+    use uuid::Uuid;
+
+    fn object(name: &str, position: Vec3) -> SceneObject {
+        SceneObject {
+            id: Uuid::new_v4(),
+            parent: None,
+            name: name.into(),
+            position,
+            size: Vec3::ONE,
+            rotation: Quat::IDENTITY,
+            mesh: None,
+            material: [0.5, 0.5, 0.5, 0.],
+            pbr_override: None,
+            dynamic_body: false,
+            script: SceneProgram::default(),
+            camera: Some(PlayCamera { yaw: 0., pitch: 0., distance: 5., fov: 60. }),
+        }
+    }
+
+    #[test]
+    fn fixed_session_runs_start_impulse_and_synchronizes_body_pose() {
+        let mut body = object("body", Vec3::ZERO);
+        body.dynamic_body = true;
+        body.script = SceneProgram::Links(
+            Script::compile(&[Link {
+                event: Event::Start,
+                condition: Default::default(),
+                action: Action::Impulse([0., 5., 0.]),
+            }])
+            .unwrap(),
+        );
+        let physics = box_world_for_scene(std::slice::from_ref(&body), &[None]).unwrap();
+        let mut objects = vec![body];
+        let mut session = PlaySession::new(&objects, physics, Duration::from_millis(10), 4).unwrap();
+        let frame = session.advance(&mut objects, Duration::from_millis(10)).unwrap();
+        assert_eq!(frame.fixed_steps, 1);
+        assert_eq!(frame.simulation_tick, 1);
+        assert!(session.physics().bodies()[0].velocity.y > 4.8);
+        assert!(objects[0].position.y > 0.04);
+    }
+
+    #[test]
+    fn fixed_clock_caps_catch_up_and_rejects_body_mismatch() {
+        let body = object("static", Vec3::ZERO);
+        let physics = box_world_for_scene(std::slice::from_ref(&body), &[None]).unwrap();
+        let mut objects = vec![body.clone()];
+        let mut session = PlaySession::new(&objects, physics, Duration::from_millis(10), 2).unwrap();
+        let frame = session.advance(&mut objects, Duration::from_millis(55)).unwrap();
+        assert_eq!(frame.fixed_steps, 2);
+        assert_eq!(frame.dropped_time, Duration::from_millis(30));
+        assert!(
+            PlaySession::new(&[body], BoxWorld::new(Vec::new(), None).unwrap(), Duration::from_millis(10), 2).is_err()
+        );
+    }
+
+    #[test]
+    fn single_fixed_step_preserves_clock_fraction_for_resume() {
+        let mut body = object("stepped", Vec3::ZERO);
+        body.script = SceneProgram::Links(
+            Script::compile(&[Link {
+                event: Event::SpacePressed,
+                condition: Default::default(),
+                action: Action::Emission(0.4),
+            }])
+            .unwrap(),
+        );
+        let physics = box_world_for_scene(std::slice::from_ref(&body), &[None]).unwrap();
+        let mut objects = vec![body];
+        let mut session = PlaySession::new(&objects, physics, Duration::from_millis(10), 4).unwrap();
+        assert_eq!(session.step_fixed(&mut objects), TickResult::Failed, "a single step requires paused state");
+        assert_eq!(session.ticks(), 0, "a rejected step must not advance the fixed clock");
+        session.advance(&mut objects, Duration::from_millis(4)).unwrap();
+        assert_eq!(session.ticks(), 0);
+
+        session.pause();
+        let paused_frame = session.advance(&mut objects, Duration::from_secs(1)).unwrap();
+        assert_eq!(paused_frame.frame_delta, Duration::from_secs(1));
+        assert_eq!(paused_frame.fixed_steps, 0);
+        assert_eq!(session.ticks(), 0);
+        session.queue_space();
+        assert_eq!(objects[0].material[3], 0.);
+        assert_eq!(session.step_fixed(&mut objects), TickResult::Complete);
+        assert_eq!(session.ticks(), 1);
+        assert_eq!(objects[0].material[3], 0.4, "queued Space should be delivered on the paused step");
+        assert!(session.is_paused(), "single-step must keep the session paused");
+        session.resume();
+        session.advance(&mut objects, Duration::from_millis(6)).unwrap();
+        assert_eq!(session.ticks(), 2);
+    }
+
+    #[test]
+    fn space_input_is_consumed_by_the_next_fixed_tick() {
+        let mut body = object("space", Vec3::ZERO);
+        body.script = SceneProgram::Links(
+            Script::compile(&[Link {
+                event: Event::SpacePressed,
+                condition: Default::default(),
+                action: Action::Emission(0.7),
+            }])
+            .unwrap(),
+        );
+        let physics = box_world_for_scene(std::slice::from_ref(&body), &[None]).unwrap();
+        let mut objects = vec![body];
+        let mut session = PlaySession::new(&objects, physics, Duration::from_millis(10), 4).unwrap();
+        session.advance(&mut objects, Duration::from_millis(10)).unwrap();
+        session.queue_space();
+        session.advance(&mut objects, Duration::from_millis(10)).unwrap();
+        assert_eq!(objects[0].material[3], 0.7);
+    }
+
+    #[test]
+    fn replaced_scene_identity_fails_before_physics_advances() {
+        let body = object("original", Vec3::ZERO);
+        let physics = box_world_for_scene(std::slice::from_ref(&body), &[None]).unwrap();
+        let mut session = PlaySession::new(std::slice::from_ref(&body), physics, Duration::from_millis(10), 4).unwrap();
+        let mut replacement = object("replacement", Vec3::ZERO);
+        replacement.dynamic_body = true;
+        assert_eq!(
+            session.tick_fixed(std::slice::from_mut(&mut replacement), Duration::from_millis(10)),
+            TickResult::Failed
+        );
+        assert_eq!(session.physics().bodies()[0].position, Vec3::ZERO);
+    }
+
+    #[test]
+    fn invalid_impulse_targets_are_rejected_before_play_starts() {
+        let mut body = object("static wall", Vec3::ZERO);
+        body.script = SceneProgram::Links(
+            Script::compile(&[Link {
+                event: Event::Start,
+                condition: Default::default(),
+                action: Action::Impulse([0., 1., 0.]),
+            }])
+            .unwrap(),
+        );
+        let world = box_world_for_scene(std::slice::from_ref(&body), &[None]).unwrap();
+        let error = match PlaySession::new(&[body], world, Duration::from_millis(10), 2) {
+            Ok(_) => panic!("invalid impulse target unexpectedly started"),
+            Err(error) => error,
+        };
+        assert!(error.contains("dynamic primitive"));
+    }
+
+    #[test]
+    fn identical_fixed_step_sessions_replay_to_identical_scene_and_physics_state() {
+        let mut body = object("replay body", Vec3::new(0., 2., 0.));
+        body.dynamic_body = true;
+        body.script = SceneProgram::Links(
+            Script::compile(&[
+                Link { event: Event::Start, condition: Default::default(), action: Action::Impulse([1.25, 4., -0.5]) },
+                Link {
+                    event: Event::SpacePressed,
+                    condition: Default::default(),
+                    action: Action::Impulse([-0.5, 1., 0.75]),
+                },
+            ])
+            .unwrap(),
+        );
+        let mut left_objects = vec![body.clone()];
+        let mut right_objects = vec![body];
+        let make_session = |objects: &[SceneObject]| {
+            let world = box_world_for_scene(objects, &[None]).unwrap();
+            PlaySession::new(objects, world, Duration::from_millis(10), 4).unwrap()
+        };
+        let mut left = make_session(&left_objects);
+        let mut right = make_session(&right_objects);
+
+        for step in 0..128 {
+            if step == 37 {
+                left.queue_space();
+                right.queue_space();
+            }
+            assert_eq!(left.tick_fixed(&mut left_objects, Duration::from_millis(10)), TickResult::Complete);
+            assert_eq!(right.tick_fixed(&mut right_objects, Duration::from_millis(10)), TickResult::Complete);
+        }
+        assert_eq!(left_objects, right_objects);
+        assert_eq!(left.physics().snapshot().bodies.len(), right.physics().snapshot().bodies.len());
+        for (left_body, right_body) in left.physics().bodies().iter().zip(right.physics().bodies()) {
+            assert_eq!(left_body.position, right_body.position);
+            assert_eq!(left_body.velocity, right_body.velocity);
+        }
+    }
+
+    #[test]
+    fn breakpoint_node_step_preserves_script_tick_before_physics_and_completes_on_resume() {
+        use gv_core::visual_script::graph::{Comparison, Input, Node, Op, Value};
+
+        let mut body = object("debugged", Vec3::ZERO);
+        body.script = SceneProgram::Graph(
+            gv_core::visual_script::graph::Graph::compile(
+                &[Value::Bool(false)],
+                &[
+                    Node {
+                        event: Event::Start,
+                        op: Op::Set { slot: 0, value: Input::Literal(Value::Bool(true)), next: Some(1) },
+                    },
+                    Node {
+                        event: Event::Start,
+                        op: Op::Branch {
+                            left: Input::Variable(0),
+                            compare: Comparison::Equal,
+                            right: Input::Literal(Value::Bool(true)),
+                            yes: Some(2),
+                            no: Some(3),
+                        },
+                    },
+                    Node {
+                        event: Event::Start,
+                        op: Op::Act { condition: Default::default(), action: Action::Emission(0.75), next: None },
+                    },
+                    Node {
+                        event: Event::Start,
+                        op: Op::Act { condition: Default::default(), action: Action::Emission(0.25), next: None },
+                    },
+                ],
+            )
+            .unwrap(),
+        );
+        let world = box_world_for_scene(std::slice::from_ref(&body), &[None]).unwrap();
+        let mut objects = vec![body];
+        let mut session = PlaySession::new(&objects, world, Duration::from_millis(10), 4).unwrap();
+        session.set_breakpoint(0, 1, true);
+        assert!(session.has_breakpoint(0, 1));
+
+        assert_eq!(
+            session.tick_fixed(&mut objects, Duration::from_millis(10)),
+            TickResult::PausedAt { object: 0, node: 1 }
+        );
+        assert_eq!(session.paused_at(), Some((0, 1)));
+        assert_eq!(session.physics().bodies()[0].position, Vec3::ZERO);
+        session.step_one_node();
+        assert!(session.take_node_step_request());
+        assert!(!session.take_node_step_request());
+        assert_eq!(
+            session.tick_fixed(&mut objects, Duration::from_millis(10)),
+            TickResult::PausedAt { object: 0, node: 2 }
+        );
+        assert_eq!(session.node_hits(0, 1), Some(1));
+
+        session.continue_from_breakpoint();
+        assert_eq!(session.paused_at(), None);
+        assert_eq!(session.tick_fixed(&mut objects, Duration::from_millis(10)), TickResult::Complete);
+        assert_eq!(objects[0].material[3], 0.75);
+        assert_eq!(session.node_hits(0, 2), Some(1));
+    }
+}

@@ -15,6 +15,7 @@ pub mod gltf_settings;
 pub mod gltf_skeleton;
 pub mod mesh;
 pub mod mesh_asset;
+pub mod mesh_loader;
 pub mod pack;
 pub mod registry;
 pub mod stream_pack;

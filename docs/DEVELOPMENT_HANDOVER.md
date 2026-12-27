@@ -1,42 +1,69 @@
 # Development handover
 
-Checkpoint: 2026-12-26 20:18 UTC
+Checkpoint: 2026-12-27 03:24 UTC
 
-## Active release milestone
+## Active milestone
 
-Phase 5, shared runtime. Studio has shared scene object, camera, and script-program data in `gv-core`; the bounded GVSC object-record codec is shared too. Studio still owns outer scene/light document parsing, project persistence, hierarchy validation, and the Play session controller. There is no independent player or complete game export yet.
+Phase 5, shared runtime and Player integration. Default Studio Play and `gv-player` use `gv_runtime::PlaySession` for script execution, fixed-step box physics, input/contact events and pose synchronization. Player now has Play/Pause/Resume/Step/Stop controls. A deterministic, dependency-minimized same-host project-plus-player directory package is implemented and tested. This is progress toward an integrated build, not a release-ready engine. Studio native Jolt remains separate; interactive player window validation, full backend parity, clean-machine install validation and release qualification remain open.
 
 ## Repository state
 
-- `main` is at `0c0cefd7` (`Update engine progress panel [skip ci]`).
-- PR #5, missing project mesh repair, merged at `b273e609`.
-- PR #6, safe GVPJ1-to-GVPJ2 project descriptor migration, merged at `1a85c720`. One full macOS/Linux/Windows CI run passed; a duplicate macOS run was canceled.
-- PR #7, shared scene runtime data and object records, is open on `dev/shared-scene-runtime` at `76d9b83a` after syncing PR #6 and the latest main publication. Its refreshed hosted platform checks are running.
-- The original `Desktop/G-VISION` worktree remains untouched and has user changes/untracked scene and camera files. Continue in the isolated PR worktrees.
+- Worktree: `C:\Users\0PercentHS\Desktop\G-VISION-shared-runtime`, branch `dev/shared-runtime-next`. The original `Desktop\G-VISION` worktree remains untouched.
+- Existing remote and PR #8 remain unchanged: `https://github.com/gvrx404/G-VISION-Engine-Official.git`, https://github.com/gvrx404/G-VISION-Engine-Official/pull/8. Latest pushed commit `07aa778b` was authored as `gvrx404`; PR remains open and unmerged. The Player help/toolbar/strict-argument refinements listed below are local follow-up changes.
+- For `07aa778b`, all six Rust matrix jobs passed across the two CI runs (Ubuntu, Windows and macOS in each). The COWT hosted CPU check passed; its separate benchmark job was skipped by workflow conditions.
+- Keep the existing remote, identity and PR. Preserve the roughly hourly commit cadence; next commit/push checkpoint is about 04:24 UTC. Do not merge.
 
-## Verified locally on Windows
+## Completed in this local batch
 
-- `cargo fmt --all -- --check`
-- `cargo check --locked --workspace --all-targets`
-- `cargo test --locked --workspace --all-targets`: 1,113 passed, 80 ignored, 0 failed
-- `cargo clippy --locked --workspace --all-targets -- -D warnings`
-- Studio tests on the integrated PR #7 source: 94 passed, 2 GPU-only ignored
-- `cargo test --locked -p gv-editor --test project_reopen`: 3 passed
-- Progress Python suite: 9 passed
-- Renderer `world-partition`: 90 passed, 75 GPU-dependent ignored
-- Renderer `gameplay-lod`: 73 passed, 75 GPU-dependent ignored; feature clippy passed
-- Gameplay `streamed-collision`: 81 passed
-- Gameplay `async-streamed-collision`: 81 passed; feature clippy passed
+- Added shared `gv-project::validate_scene_assets`, which validates each unique referenced mesh using project-contained resolution and bounded shared mesh/terrain decoders, checks local glTF buffer/image sidecars, then returns stable aggregated issues. Player open, `--check-project`, and package startup use this check.
+- Extended the same preflight to identify missing and out-of-project glTF buffer/image sidecars before package publication. A regression test uses an external-buffer glTF with a missing local dependency.
+- Made shared OBJ/glTF/GLB/GVM loader extension matching case-insensitive and covered both decoder and file-loading paths, avoiding platform-dependent project mesh failures.
+- Added `gv-project::open_document_readonly` and switched Player validation/package paths to it, preventing inspection and packaging from migrating a source project descriptor. Regression coverage confirms a valid legacy descriptor and backup state remain untouched.
+- Added `gv-player --package <project-folder> <new-output-folder>`. It validates the project and render preparation, bounds source tree and selected runtime input sizes, rejects symlinks/special files and destinations inside the source project, stages a minimal runnable project plus current player executable, validates the staged project again, and publishes to a previously unused destination by same-parent directory rename.
+- Added sorted `PACKAGE.json` inventory generation to the staged package. Every shipped file records its relative path, byte count and SHA-256 digest. `gv-player --verify-package <package-folder>` validates schema, bounded inventory size, exact file set, sizes and digests; both modified and unlisted files are rejected. The copied player verifies its own package in the clean-process integration test.
+- Extended the package inventory with sorted runtime dependency paths (cooked GVM or pass-through GVM/GVC assets). Verification checks dependency paths against the inventory. An external-buffer glTF test confirms its sidecars feed cooking, source sidecars are omitted from the published folder, and the packaged executable opens the staged project with a cleared environment. Repeated builds of the same inputs produce identical inventory bytes. Package verification rejects a symlink as the root on Unix; that platform-specific test still needs hosted Linux/macOS execution.
+- Added Player version and architecture/OS to package metadata and reject a version or target mismatch during verification. Verification also requires sorted file records, reads inventory content under its hard cap and computes full SHA-256 without exceeding the package byte limit. Dependency enumeration is taken from the staged copy after revalidation to keep its manifest aligned with what will actually ship.
+- Added deterministic staged mesh cooking for referenced OBJ/glTF/GLB assets using the engine's existing GVM codec. Package rewrites and reopens only its copied startup scene; GVM and GVC references pass through. Legacy GVSC1/GVSC2 object IDs are stabilized from their content and order because legacy decode otherwise creates random IDs and prevented reproducible packages. The end-to-end textured glTF test confirms the cooked GVM retains its base-color texture, repeated output bytes are identical, and the source project scene stays untouched.
+- Runtime packages now include only the project descriptor, selected startup scene, referenced source meshes, and local glTF sidecars required during cooking. After cooking, the staged original OBJ/glTF files and glTF sidecars are omitted; only cooked GVM or passed-through GVM/GVC scene dependencies remain. An unreferenced source asset test confirms it is excluded, and the uppercase `.OBJ` integration case verifies the scene codec, project preflight and package cooker all accept supported extensions case-insensitively. The authoring project is not modified.
+- Added PlaySession-owned pause/resume state and Player Pause/Resume/Step controls. Paused advancement preserves clock fraction without simulation ticks; Step advances exactly one clock-aware fixed tick and keeps the session paused. Runtime tests cover a partial tick before pause, paused wall time, Space queued while paused, one step, and resume; Player regression tests cover paused freeze and repeated stepping. Studio now mirrors its Pause/Resume and breakpoint-paused state into the default PlaySession; the Studio suite asserts both explicit and breakpoint pauses reach the runtime.
+- Scoped Player camera control and Space interaction to the viewport, and blocked camera/Space shortcuts when egui owns keyboard focus. Added Studio-aligned middle-button pan, Shift fast flight, consistent orbit/zoom sensitivity and normalized diagonal movement. Pure input tests cover combined hover/focus gating, orbit/pan, diagonal flight, fast speed and pitch/zoom bounds. A compact toolbar tooltip and packaged RUN.txt share the same controls string. These tests validate input mapping; a real interactive window session is still required to verify OS focus, capture and pointer behavior.
+- `PlaySession::step_fixed` now rejects calls unless the session is paused. The regression test verifies a running-state rejection leaves tick count and clock advancement untouched; the paused one-tick path still consumes queued Space and preserves the clock fraction on resume.
+- Package tests cover success, existing-output preservation, invalid mesh rejection, nested-output rejection, strict CLI argument count, and a clean child process launching the copied executable against a copied legacy project containing valid OBJ geometry, with an empty inherited environment. The original legacy descriptor remains untouched.
+- Documented the package boundary and updated the roadmap evidence. Remaining release gaps include interactive Player validation, cross-machine qualification, signing and installer support.
+- The production tracker now records 13 complete, 8 partial and 15 planned checks (previously 13 complete, 5 partial and 18 planned); the three moved checks are runtime asset validation, initial packaging/cooking, and clean-process portability evidence. The latter two remain partial by design.
 
-GPU-dependent tests were not exercised because this environment has no GPU adapter. Hosted Linux/macOS/Windows jobs remain the platform verification source.
+## Verification
 
-## Next steps
+- `cargo fmt --all -- --check` passed after the Player control changes.
+- `cargo test --locked --workspace --all-targets --quiet` passed with PlaySession-owned pause state and Player Pause/Resume/Step. The workspace reports 74 ignored editor/GPU tests; Player has 10 passed and 1 GPU adapter test ignored, with 5 passing package/startup integration tests. `gv-runtime` has 8 passing tests. A later focused runtime test also verifies Space queued while paused is consumed by the paused single-step.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and `cargo build --locked --release -p gv-player --bin gv-player` passed after the Player controls and shared pause state. The focused runtime/player tests and clippy passed after adding the queued-Space assertion.
+- The preceding package batch passed workspace all-target tests, workspace clippy, progress publisher tests (9), release Player build and `git diff --check`. The progress page was regenerated after the package tracker update.
+- After the camera/focus changes, `cargo fmt --all -- --check` and `cargo test --locked --workspace --all-targets --quiet` passed. The workspace reported 74 ignored editor/GPU tests; Player had 12 passed and 1 adapter test ignored. After the additional camera bound and input policy tests, Player has 14 passed and 1 adapter test ignored; Player-target Clippy with `-D warnings` passed. Workspace Clippy passed, progress publisher tests passed (9), and release builds passed for Player and Studio. The progress page was regenerated and all publisher tests pass.
+- The paused-only step invariant passed `cargo test --locked -p gv-runtime`, Player unit tests (14 passed, 1 GPU adapter test ignored), package/runtime-target Clippy with `-D warnings`, formatting, progress publisher tests (9), and `git diff --check`.
+- Explicitly ran the ignored `player_host_renders_a_project_frame_through_the_shared_viewport` test with `--ignored`; it passed on this host's GPU adapter. This remains an offscreen viewport submission check, not a native interactive window test.
+- Re-ran `cargo test --locked --workspace --all-targets --quiet` and workspace Clippy after the paused-only step API change; both passed. The suite still reports 74 ignored editor/GPU cases (the Player viewport adapter test was run explicitly and passed separately). Formatting and `git diff --check` passed.
+- Corrected the broken execution-queue link in `ENGINE_INTEGRATION.md` and reordered its next sequence around executable Player parity work. The doc now records why native Jolt is blocked and why animation/audio cannot yet be attached to the current persisted scene schema.
+- A native Player window was launched against an isolated temporary project and the WGPU viewport rendered its cube. The 800x600 toolbar overflowed because it showed the full project path and controls inline. The toolbar now wraps, shows the project basename and keeps the full path on hover. The new layout has a focused naming regression test and compiled in debug/release, but its new visual layout has not yet been captured and inspected. The second smoke window was closed; its isolated temp fixture remains because the shell cleanup request was rejected.
+- Runtime package `RUN.txt` now includes the Player camera and interaction controls, and the packaging regression test checks both the commands and control guidance.
+- The correct package test was rerun after an initial exact-filter invocation selected zero tests. The focused packaging test passed; the full Player unit suite passed (14 passed, 1 GPU adapter test ignored), all 5 Player startup/package integration tests passed, the Player release build passed, and Player-target Clippy passed.
+- Studio and Player now consume the shared runtime defaults `DEFAULT_FIXED_DELTA` (128 Hz) and `DEFAULT_MAX_STEPS` (8) instead of separate literals, keeping the default fixed-step configuration aligned across hosts.
+- Shared runtime, Player and Studio suites passed after the default extraction (8 runtime tests, 14 Player tests plus 1 ignored GPU test, 90 Studio tests). Clippy passed for all three crates, and both release executables rebuilt successfully.
+- Updated the live integration evidence and regenerated the progress page for the shared 128 Hz/eight-step defaults; all 9 progress publisher tests passed.
+- Added Player `--help`/`-h` output listing project open/check, package and verify modes. Its regression test and a direct CLI invocation both pass. PR checks for `07aa778b` were still running at this checkpoint.
+- Replaced the wide Player toolbar control sentence with a compact tooltip, and made that tooltip and packaged `RUN.txt` use the same control string. Player suite passed (15 passed, 1 GPU adapter test ignored), Player Clippy and formatting passed.
+- Player project-open and project-check modes now require exactly one project-root argument. The CLI argument helper has regression cases for valid, missing, extra and wrong-mode arguments.
+- After CLI argument validation, Player tests passed (16 passed, 1 GPU adapter test ignored), all 5 startup/package integration tests passed, and Player Clippy, formatting and `git diff --check` passed.
+- Added responsive Player toolbar layout and a project-name helper regression test. Player unit tests pass (17 passed, 1 GPU adapter test ignored), all 6 startup/package integration tests pass, full workspace all-target tests pass, workspace Clippy passes, formatting and `git diff --check` pass, and the Player release build passes. The second native window launch succeeded, but the updated toolbar layout was not visually asserted.
+- Added subprocess regressions for missing or extra roots to both `--project` and `--check-project`, plus extra-argument rejection for `--verify-package`; malformed commands return status 2 before app startup or filesystem access with clear usage diagnostics. All 7 Player startup/package integration tests and all 17 Player unit tests pass after these additions; workspace Clippy and Player release build pass again.
+- Re-ran `cargo test --locked --workspace --all-targets --quiet` after the strict CLI subprocess tests: all runnable workspace tests pass; 74 Studio/GPU tests remain intentionally ignored by their existing annotations. The 17 Player unit tests and 7 Player startup/package tests pass in this run.
+- Native-feature Studio check remains blocked because the pinned Jolt and Recast checkouts are absent. Their build scripts now report the expected checkout path and source-directory override instead of an opaque invalid-directory panic. No source checkout, remote, credential or system setting was changed.
 
-1. Finish syncing PR #7 with merged descriptor migration and the latest main; preserve migration, mesh-repair, and shared-scene evidence together.
-2. Rerun the integrated workspace validation and refresh PR #7 CI; merge only after its current checks pass.
-3. Continue Phase 5 by extracting the outer scene document and persistence/runtime boundary from Studio into shared runtime-facing services; retain Studio hierarchy checks at the host boundary.
-4. Add an independent Windows player and compare its scene execution with Studio before claiming export readiness.
+## Ordered next work
 
-## Remaining release blockers
+1. Reopen the Player smoke fixture and inspect the updated 800x600 responsive toolbar; then exercise camera/Play controls in the real WGPU window and add clean-process parity tests against Studio. Current automated coverage is offscreen plus pure input mapping.
+2. Extend the project scene schema with persisted animation/audio bindings before wiring those systems into PlaySession; current SceneObject and Player rendering data cannot express skinned runtime actors or emitters.
+3. Integrate the native Jolt backend when the pinned source directories are available; native feature compilation is currently blocked by missing checkouts.
+4. Qualify the minimized package on a clean Windows machine; it is currently verified in child processes on the development host.
+5. At the next hourly checkpoint, review and commit the local work as `gvrx404`, push to PR #8, and inspect the resulting CI. Never merge.
 
-Outer scene document codec and session controller remain editor-owned; there is no independent player, deterministic complete export, or Studio-versus-player parity evidence. Native Jolt contact callbacks are also not integrated for script contacts.
+Meshes remain static in the player's current box-backend path. The engine is not release-qualified.

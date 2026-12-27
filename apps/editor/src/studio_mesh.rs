@@ -1,10 +1,10 @@
 use super::{Object, Transform};
 use glam::Vec3;
 use gv_assets::{
-    gltf_file::{read_gltf_file, read_mesh_source},
-    gltf_mesh::import_gltf,
-    mesh::{import_obj, AlphaMode, Mesh, MeshSection},
+    gltf_file::read_mesh_source,
+    mesh::{Mesh, MeshSection},
 };
+use gv_core::scene::SceneTransform;
 use gv_render_wgpu::MeshVertex;
 use std::collections::HashMap;
 use std::io::Read;
@@ -21,21 +21,19 @@ fn read_source(path: &std::path::Path) -> Result<Vec<u8>, String> {
 }
 
 fn read_asset_source(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    match path.extension().and_then(|e| e.to_str()) {
-        Some("gltf" | "glb") => read_gltf_file(path),
-        Some("gvm") => {
-            let mut bytes = Vec::new();
-            std::fs::File::open(path)
-                .map_err(|error| error.to_string())?
-                .take((256 * 1024 * 1024 + 1) as u64)
-                .read_to_end(&mut bytes)
-                .map_err(|error| error.to_string())?;
-            if bytes.len() > 256 * 1024 * 1024 {
-                return Err("Cooked mesh exceeds 256 MiB".into());
-            }
-            Ok(bytes)
+    if path.extension().and_then(|extension| extension.to_str()) == Some("gvc") {
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .map_err(|error| error.to_string())?
+            .take((256 * 1024 * 1024 + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|error| error.to_string())?;
+        if bytes.len() > 256 * 1024 * 1024 {
+            return Err("Terrain cell exceeds 256 MiB".into());
         }
-        _ => read_source(path),
+        Ok(bytes)
+    } else {
+        gv_assets::mesh_loader::read_mesh_file(path)
     }
 }
 
@@ -43,83 +41,10 @@ fn decode_mesh(name: &str, bytes: &[u8]) -> Result<Mesh, String> {
     let mesh = if name.ends_with(".gvc") {
         let cell = gv_editor::Cell::decode(bytes).ok_or("Invalid World Editor cell")?;
         cell.mesh().ok_or_else(|| "Terrain cell contains no visible surface or blocks".into())
-    } else if name.ends_with(".gvm") {
-        gv_assets::mesh_asset::decode(bytes)
-    } else if name.ends_with(".obj") {
-        import_obj(std::str::from_utf8(bytes).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
     } else {
-        import_gltf(bytes)
+        gv_assets::mesh_loader::decode_mesh(name, bytes)
     }?;
-    validate_mesh(&mesh)?;
     Ok(mesh)
-}
-
-fn validate_mesh(mesh: &Mesh) -> Result<(), String> {
-    if mesh.vertices.is_empty() || mesh.indices.is_empty() || !mesh.indices.len().is_multiple_of(3) {
-        return Err("Mesh must contain vertices and complete triangles".into());
-    }
-    if mesh.sections.len() > gv_assets::mesh::MAX_MESH_SECTIONS {
-        return Err("Mesh exceeds the material section limit".into());
-    }
-    if mesh.indices.iter().any(|&index| index as usize >= mesh.vertices.len()) {
-        return Err("Mesh index is outside the vertex array".into());
-    }
-    if !mesh.bounds_min.is_finite() || !mesh.bounds_max.is_finite() || mesh.bounds_min.cmpgt(mesh.bounds_max).any() {
-        return Err("Mesh bounds are non-finite or inverted".into());
-    }
-    for vertex in &mesh.vertices {
-        if !vertex.position.is_finite()
-            || !vertex.normal.is_finite()
-            || !vertex.uv.is_finite()
-            || !vertex.uv_mr.is_finite()
-            || !vertex.uv_emissive.is_finite()
-            || !vertex.uv_normal.is_finite()
-            || !vertex.uv_occlusion.is_finite()
-            || vertex.map_factors.iter().any(|value| !value.is_finite())
-            || !vertex.color.is_finite()
-            || vertex.alpha.iter().any(|value| !value.is_finite())
-            || !vertex.emissive.is_finite()
-            || vertex.pbr.iter().any(|value| !value.is_finite())
-        {
-            return Err("Mesh contains non-finite vertex data".into());
-        }
-        if vertex.position.cmplt(mesh.bounds_min).any() || vertex.position.cmpgt(mesh.bounds_max).any() {
-            return Err("Mesh bounds do not contain every vertex".into());
-        }
-    }
-    let mut section_end = 0;
-    for section in &mesh.sections {
-        if section.indices.start != section_end
-            || section.indices.end <= section.indices.start
-            || section.indices.end as usize > mesh.indices.len()
-            || !section.indices.start.is_multiple_of(3)
-            || !section.indices.end.is_multiple_of(3)
-        {
-            return Err("Mesh sections do not form contiguous triangle ranges".into());
-        }
-        for texture in [
-            &section.base_color,
-            &section.metallic_roughness,
-            &section.emissive,
-            &section.normal_map,
-            &section.ambient_occlusion,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let [width, height] = texture.size;
-            let expected_bytes =
-                u64::from(width).checked_mul(u64::from(height)).and_then(|pixels| pixels.checked_mul(4));
-            if width == 0 || height == 0 || expected_bytes.is_none_or(|bytes| bytes != texture.rgba.len() as u64) {
-                return Err("Mesh contains an invalid material texture".into());
-            }
-        }
-        section_end = section.indices.end;
-    }
-    if !mesh.sections.is_empty() && section_end as usize != mesh.indices.len() {
-        return Err("Mesh sections do not cover the index array".into());
-    }
-    Ok(())
 }
 
 fn trim_scene_scratch<T>(values: &mut Vec<T>, retained_floor: usize) {
@@ -615,82 +540,16 @@ impl MeshLibrary {
                 }
             }
             let mesh = &self.cache[name];
-            let new_sections = if mesh.sections.is_empty() {
-                usize::from(!self.sections.last().is_some_and(|section| {
-                    section.alpha_mode == AlphaMode::Opaque
-                        && section.base_color.is_none()
-                        && section.metallic_roughness.is_none()
-                        && section.emissive.is_none()
-                        && section.normal_map.is_none()
-                        && section.ambient_occlusion.is_none()
-                }))
-            } else {
-                mesh.sections.len()
-            };
-            if self.vertices.len() + mesh.vertices.len() > 2_000_000
-                || self.indices.len() + mesh.indices.len() > 6_000_000
-                || self.sections.len().saturating_add(new_sections) > gv_assets::mesh::MAX_MESH_SECTIONS
-            {
-                self.error = Some("Scene mesh batch exceeds GPU geometry or draw limits".into());
-                continue;
-            }
-            let offset = self.vertices.len() as u32;
-            let first_index = self.indices.len() as u32;
-            let [r, g, b, emission] = object.material;
-            let tint = Vec3::new(r, g, b);
-            for vertex in &mesh.vertices {
-                let position = transform.position + transform.rotation * (vertex.position * transform.scale);
-                let normal = (transform.rotation * (vertex.normal / transform.scale)).normalize_or_zero();
-                let [r, g, b] = (vertex.color * tint).to_array();
-                self.vertices.push(MeshVertex {
-                    position: position.to_array(),
-                    normal: normal.to_array(),
-                    material: [r, g, b, emission],
-                    uv: vertex.uv.to_array(),
-                    uv_mr: vertex.uv_mr.to_array(),
-                    uv_emissive: vertex.uv_emissive.to_array(),
-                    uv_normal: vertex.uv_normal.to_array(),
-                    uv_occlusion: vertex.uv_occlusion.to_array(),
-                    map_factors: vertex.map_factors,
-                    alpha: vertex.alpha,
-                    double_sided: u32::from(vertex.double_sided),
-                    emissive: vertex.emissive.to_array(),
-                    pbr: object.pbr_override.unwrap_or(vertex.pbr),
-                });
-            }
-            self.indices.extend(mesh.indices.iter().map(|&i| i + offset));
-            if mesh.sections.is_empty() {
-                let end = self.indices.len() as u32;
-                if let Some(last) = self.sections.last_mut().filter(|section| {
-                    section.alpha_mode == AlphaMode::Opaque
-                        && section.base_color.is_none()
-                        && section.metallic_roughness.is_none()
-                        && section.emissive.is_none()
-                        && section.normal_map.is_none()
-                        && section.ambient_occlusion.is_none()
-                }) {
-                    last.indices.end = end;
-                } else {
-                    self.sections.push(MeshSection {
-                        indices: first_index..end,
-                        alpha_mode: AlphaMode::Opaque,
-                        base_color: None,
-                        metallic_roughness: None,
-                        emissive: None,
-                        normal_map: None,
-                        ambient_occlusion: None,
-                    });
-                }
-            } else {
-                self.sections.extend(mesh.sections.iter().map(|section| MeshSection {
-                    indices: first_index + section.indices.start..first_index + section.indices.end,
-                    alpha_mode: section.alpha_mode,
-                    base_color: section.base_color.clone(),
-                    metallic_roughness: section.metallic_roughness.clone(),
-                    emissive: section.emissive.clone(),
-                    normal_map: section.normal_map.clone(),
-                    ambient_occlusion: section.ambient_occlusion.clone(),
-                }));
+            if let Err(error) = gv_viewport::append_mesh_instance(
+                mesh,
+                SceneTransform { position: transform.position, rotation: transform.rotation, scale: transform.scale },
+                object.material,
+                object.pbr_override,
+                &mut self.vertices,
+                &mut self.indices,
+                &mut self.sections,
+            ) {
+                self.error = Some(format!("{name}: {error}"));
             }
         }
         self.trim_scene_scratch();
@@ -715,12 +574,17 @@ impl MeshLibrary {
             rotation: transform.rotation,
         })
     }
+
+    pub fn local_half_extents(&self, name: &str) -> Option<Vec3> {
+        let mesh = self.cache.get(name)?;
+        Some((mesh.bounds_max - mesh.bounds_min).max(Vec3::splat(0.0001)) * 0.5)
+    }
 }
 
 #[test]
 fn object_pbr_override_reaches_gpu_mesh_and_can_be_cleared() {
     let mut library = MeshLibrary::default();
-    let mesh = import_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+    let mesh = gv_assets::mesh::import_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
     library.cache.insert("test.obj".into(), mesh);
     let mut object = Object {
         id: uuid::Uuid::new_v4(),
@@ -766,7 +630,9 @@ fn object_pbr_override_reaches_gpu_mesh_and_can_be_cleared() {
 #[test]
 fn imported_mesh_bounds_follow_geometry_and_object_scale() {
     let mut library = MeshLibrary::default();
-    library.cache.insert("bounds.obj".into(), import_obj("v -2 -1 0\nv 2 -1 0\nv 0 3 2\nf 1 2 3\n").unwrap());
+    library
+        .cache
+        .insert("bounds.obj".into(), gv_assets::mesh::import_obj("v -2 -1 0\nv 2 -1 0\nv 0 3 2\nf 1 2 3\n").unwrap());
     let object = Object {
         id: uuid::Uuid::new_v4(),
         parent: None,
@@ -1171,26 +1037,31 @@ impl AssetIndex {
             objects.iter().filter_map(|object| object.mesh.as_deref()).collect::<std::collections::BTreeSet<_>>();
         for name in referenced {
             let Some(entry) = available.get(name) else { continue };
-            let path = match entry.path.canonicalize() {
-                Ok(path) => path,
-                Err(error) => {
-                    issues.insert(format!("{name} → {error}"));
-                    continue;
-                }
-            };
-            if let Some(project) = &self.project_root {
-                let root = match project.canonicalize() {
-                    Ok(root) => root,
-                    Err(error) => {
-                        issues.insert(format!("{name} → project root: {error}"));
-                        continue;
-                    }
-                };
-                if !path.starts_with(root) {
+            let path = if let Some(project) = &self.project_root {
+                let Ok(relative) = entry.path.strip_prefix(project) else {
                     issues.insert(format!("{name} → asset resolves outside the project"));
                     continue;
+                };
+                match gv_project::resolve_asset(project, relative) {
+                    Ok(path) => path,
+                    Err(error) if error.contains("outside the project") => {
+                        issues.insert(format!("{name} → asset resolves outside the project"));
+                        continue;
+                    }
+                    Err(error) => {
+                        issues.insert(format!("{name} → {error}"));
+                        continue;
+                    }
                 }
-            }
+            } else {
+                match entry.path.canonicalize() {
+                    Ok(path) => path,
+                    Err(error) => {
+                        issues.insert(format!("{name} → {error}"));
+                        continue;
+                    }
+                }
+            };
             let validation = read_asset_source(&path).and_then(|bytes| decode_mesh(&entry.name, &bytes).map(|_| ()));
             if let Err(error) = validation {
                 issues.insert(format!("{name} → {error}"));

@@ -471,7 +471,7 @@ fn draw_draft(ui: &mut Ui, draft: &mut Draft, allow_impulse: bool) {
     }
 }
 
-fn summary(ui: &mut Ui, graph: &Graph, mut runtime: Option<(&mut super::Playback, usize)>) {
+fn summary<P: super::RuntimePlayback>(ui: &mut Ui, graph: &Graph, mut runtime: Option<(&mut P, usize)>) {
     if let Some((play, _)) = runtime.as_mut() {
         let can_step = play.paused_at().is_some();
         if ui.add_enabled(can_step, egui::Button::new("Step node")).clicked() {
@@ -518,7 +518,11 @@ fn summary(ui: &mut Ui, graph: &Graph, mut runtime: Option<(&mut super::Playback
 }
 
 /// Return true when the graph UI owns the window instead of the legacy link list.
-pub(super) fn show(ui: &mut Ui, object: &mut Object, runtime: Option<(&mut super::Playback, usize)>) -> bool {
+pub(super) fn show<P: super::RuntimePlayback>(
+    ui: &mut Ui,
+    object: &mut Object,
+    runtime: Option<(&mut P, usize)>,
+) -> bool {
     let playing = runtime.is_some();
     let key = ui.scope_id().with(("graph-draft", object.id));
     if !playing {

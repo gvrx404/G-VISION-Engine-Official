@@ -1,0 +1,18 @@
+[package]
+name = "gv-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+glam.workspace = true
+gv-core = { path = "../gv-core" }
+gv-physics = { path = "../gv-physics" }
+uuid.workspace = true
+
+[[bench]]
+name = "play_session"
+harness = false
+
+[dev-dependencies]
