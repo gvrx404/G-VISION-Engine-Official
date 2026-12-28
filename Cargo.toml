@@ -2,7 +2,6 @@
 resolver = "2"
 members = [
     "crates/gv-core",
-    "crates/gv-runtime",
     "crates/gv-ecs",
     "crates/gv-jobs",
     "crates/gv-assets",
