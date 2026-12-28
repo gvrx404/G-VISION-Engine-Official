@@ -2265,7 +2265,12 @@ impl eframe::App for Studio {
                 Vec3::ZERO
             };
             if let Some(session) = &mut self.runtime_session {
-                session.set_character_input(wish_direction, run && keyboard_allowed, crouch && keyboard_allowed, jump);
+                session.set_character_input(
+                    wish_direction,
+                    run && keyboard_allowed,
+                    crouch && keyboard_allowed,
+                    jump && keyboard_allowed,
+                );
             }
         }
         self.advance_play(dt);

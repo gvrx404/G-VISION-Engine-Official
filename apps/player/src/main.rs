@@ -196,6 +196,7 @@ impl eframe::App for Player {
             } else {
                 Vec3::ZERO
             };
+            let jump = jump && keyboard_allowed;
             simulation.set_character_input(wish_direction, run && keyboard_allowed, crouch && keyboard_allowed, jump);
             if jump {
                 simulation.queue_space();

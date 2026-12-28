@@ -1,5 +1,8 @@
 //! Collision-aware ECS character movement using Jolt's local physics frame.
-use crate::{step_characters_with_resolver, MovementInput};
+use crate::{
+    character_controller::{step_characters_with_controller, CharacterController, CharacterControllerInput},
+    step_characters_with_resolver, MovementInput,
+};
 use gv_jolt::{
     character_motion::{CapsuleMotion, PlatformAnchor},
     Physics, RigidBody,
@@ -74,6 +77,44 @@ pub fn step_characters_jolt_with_supports(
     });
     supports.anchors.clear();
     valid
+}
+
+/// Step controller-driven ECS characters through walkable capsule sweeps.
+/// Controller data supplies the slope threshold and maximum step height.
+pub fn step_characters_jolt_with_controller(
+    world: &mut gv_ecs::World,
+    physics: &Physics,
+    motion: &CapsuleMotion,
+    controller: CharacterController,
+    dt: f32,
+    max_recovery: f32,
+    input: impl FnMut(gv_ecs::Entity) -> CharacterControllerInput,
+    mut body: impl FnMut(gv_ecs::Entity) -> Option<RigidBody>,
+) -> bool {
+    if !max_recovery.is_finite() || !(0.001..=10.0).contains(&max_recovery) {
+        return false;
+    }
+    let settings = controller.settings();
+    let mut motion = *motion;
+    motion.min_ground_normal_y = settings.minimum_ground_normal_y();
+    step_characters_with_controller(world, controller, dt, input, |entity, from, proposed| {
+        let ignored = body(entity);
+        let recovery = motion.recover_penetration(physics, from, max_recovery, ignored).ok()?;
+        if !recovery.resolved {
+            return None;
+        }
+        let delta = proposed - from;
+        let horizontal = Vec3::new(delta.x, 0.0, delta.z);
+        let stepped = if delta.y <= 0.0 {
+            motion.move_with_step(physics, recovery.position, horizontal, settings.step_height, ignored).ok()?
+        } else {
+            motion.move_and_slide(physics, recovery.position, horizontal, ignored).ok()?
+        };
+        let vertical = motion.move_and_slide(physics, stepped.position, Vec3::Y * delta.y, ignored).ok()?;
+        let grounded = delta.y <= 0.0
+            && motion.ground_probe(physics, vertical.position, motion.skin * 3.0, ignored).ok()?.is_some();
+        Some((vertical.position, grounded))
+    })
 }
 
 /// Step ECS motors using capsule sweeps and a ground probe. Motor positions
