@@ -5,6 +5,7 @@ use gv_core::{
     visual_script::playback::{Playback, TickResult},
     FixedClock, FrameTime,
 };
+use gv_gameplay::character_controller::{CharacterController, CharacterControllerInput};
 use gv_physics::box_world::BoxWorld;
 use std::time::Duration;
 use uuid::Uuid;
@@ -16,6 +17,9 @@ pub struct PlaySession {
     clock: FixedClock,
     object_ids: Vec<Uuid>,
     contacts: Vec<(usize, usize)>,
+    controller: CharacterController,
+    controlled_body: Option<usize>,
+    controller_input: CharacterControllerInput,
     ticks: u64,
 }
 
@@ -44,7 +48,24 @@ impl PlaySession {
         let scripts = Playback::prepare(objects)?;
         let clock = FixedClock::try_new(fixed_delta, max_steps).map_err(|error| error.to_string())?;
         let object_ids = objects.iter().map(|object| object.id).collect();
-        Ok(Self { scripts, physics, clock, object_ids, contacts: Vec::new(), ticks: 0 })
+        let controller = CharacterController::defaults()?;
+        let controlled_body = objects.iter().position(|object| object.dynamic_body && object.mesh.is_none());
+        Ok(Self {
+            scripts,
+            physics,
+            clock,
+            object_ids,
+            contacts: Vec::new(),
+            controller,
+            controlled_body,
+            controller_input: CharacterControllerInput {
+                wish_direction: Vec3::ZERO,
+                run: false,
+                crouch: false,
+                jump: false,
+            },
+            ticks: 0,
+        })
     }
 
     pub fn physics(&self) -> &BoxWorld {
@@ -53,6 +74,11 @@ impl PlaySession {
 
     pub fn queue_space(&mut self) {
         self.scripts.queue_space();
+    }
+
+    /// Set camera-relative character input for upcoming fixed ticks.
+    pub fn set_character_input(&mut self, wish_direction: Vec3, run: bool, crouch: bool, jump: bool) {
+        self.controller_input = CharacterControllerInput { wish_direction, run, crouch, jump };
     }
 
     pub fn set_breakpoint(&mut self, object: usize, node: usize, enabled: bool) {
@@ -122,6 +148,35 @@ impl PlaySession {
             self.scripts.tick_debug(objects, fixed_delta, |index, impulse| self.physics.apply_impulse(index, impulse));
         if result != TickResult::Complete {
             return result;
+        }
+        if let Some(index) = self.controlled_body {
+            let Some(body) = self.physics.bodies().get(index).copied() else { return TickResult::Failed };
+            let grounded = self.physics.floor.is_some_and(|floor| body.position.y - body.half.y <= floor + 0.03);
+            let motor = gv_gameplay::CharacterMotor {
+                position: body.position,
+                velocity: body.velocity,
+                speed: 0.0,
+                jump_speed: 0.0,
+                grounded,
+            };
+            let Some(proposed) =
+                self.controller.proposed_step(&motor, self.controller_input, fixed_delta.as_secs_f32())
+            else {
+                return TickResult::Failed;
+            };
+            let velocity = Vec3::new(proposed.velocity.x, body.velocity.y, proposed.velocity.z);
+            if !self.physics.set_velocity(index, velocity) {
+                return TickResult::Failed;
+            }
+            let should_jump = self.controller.movement(self.controller_input).is_some_and(|movement| movement.jump);
+            if should_jump
+                && grounded
+                && !self
+                    .physics
+                    .set_velocity(index, Vec3::new(velocity.x, self.controller.settings().jump_speed, velocity.z))
+            {
+                return TickResult::Failed;
+            }
         }
         if !self.physics.step(fixed_delta.as_secs_f32())
             || !self.physics.contact_pairs(&mut self.contacts)
@@ -218,6 +273,19 @@ mod tests {
         assert_eq!(frame.simulation_tick, 1);
         assert!(session.physics().bodies()[0].velocity.y > 4.8);
         assert!(objects[0].position.y > 0.04);
+    }
+
+    #[test]
+    fn character_controller_moves_first_dynamic_primitive_on_fixed_ticks() {
+        let mut player = object("player", Vec3::new(0.0, 0.5, 0.0));
+        player.dynamic_body = true;
+        let physics = box_world_for_scene(std::slice::from_ref(&player), &[None]).unwrap();
+        let mut objects = vec![player];
+        let mut session = PlaySession::new(&objects, physics, Duration::from_millis(10), 4).unwrap();
+        session.set_character_input(Vec3::X, true, false, false);
+        assert_eq!(session.tick_fixed(&mut objects, Duration::from_millis(10)), TickResult::Complete);
+        assert!((objects[0].position.x - 0.06).abs() < 1e-6);
+        assert_eq!(objects[0].position, session.physics().bodies()[0].position);
     }
 
     #[test]

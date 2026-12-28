@@ -9,6 +9,7 @@ rust-version.workspace = true
 glam.workspace = true
 gv-core = { path = "../gv-core" }
 gv-physics = { path = "../gv-physics" }
+gv-gameplay = { path = "../gv-gameplay" }
 uuid.workspace = true
 
 [[bench]]

@@ -2243,6 +2243,31 @@ impl eframe::App for Studio {
                 session.queue_space();
             }
         }
+        #[cfg(not(feature = "native"))]
+        if self.playing && !self.paused {
+            let (forward, backward, left, right, run, crouch, jump, keyboard_allowed) = ctx.input(|input| {
+                (
+                    input.key_down(Key::W),
+                    input.key_down(Key::S),
+                    input.key_down(Key::A),
+                    input.key_down(Key::D),
+                    input.modifiers.shift,
+                    input.key_down(Key::C),
+                    input.key_pressed(Key::Space),
+                    !ctx.egui_wants_keyboard_input(),
+                )
+            });
+            let pressed = |value| if value { 1.0 } else { 0.0 };
+            let wish_direction = if keyboard_allowed {
+                Vec3::new(pressed(right) - pressed(left), 0.0, pressed(backward) - pressed(forward))
+                    .clamp_length_max(1.0)
+            } else {
+                Vec3::ZERO
+            };
+            if let Some(session) = &mut self.runtime_session {
+                session.set_character_input(wish_direction, run && keyboard_allowed, crouch && keyboard_allowed, jump);
+            }
+        }
         self.advance_play(dt);
         if self.playing && !self.paused {
             ctx.request_repaint();

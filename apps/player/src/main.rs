@@ -158,7 +158,7 @@ impl eframe::App for Player {
             ui.separator();
             ui.label(format!("{} scene objects", self.scene.objects.len()));
             ui.separator();
-            ui.label("RMB orbit · wheel zoom · WASD move · Q/E vertical · Space interact");
+            ui.label("RMB orbit · wheel zoom · Play: WASD move · Shift run · C crouch · Space jump/interact");
             ui.separator();
             if self.simulation.is_some() {
                 if ui.button("Stop").clicked() {
@@ -175,9 +175,29 @@ impl eframe::App for Player {
         let now = std::time::Instant::now();
         let frame_delta = now.duration_since(self.last_frame).min(std::time::Duration::from_millis(250));
         self.last_frame = now;
-        self.update_camera(&ctx, frame_delta);
+        self.update_camera(&ctx, frame_delta, self.simulation.is_none());
         if let (Some(simulation), Some(objects)) = (&mut self.simulation, &mut self.simulation_objects) {
-            if ctx.input(|input| input.key_pressed(egui::Key::Space)) {
+            let (forward, backward, left, right, run, crouch, jump, keyboard_allowed) = ctx.input(|input| {
+                (
+                    input.key_down(egui::Key::W),
+                    input.key_down(egui::Key::S),
+                    input.key_down(egui::Key::A),
+                    input.key_down(egui::Key::D),
+                    input.modifiers.shift,
+                    input.key_down(egui::Key::C),
+                    input.key_pressed(egui::Key::Space),
+                    !ctx.egui_wants_keyboard_input(),
+                )
+            });
+            let pressed = |value| if value { 1.0 } else { 0.0 };
+            let (forward_axis, right_axis) = camera_planar_axes(self.camera.yaw);
+            let wish_direction = if keyboard_allowed {
+                forward_axis * (pressed(forward) - pressed(backward)) + right_axis * (pressed(right) - pressed(left))
+            } else {
+                Vec3::ZERO
+            };
+            simulation.set_character_input(wish_direction, run && keyboard_allowed, crouch && keyboard_allowed, jump);
+            if jump {
                 simulation.queue_space();
             }
             match simulation.advance(objects, frame_delta) {
@@ -229,7 +249,7 @@ impl eframe::App for Player {
 }
 
 impl Player {
-    fn update_camera(&mut self, ctx: &egui::Context, frame_delta: std::time::Duration) {
+    fn update_camera(&mut self, ctx: &egui::Context, frame_delta: std::time::Duration, allow_keyboard: bool) {
         let (orbit, zoom, forward, backward, left, right, down, up, keyboard_allowed) = ctx.input(|input| {
             let orbit = if input.pointer.button_down(egui::PointerButton::Secondary) {
                 input.pointer.delta()
@@ -245,7 +265,7 @@ impl Player {
                 input.key_down(egui::Key::D),
                 input.key_down(egui::Key::Q),
                 input.key_down(egui::Key::E),
-                !ctx.egui_wants_keyboard_input(),
+                allow_keyboard && !ctx.egui_wants_keyboard_input(),
             )
         });
         self.camera.yaw = (self.camera.yaw + orbit.x * 0.005 + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
