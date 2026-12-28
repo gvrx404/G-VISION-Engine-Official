@@ -13,6 +13,7 @@ struct Player {
     render_data: SceneRenderData,
     gpu_state: Option<egui_wgpu::RenderState>,
     viewport: Option<GpuViewport>,
+    scene_skin: Option<gv_viewport::SceneSkin>,
     viewport_error: Option<String>,
     simulation: Option<gv_runtime::PlaySession>,
     simulation_objects: Option<Vec<gv_core::scene::SceneObject>>,
@@ -48,6 +49,7 @@ impl Player {
             render_data,
             gpu_state,
             viewport: None,
+            scene_skin: None,
             viewport_error: None,
             simulation: None,
             simulation_objects: None,
@@ -69,14 +71,41 @@ impl Player {
         match GpuViewport::new(state) {
             Ok(mut viewport) => {
                 viewport.play_fov = Some(self.camera.fov);
-                if let Err(error) = viewport.upload_mesh(
-                    &self.render_data.mesh_vertices,
-                    &self.render_data.mesh_indices,
-                    &self.render_data.mesh_sections,
-                ) {
-                    self.viewport_error = Some(error);
-                } else {
-                    self.viewport = Some(viewport);
+                let skinned = std::mem::take(&mut self.render_data.skinned_primitives);
+                let result = match skinned.len() {
+                    0 => viewport
+                        .upload_mesh(
+                            &self.render_data.mesh_vertices,
+                            &self.render_data.mesh_indices,
+                            &self.render_data.mesh_sections,
+                        )
+                        .map(|()| None),
+                    1 => {
+                        let Some((object_index, transform, animated)) = skinned.into_iter().next() else {
+                            self.viewport_error = Some("Skinned project primitive is missing".into());
+                            return;
+                        };
+                        viewport
+                            .upload_project_skin(
+                                &self.render_data.mesh_vertices,
+                                &self.render_data.mesh_indices,
+                                &self.render_data.mesh_sections,
+                                object_index,
+                                animated,
+                            )
+                            .and_then(|skin| {
+                                viewport.update_project_skin(&skin, 0.0, transform)?;
+                                Ok(Some(skin))
+                            })
+                    }
+                    _ => Err("Play currently supports one skinned character primitive per scene".into()),
+                };
+                match result {
+                    Ok(scene_skin) => {
+                        self.scene_skin = scene_skin;
+                        self.viewport = Some(viewport);
+                    }
+                    Err(error) => self.viewport_error = Some(error),
                 }
             }
             Err(error) => self.viewport_error = Some(error),
@@ -244,13 +273,30 @@ impl eframe::App for Player {
         let view = Mat4::look_at_rh(eye, self.camera_target, Vec3::Y);
         let distance = self.camera.distance.max(0.1);
         let lights = self.lights();
-        let output = self.viewport.as_mut().expect("viewport initialized").render(
+        let transform = self.scene_skin.as_ref().and_then(|skin| {
+            let objects = self.simulation_objects.as_deref().unwrap_or(&self.scene.objects);
+            gv_core::scene::scene_world_transforms(objects)?.get(skin.object_index).copied()
+        });
+        if let (Some(scene_skin), Some(transform)) = (&self.scene_skin, transform) {
+            let seconds = self.simulation.as_ref().map_or(0.0, |session| session.ticks() as f32 * 0.0078125);
+            if let Err(error) = self
+                .viewport
+                .as_ref()
+                .expect("viewport initialized")
+                .update_project_skin(scene_skin, seconds, transform)
+            {
+                self.viewport_error = Some(error);
+                return;
+            }
+        }
+        let output = self.viewport.as_mut().expect("viewport initialized").render_with_skin(
             &ctx,
             &self.render_data.boxes,
             view,
             eye,
             [distance, aspect],
             lights,
+            self.scene_skin.as_ref().map(gv_viewport::SceneSkin::skin),
         );
         match output {
             Ok(Some(texture)) => {

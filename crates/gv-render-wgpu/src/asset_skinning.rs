@@ -276,6 +276,7 @@ impl PreparedSkinLod<'_> {
 struct SkinScratch {
     pose: Vec<Transform>,
     blended: Vec<Transform>,
+    models: Vec<Mat4>,
     machine: PoseScratch,
     blend_space: BlendSpaceScratch,
     constraints: ConstraintScratch,
@@ -536,6 +537,33 @@ impl ImportedSkinning {
         clip.sample_into(&self.skeleton, time, playback, pose)
             .map_err(|_| GpuError::Frame("invalid imported clip sample"))?;
         self.upload_pose(queue, pose, palette)
+    }
+
+    /// Sample a clip, apply one world root transform, and upload its palette and bounds.
+    pub fn update_clip_with_root_transform(
+        &self,
+        queue: &wgpu::Queue,
+        clip: &AnimationClip,
+        time: f32,
+        playback: Playback,
+        root: Transform,
+    ) -> Result<(), GpuError> {
+        let matrix = root.matrix();
+        if !matrix.is_finite() || root.scale.min_element() <= 0. || !root.rotation.is_normalized() {
+            return Err(GpuError::Frame("invalid imported skin root transform"));
+        }
+        let mut scratch = self.scratch.lock().map_err(|_| GpuError::Frame("skin scratch poisoned"))?;
+        let SkinScratch { pose, models, palette, .. } = &mut *scratch;
+        clip.sample_into(&self.skeleton, time, playback, pose)
+            .map_err(|_| GpuError::Frame("invalid imported clip sample"))?;
+        self.skeleton.model_matrices_into(pose, models).map_err(|_| GpuError::Frame("invalid imported clip pose"))?;
+        for model in models.iter_mut() {
+            *model = matrix * *model;
+        }
+        self.binding
+            .palette_from_models_into(&self.skeleton, models, palette)
+            .map_err(|_| GpuError::Frame("invalid transformed imported palette"))?;
+        self.upload_palette(queue, palette).map(|_| ())
     }
 
     fn upload_pose(&self, queue: &wgpu::Queue, pose: &[Transform], palette: &mut Vec<Mat4>) -> Result<(), GpuError> {

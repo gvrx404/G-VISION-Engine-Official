@@ -66,6 +66,21 @@ pub struct SceneRenderData {
     pub mesh_local_half_extents: Vec<Option<Vec3>>,
     /// Terrain control maps aligned with source scene object indices.
     pub terrain_surfaces: Vec<(usize, gv_terrain::TerrainRegion)>,
+    /// Imported glTF skins and their clips, aligned with source scene objects.
+    pub skinned_primitives: Vec<(usize, SceneTransform, gv_assets::gltf_animation::ImportedAnimatedPrimitive)>,
+}
+
+/// One prepared project skin with its clips and scene-object attachment.
+pub struct SceneSkin {
+    skin: gv_render_wgpu::asset_skinning::ImportedSkinning,
+    clips: Vec<gv_assets::gltf_animation::NamedClip>,
+    pub object_index: usize,
+}
+
+impl SceneSkin {
+    pub fn skin(&self) -> &gv_render_wgpu::asset_skinning::ImportedSkinning {
+        &self.skin
+    }
 }
 
 /// Resolve project-root mesh references, decode them through `gv-assets`, and assemble one
@@ -95,6 +110,30 @@ pub fn prepare_project_scene(root: &std::path::Path, document: &SceneDocument) -
         };
         if !gv_core::scene::valid_mesh_name(name) {
             return Err(format!("{}: invalid project mesh reference {name:?}", object.name));
+        }
+        if name.ends_with(".glb") || name.ends_with(".gltf") {
+            let relative = std::path::Path::new("assets/meshes").join(name);
+            let path = gv_project::resolve_asset(root, &relative)
+                .map_err(|error| format!("{name}: could not resolve project mesh: {error}"))?;
+            let primitives = gv_assets::gltf_animation::list_skinned_primitives_file(&path)
+                .map_err(|error| format!("{name}: could not inspect project skin: {error}"))?;
+            if !primitives.is_empty() {
+                if !result.skinned_primitives.is_empty() {
+                    return Err("Play currently supports one skinned character primitive per scene".into());
+                }
+                let primitive = primitives.first().ok_or_else(|| format!("{name}: skinned primitive is missing"))?;
+                let animated = gv_assets::gltf_animation::import_animated_primitive_file(
+                    &path,
+                    primitive.mesh_index,
+                    primitive.primitive_index,
+                    primitive.skin_index,
+                )
+                .map_err(|error| format!("{name}: could not import skinned character: {error}"))?;
+                let object_index = result.mesh_local_half_extents.len();
+                result.mesh_local_half_extents.push(Some(mesh_local_half_extents(&animated.geometry.mesh)));
+                result.skinned_primitives.push((object_index, transform, animated));
+                continue;
+            }
         }
         if let Some(mesh) = mesh_cache.get(name) {
             if name.ends_with(".gvc") {
@@ -652,6 +691,59 @@ impl GpuViewport {
     ) -> Result<gv_render_wgpu::asset_skinning::ImportedSkinning, String> {
         gv_render_wgpu::asset_skinning::ImportedSkinning::new(&self.renderer.gpu, geometry)
             .map_err(|error| error.to_string())
+    }
+
+    /// Append a project skin after the static scene batch and retain its clips.
+    pub fn upload_project_skin(
+        &mut self,
+        vertices: &[MeshVertex],
+        indices: &[u32],
+        sections: &[MeshSection],
+        object_index: usize,
+        animated: gv_assets::gltf_animation::ImportedAnimatedPrimitive,
+    ) -> Result<SceneSkin, String> {
+        let skin = self.prepare_skin(animated.geometry)?;
+        self.upload_mesh_with_skin(vertices, indices, sections, &skin)?;
+        Ok(SceneSkin { skin, clips: animated.clips, object_index })
+    }
+
+    /// Upload a fixed-step animation pose and the authored object transform.
+    pub fn update_project_skin(
+        &self,
+        scene_skin: &SceneSkin,
+        time: f32,
+        transform: SceneTransform,
+    ) -> Result<(), String> {
+        let root = gv_animation::Transform {
+            translation: transform.position,
+            rotation: transform.rotation,
+            scale: transform.scale,
+        };
+        if let Some(clip) = scene_skin.clips.first() {
+            scene_skin
+                .skin
+                .update_clip_with_root_transform(
+                    &self.renderer.gpu.queue,
+                    &clip.clip,
+                    time,
+                    gv_animation::Playback::Loop,
+                    root,
+                )
+                .map_err(|error| error.to_string())
+        } else {
+            let mut models = scene_skin
+                .skin
+                .skeleton()
+                .model_matrices(&scene_skin.skin.skeleton().rest_pose())
+                .map_err(|error| error.to_string())?;
+            for model in &mut models {
+                *model = root.matrix() * *model;
+            }
+            scene_skin
+                .skin
+                .update_model_matrices(&self.renderer.gpu.queue, scene_skin.skin.skeleton(), &models)
+                .map_err(|error| error.to_string())
+        }
     }
 
     pub fn update_skin_clip(
@@ -1217,6 +1309,27 @@ mod tests {
         assert_eq!(prepared.terrain_surfaces.len(), 1);
         assert_eq!(prepared.terrain_surfaces[0].0, 0);
         assert_eq!(prepared.terrain_surfaces[0].1.control[0], [0, 0, 255, 0]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn project_scene_preparation_retains_one_skinned_primitive_and_clips() {
+        let root = std::env::temp_dir().join(format!("gv-viewport-skin-{}", uuid::Uuid::new_v4()));
+        let mesh_dir = root.join("assets/meshes");
+        std::fs::create_dir_all(&mesh_dir).unwrap();
+        let fixture = include_bytes!("../../gv-assets/tests/fixtures/lod_check.gltf");
+        std::fs::write(mesh_dir.join("rig.gltf"), fixture).unwrap();
+        let document = SceneDocument {
+            objects: vec![scene_object(51, None, Some("rig.gltf"))],
+            sun: Default::default(),
+            point: Default::default(),
+            spot: Default::default(),
+        };
+        let prepared = prepare_project_scene(&root, &document).unwrap();
+        assert_eq!(prepared.skinned_primitives.len(), 1);
+        assert_eq!(prepared.skinned_primitives[0].0, 0);
+        assert_eq!(prepared.skinned_primitives[0].2.clips.len(), 1);
+        assert!(prepared.mesh_vertices.is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 
