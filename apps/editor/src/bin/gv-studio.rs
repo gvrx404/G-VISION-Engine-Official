@@ -28,6 +28,8 @@ mod studio_script;
 mod studio_skin;
 #[path = "../studio_terrain.rs"]
 mod studio_terrain;
+#[path = "../studio_water.rs"]
+mod studio_water;
 
 fn read_editor_preference(path: &std::path::Path) -> Option<String> {
     use std::io::Read;
@@ -524,6 +526,7 @@ struct Studio {
     script_open: bool,
     runtime_session: Option<gv_runtime::PlaySession>,
     studio_skin: studio_skin::StudioSkin,
+    water_editor: studio_water::WaterEditor,
     interact_key: Key,
     playing: bool,
     snapshot: Option<PlaySnapshot>,
@@ -2274,6 +2277,9 @@ impl eframe::App for Studio {
                 {
                     self.toggle_play();
                 }
+                if ui.add_enabled(self.project.is_some(), Button::new("Water…")).clicked() {
+                    self.water_editor.toggle(self.project.as_deref());
+                }
                 if ui.add_enabled(self.playing, Button::new(if self.paused { "Resume" } else { "Pause" })).clicked() {
                     if self.paused && self.runtime_session.as_ref().is_some_and(|session| session.paused_at().is_some()) {
                         if let Some(session) = &mut self.runtime_session { session.continue_from_breakpoint(); }
@@ -3745,6 +3751,7 @@ impl eframe::App for Studio {
             }
         });
         self.draw_terrain_brush(&ctx);
+        self.water_editor.show(&ctx, self.project.as_deref(), self.playing, &mut self.status);
         if self.script_open {
             studio_script::editor(
                 &ctx,
@@ -3871,6 +3878,7 @@ fn initial_studio() -> Studio {
         script_open: false,
         runtime_session: None,
         studio_skin: studio_skin::StudioSkin::default(),
+        water_editor: studio_water::WaterEditor::default(),
         interact_key: Key::Space,
         playing: false,
         snapshot: None,

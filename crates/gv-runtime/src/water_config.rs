@@ -20,6 +20,18 @@ pub struct WaterProjectSettings {
 }
 
 impl WaterProjectSettings {
+    /// Format settings in the editable `GWW1` project file format.
+    pub fn to_text(&self) -> String {
+        let mut text = format!("GWW1 {:.6}\n", self.rain_intensity);
+        for body in &self.bodies {
+            text.push_str(&format!(
+                "body {:.6} {:.6} {:.6} {:.6} {:.6} {:.6} {:.6}\n",
+                body.min.x, body.min.y, body.max.x, body.max.y, body.level, body.current.x, body.current.y
+            ));
+        }
+        text
+    }
+
     pub fn water_bodies(&self) -> Result<Vec<gv_terrain::water::WaterBody>, String> {
         let mut bodies = Vec::new();
         bodies.try_reserve_exact(self.bodies.len()).map_err(|error| error.to_string())?;
