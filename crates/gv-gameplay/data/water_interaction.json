@@ -1,0 +1,6 @@
+{
+  "rain_grip_floor": 0.62,
+  "current_response_per_second": 1.8,
+  "max_current_acceleration_mps2": 4.0,
+  "full_immersion_depth_m": 0.9
+}
