@@ -5,6 +5,8 @@ use gv_render_wgpu::{PointLight, SpotLight, ToneMapper};
 use gv_viewport::{GpuViewport, SceneRenderData, ViewportLights};
 use std::path::{Path, PathBuf};
 
+mod package;
+
 struct Player {
     root: PathBuf,
     scene: SceneDocument,
@@ -301,6 +303,38 @@ fn check_project(root: &Path) -> Result<String, String> {
 
 fn run() -> eframe::Result {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if args.first().is_some_and(|arg| arg == "--package") {
+        if args.len() != 3 {
+            eprintln!("Usage: gv-player --package <project-folder> <new-output-folder>");
+            std::process::exit(2);
+        }
+        let executable = std::env::current_exe().unwrap_or_else(|error| {
+            eprintln!("Could not locate player executable: {error}");
+            std::process::exit(2);
+        });
+        match package::package_project(Path::new(&args[1]), Path::new(&args[2]), &executable) {
+            Ok(path) => println!("Packaged player and project at {}", path.display()),
+            Err(error) => {
+                eprintln!("Could not package project: {error}");
+                std::process::exit(2);
+            }
+        }
+        return Ok(());
+    }
+    if args.first().is_some_and(|arg| arg == "--verify-package") {
+        if args.len() != 2 {
+            eprintln!("Usage: gv-player --verify-package <package-folder>");
+            std::process::exit(2);
+        }
+        match package::verify_package(Path::new(&args[1])) {
+            Ok(files) => println!("Package verified: {files} inventoried file(s)"),
+            Err(error) => {
+                eprintln!("Package verification failed: {error}");
+                std::process::exit(2);
+            }
+        }
+        return Ok(());
+    }
     if args.first().is_some_and(|arg| arg == "--check-project") {
         let Some(root) = args.get(1) else {
             eprintln!("Missing project folder after --check-project");
@@ -317,7 +351,7 @@ fn run() -> eframe::Result {
     }
 
     let Some(project_root) = args.iter().position(|arg| arg == "--project").and_then(|i| args.get(i + 1)) else {
-        eprintln!("Usage: gv-player --project <project-folder> | --check-project <project-folder>");
+        eprintln!("Usage: gv-player --project <project-folder> | --check-project <project-folder> | --package <project-folder> <new-output-folder> | --verify-package <package-folder>");
         std::process::exit(2);
     };
     let root = PathBuf::from(project_root);

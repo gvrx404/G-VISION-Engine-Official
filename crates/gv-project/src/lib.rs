@@ -113,6 +113,25 @@ pub fn open_document(path: &Path) -> Result<OpenedProject, String> {
     Ok(OpenedProject { root, scene })
 }
 
+/// Open and validate a project without migrating its descriptor or writing files.
+pub fn open_document_readonly(path: &Path) -> Result<OpenedProject, String> {
+    let root = absolute_path(path)?;
+    let descriptor_path = root.join(DESCRIPTOR);
+    let mut bytes = Vec::new();
+    std::fs::File::open(&descriptor_path)
+        .and_then(|file| file.take(MAX_DESCRIPTOR_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_DESCRIPTOR_BYTES {
+        return Err("Project descriptor exceeds size limit".into());
+    }
+    let (descriptor, _) = ProjectDescriptor::parse(&bytes)?;
+    if !root.join("assets/meshes").is_dir() || !root.join("assets/scenes").is_dir() {
+        return Err("Project asset directories are missing".into());
+    }
+    let scene = load_document(&root, &descriptor)?;
+    Ok(OpenedProject { root, scene })
+}
+
 /// Load the descriptor-selected scene using the same bounded decoder as Studio.
 /// Decode a project's descriptor-selected scene with the shared bounded scene codec.
 pub fn load_scene(root: &Path) -> std::io::Result<gv_core::scene::SceneDocument> {
@@ -373,6 +392,18 @@ mod tests {
         assert_eq!(scene_path(&root), scene);
         open(&root).unwrap();
         assert_eq!(std::fs::read(backup).unwrap(), b"GVPJ1\n");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn readonly_open_validates_legacy_project_without_migration() {
+        let root = temporary_project("readonly-legacy");
+        create(&root, "GVSC1\n0 0 0 1 1 1\n").unwrap();
+        std::fs::write(root.join(DESCRIPTOR), LEGACY_VERSION).unwrap();
+        let opened = open_document_readonly(&root).unwrap();
+        assert_eq!(opened.scene.objects.len(), 1);
+        assert_eq!(std::fs::read(root.join(DESCRIPTOR)).unwrap(), LEGACY_VERSION.as_bytes());
+        assert!(!root.join(format!("{DESCRIPTOR}.pre-migration.bak")).exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 
