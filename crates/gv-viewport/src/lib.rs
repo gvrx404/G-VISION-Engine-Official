@@ -844,7 +844,7 @@ impl GpuViewport {
 
     /// Upload a fixed-step animation pose and the authored object transform.
     pub fn update_project_skin(
-        &self,
+        &mut self,
         scene_skin: &mut SceneSkin,
         tick: u64,
         transform: SceneTransform,
@@ -904,6 +904,7 @@ impl GpuViewport {
             .skin
             .update_model_matrices(&self.renderer.gpu.queue, skeleton, &models)
             .map_err(|error| error.to_string())?;
+        self.mesh_dirty = true;
         scene_skin.last_tick = Some(tick);
         Ok(())
     }

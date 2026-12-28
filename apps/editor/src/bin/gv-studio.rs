@@ -24,6 +24,8 @@ mod studio_play;
 mod studio_recovery;
 #[path = "../studio_script.rs"]
 mod studio_script;
+#[path = "../studio_skin.rs"]
+mod studio_skin;
 #[path = "../studio_terrain.rs"]
 mod studio_terrain;
 
@@ -521,6 +523,7 @@ struct Studio {
     smoke: bool,
     script_open: bool,
     runtime_session: Option<gv_runtime::PlaySession>,
+    studio_skin: studio_skin::StudioSkin,
     interact_key: Key,
     playing: bool,
     snapshot: Option<PlaySnapshot>,
@@ -581,6 +584,7 @@ impl Studio {
     fn toggle_play(&mut self) {
         if self.playing {
             self.runtime_session = None;
+            self.studio_skin = studio_skin::StudioSkin::default();
             if let Some(snapshot) = self.snapshot.take() {
                 self.objects = snapshot.objects;
                 self.sun = snapshot.sun;
@@ -3451,12 +3455,35 @@ impl eframe::App for Studio {
                 self.status = error.clone();
             }
             let mut gpu_image = None;
+            let skin_document = self
+                .studio_skin
+                .needs_preparation(self.playing, self.project.as_deref())
+                .then(|| self.scene_document());
             if let Some(gpu) = &mut self.gpu {
                 use gv_render_wgpu::BoxInstance;
+                let tick = self.runtime_session.as_ref().map_or(0, gv_runtime::PlaySession::ticks);
+                match self.studio_skin.sync(
+                    gpu,
+                    studio_skin::SkinFrame {
+                        root: self.project.as_deref(),
+                        document: skin_document.as_ref(),
+                        transforms: &self.transform_scratch.output,
+                        playing: self.playing,
+                        tick,
+                    },
+                ) {
+                    Ok(true) => self.uploaded_mesh_revision = None,
+                    Ok(false) => {}
+                    Err(error) => self.status = format!("Studio skin preview unavailable: {error}"),
+                }
                 if self.uploaded_mesh_revision != Some(self.meshes.revision) {
-                    match gpu.upload_mesh(&self.meshes.vertices, &self.meshes.indices, &self.meshes.sections) {
-                        Ok(()) => self.uploaded_mesh_revision = Some(self.meshes.revision),
-                        Err(error) => self.status = error,
+                    if self.studio_skin.skin().is_none() {
+                        match gpu.upload_mesh(&self.meshes.vertices, &self.meshes.indices, &self.meshes.sections) {
+                            Ok(()) => self.uploaded_mesh_revision = Some(self.meshes.revision),
+                            Err(error) => self.status = error,
+                        }
+                    } else {
+                        self.uploaded_mesh_revision = Some(self.meshes.revision);
                     }
                 }
                 self.viewport_boxes.clear();
@@ -3529,7 +3556,15 @@ impl eframe::App for Studio {
                 gpu.set_render_resolution(self.render_resolution.size());
                 gpu.set_render_quality(self.render_quality.0);
                 gpu.play_fov = fov;
-                match gpu.render(&ctx, &self.viewport_boxes, view, eye, [distance, aspect], lights) {
+                match gpu.render_with_skin(
+                    &ctx,
+                    &self.viewport_boxes,
+                    view,
+                    eye,
+                    [distance, aspect],
+                    lights,
+                    self.studio_skin.skin(),
+                ) {
                     Ok(image) => gpu_image = image,
                     Err(error) => {
                         self.gpu_failed = true;
@@ -3835,6 +3870,7 @@ fn initial_studio() -> Studio {
         smoke: std::env::args().any(|s| s == "--smoke"),
         script_open: false,
         runtime_session: None,
+        studio_skin: studio_skin::StudioSkin::default(),
         interact_key: Key::Space,
         playing: false,
         snapshot: None,
