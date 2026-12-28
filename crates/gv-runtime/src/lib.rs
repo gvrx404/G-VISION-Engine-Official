@@ -7,6 +7,7 @@ use gv_core::{
 };
 use gv_gameplay::cargo_balance::{CargoBalance, CargoBalanceInput, CargoLoad};
 use gv_gameplay::character_controller::{CharacterController, CharacterControllerInput};
+use gv_gameplay::delivery_loop::{DeliveryLoop, DeliveryResult, DeliverySettings};
 use gv_gameplay::surface_interaction::{FootstepEvent, SurfaceBlend, SurfaceInteraction};
 use gv_gameplay::water_interaction::{WaterEffect, WaterInteraction};
 use gv_physics::box_world::BoxWorld;
@@ -30,6 +31,7 @@ pub struct PlaySession {
     controlled_body: Option<usize>,
     controller_input: CharacterControllerInput,
     cargo: Option<CargoBalance>,
+    delivery: Option<DeliveryLoop>,
     cargo_input: CargoBalanceInput,
     surface_interaction: SurfaceInteraction,
     surface_blend: SurfaceBlend,
@@ -88,6 +90,7 @@ impl PlaySession {
                 jump: false,
             },
             cargo: None,
+            delivery: None,
             cargo_input: CargoBalanceInput::default(),
             surface_interaction,
             surface_blend,
@@ -139,6 +142,48 @@ impl PlaySession {
     pub fn set_cargo_load(&mut self, load: CargoLoad) -> Result<(), String> {
         self.cargo = Some(CargoBalance::with_defaults(load)?);
         self.cargo_input = CargoBalanceInput::default();
+        Ok(())
+    }
+
+    /// Start a deterministic delivery route with validated cargo and scoring settings.
+    pub fn start_delivery(&mut self, settings: DeliverySettings) -> Result<(), String> {
+        let delivery = DeliveryLoop::new(settings)?;
+        self.cargo = None;
+        self.delivery = Some(delivery);
+        Ok(())
+    }
+
+    /// Trigger pickup or delivery at the supplied fixed-world player position.
+    pub fn interact_delivery(&mut self, player_position: Vec3) -> Result<bool, String> {
+        let delivery = self.delivery.as_mut().ok_or("No delivery route is active")?;
+        let was_waiting = delivery.phase() == gv_gameplay::delivery_loop::DeliveryPhase::WaitingForPickup;
+        if !delivery.interact(player_position) {
+            return Ok(false);
+        }
+        if was_waiting {
+            self.cargo = Some(CargoBalance::with_defaults(delivery.cargo_load())?);
+        }
+        Ok(true)
+    }
+
+    pub fn delivery_phase(&self) -> Option<gv_gameplay::delivery_loop::DeliveryPhase> {
+        self.delivery.as_ref().map(DeliveryLoop::phase)
+    }
+
+    pub fn delivery_result(&self) -> Option<DeliveryResult> {
+        self.delivery.as_ref().and_then(DeliveryLoop::result)
+    }
+
+    pub fn save_delivery(&self) -> Result<Option<String>, String> {
+        self.delivery.as_ref().map(DeliveryLoop::save_json).transpose()
+    }
+
+    pub fn load_delivery(&mut self, settings: DeliverySettings, source: &str) -> Result<(), String> {
+        let delivery = DeliveryLoop::load_json(settings, source)?;
+        self.cargo = (delivery.phase() == gv_gameplay::delivery_loop::DeliveryPhase::Carrying)
+            .then(|| CargoBalance::with_defaults(delivery.cargo_load()))
+            .transpose()?;
+        self.delivery = Some(delivery);
         Ok(())
     }
 
@@ -332,6 +377,14 @@ impl PlaySession {
         } else {
             None
         };
+        if let Some(delivery) = &mut self.delivery {
+            delivery.tick();
+            if let Some(cargo) = &self.cargo {
+                let integrity = cargo.cargo_integrity().round().clamp(0.0, 100.0) as u8;
+                let loss = delivery.cargo_integrity_percent().saturating_sub(integrity);
+                delivery.damage_cargo(loss);
+            }
+        }
         let speed_scale =
             (cargo_step.map_or(1.0, |step| step.speed_scale) * self.surface_blend.grip * water_effect.grip_scale)
                 .clamp(0.0, 1.0);
@@ -593,6 +646,44 @@ mod tests {
         assert_eq!(session.tick_fixed(&mut objects, Duration::from_millis(10)), TickResult::Complete);
         assert!((objects[0].position.x - 0.06).abs() < 1e-6);
         assert_eq!(objects[0].position, session.physics().bodies()[0].position);
+    }
+
+    #[test]
+    fn delivery_interaction_picks_up_cargo_and_persists_progress() {
+        use gv_gameplay::delivery_loop::{DeliveryPhase, DeliverySettings};
+        let mut player = object("player", Vec3::new(0.0, 0.5, 0.0));
+        player.dynamic_body = true;
+        let physics = box_world_for_scene(std::slice::from_ref(&player), &[None]).unwrap();
+        let mut objects = vec![player];
+        let mut session = PlaySession::new(&objects, physics, Duration::from_millis(10), 4).unwrap();
+        session
+            .start_delivery(DeliverySettings {
+                pickup_position: [0.0, 0.5, 0.0],
+                delivery_position: [10.0, 0.5, 0.0],
+                pickup_radius_m: 1.0,
+                delivery_radius_m: 1.0,
+                cargo_mass_kg: 20.0,
+                cargo_mount_position: [0.0, 0.0, 0.0],
+                time_limit_ticks: 20,
+                time_score_per_tick: 1,
+                integrity_score_per_percent: 1,
+            })
+            .unwrap();
+        assert!(session.interact_delivery(Vec3::new(0.0, 0.5, 0.0)).unwrap());
+        assert_eq!(session.delivery_phase(), Some(DeliveryPhase::Carrying));
+        session.advance(&mut objects, Duration::from_millis(10)).unwrap();
+        let saved = session.save_delivery().unwrap().unwrap();
+        let mut restored =
+            PlaySession::new(&objects, box_world_for_scene(&objects, &[None]).unwrap(), Duration::from_millis(10), 4)
+                .unwrap();
+        restored
+            .load_delivery(
+                DeliverySettings::from_json(include_str!("../../gv-gameplay/data/delivery_loop.json")).unwrap(),
+                &saved,
+            )
+            .unwrap();
+        assert_eq!(restored.delivery_phase(), Some(DeliveryPhase::Carrying));
+        assert_eq!(restored.save_delivery().unwrap(), Some(saved));
     }
 
     #[test]

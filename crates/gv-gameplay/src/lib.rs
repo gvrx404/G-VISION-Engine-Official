@@ -7,6 +7,7 @@ pub mod camera_rail;
 pub mod cargo_balance;
 #[cfg(feature = "jolt")]
 pub mod character_physics;
+pub mod delivery_loop;
 #[cfg(feature = "streamed-collision")]
 pub mod grounded_locomotion;
 pub mod locomotion;
