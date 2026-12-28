@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [features]
 native = ["gv-runtime/jolt"]
+audio = ["dep:gv-audio"]
 
 [[bin]]
 name = "gv-player"
@@ -17,6 +18,7 @@ eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "de
 egui-wgpu = "0.38.1"
 glam.workspace = true
 gv-core = { path = "../../crates/gv-core" }
+gv-audio = { path = "../../crates/gv-audio", optional = true, features = ["device-output"] }
 gv-project = { path = "../../crates/gv-project" }
 gv-runtime = { path = "../../crates/gv-runtime" }
 gv-viewport = { path = "../../crates/gv-viewport" }

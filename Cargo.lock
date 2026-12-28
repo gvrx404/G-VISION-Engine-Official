@@ -1343,6 +1343,7 @@ dependencies = [
  "eframe",
  "egui-wgpu",
  "glam",
+ "gv-audio",
  "gv-core",
  "gv-project",
  "gv-render-wgpu",

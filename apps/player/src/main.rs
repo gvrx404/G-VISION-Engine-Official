@@ -5,6 +5,8 @@ use gv_render_wgpu::{PointLight, SpotLight, ToneMapper};
 use gv_viewport::{GpuViewport, SceneRenderData, ViewportLights};
 use std::path::{Path, PathBuf};
 
+#[cfg(all(windows, feature = "audio"))]
+mod footstep_audio;
 mod package;
 
 struct Player {
@@ -24,6 +26,12 @@ struct Player {
     camera_target: Vec3,
     camera: PlayCamera,
     camera_follow: gv_runtime::CameraFollow,
+    #[cfg(all(windows, feature = "audio"))]
+    footstep_audio: Option<footstep_audio::FootstepAudio>,
+    #[cfg(all(windows, feature = "audio"))]
+    audio_error: Option<String>,
+    #[cfg(all(windows, feature = "audio"))]
+    footstep_events: Vec<gv_runtime::FootstepEvent>,
 }
 
 impl Player {
@@ -55,6 +63,11 @@ impl Player {
             distance: radius * 2.8,
             fov: 60.,
         });
+        #[cfg(all(windows, feature = "audio"))]
+        let (footstep_audio, audio_error) = match footstep_audio::FootstepAudio::load_project(&project.root) {
+            Ok(audio) => (Some(audio), None),
+            Err(error) => (None, Some(error)),
+        };
         Ok(Self {
             root: project.root,
             scene: project.scene,
@@ -72,6 +85,12 @@ impl Player {
             camera_target,
             camera,
             camera_follow: camera_follow_from_config(include_str!("../data/camera_follow.txt"))?,
+            #[cfg(all(windows, feature = "audio"))]
+            footstep_audio,
+            #[cfg(all(windows, feature = "audio"))]
+            audio_error,
+            #[cfg(all(windows, feature = "audio"))]
+            footstep_events: Vec::new(),
         })
     }
 
@@ -294,6 +313,10 @@ impl eframe::App for Player {
         if let Some(error) = &self.simulation_error {
             ui.colored_label(egui::Color32::LIGHT_RED, format!("Simulation stopped: {error}"));
         }
+        #[cfg(all(windows, feature = "audio"))]
+        if let Some(error) = &self.audio_error {
+            ui.colored_label(egui::Color32::YELLOW, format!("Footstep audio unavailable: {error}"));
+        }
         let now = std::time::Instant::now();
         let frame_delta = now.duration_since(self.last_frame).min(std::time::Duration::from_millis(250));
         self.last_frame = now;
@@ -338,6 +361,25 @@ impl eframe::App for Player {
                 Ok(_) => {
                     if let Some(boxes) = gv_viewport::scene_box_instances(objects) {
                         self.render_data.boxes = boxes;
+                    }
+                    #[cfg(all(windows, feature = "audio"))]
+                    {
+                        self.footstep_events.clear();
+                        simulation.take_footstep_events(&mut self.footstep_events);
+                        if let (Some(audio), Some(position)) =
+                            (self.footstep_audio.as_mut(), controlled_character_position(simulation, objects))
+                        {
+                            let listener = gv_audio::Listener {
+                                position: self.camera.eye(self.camera_target),
+                                right: Vec3::new(self.camera.yaw.cos(), 0.0, -self.camera.yaw.sin()),
+                            };
+                            for event in &self.footstep_events {
+                                if let Err(error) = audio.play(event.sound, position, listener) {
+                                    self.audio_error = Some(error);
+                                    break;
+                                }
+                            }
+                        }
                     }
                     ctx.request_repaint_after(std::time::Duration::from_millis(8));
                 }
