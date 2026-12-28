@@ -626,6 +626,8 @@ pub struct GpuViewport {
     previous_lights: Option<ViewportLights>,
     mesh_dirty: bool,
     skin_first_vertex: usize,
+    project_water_ids: Vec<usize>,
+    project_water_seconds: Option<f64>,
     mesh_textures: HashMap<usize, (Weak<MaterialTexture>, MeshTexture)>,
     mesh_texture_bytes: usize,
     last_frame: Instant,
@@ -1051,6 +1053,8 @@ impl GpuViewport {
             previous_lights: None,
             mesh_dirty: false,
             skin_first_vertex: 0,
+            project_water_ids: Vec::new(),
+            project_water_seconds: None,
             mesh_textures: HashMap::new(),
             mesh_texture_bytes: 0,
             last_frame: Instant::now() - Duration::from_secs(1),
@@ -1118,6 +1122,56 @@ impl GpuViewport {
         self.mesh_texture_bytes = texture_bytes;
         self.mesh_dirty = true;
         Ok(())
+    }
+
+    /// Replace project water surfaces with bounded analytic bodies for this viewport.
+    pub fn upload_project_water(
+        &mut self,
+        bodies: &[gv_terrain::water::WaterBody],
+        seconds: f64,
+    ) -> Result<(), String> {
+        if !seconds.is_finite() || bodies.len() > 256 {
+            return Err("Project water needs finite time and at most 256 bodies".into());
+        }
+        self.renderer.clear_water();
+        self.project_water_ids.clear();
+        self.project_water_ids.try_reserve_exact(bodies.len()).map_err(|error| error.to_string())?;
+        for body in bodies {
+            let id = self
+                .renderer
+                .add_water_body(body, [24, 24], glam::DVec3::ZERO, seconds, [0.035, 0.19, 0.24, 0.68], 3.0)
+                .map_err(|error| error.to_string())?;
+            self.project_water_ids.push(id);
+        }
+        self.project_water_seconds = Some(seconds);
+        self.mesh_dirty = true;
+        Ok(())
+    }
+
+    /// Advance uploaded project water geometry to a fixed simulation time.
+    pub fn update_project_water(&mut self, seconds: f64) -> Result<(), String> {
+        if !seconds.is_finite() {
+            return Err("Project water time must be finite".into());
+        }
+        if self.project_water_seconds == Some(seconds) {
+            return Ok(());
+        }
+        for id in &self.project_water_ids {
+            self.renderer.update_water_body(*id, seconds).map_err(|error| error.to_string())?;
+        }
+        self.project_water_seconds = Some(seconds);
+        self.mesh_dirty = true;
+        Ok(())
+    }
+
+    pub fn clear_project_water(&mut self) {
+        if self.project_water_ids.is_empty() {
+            return;
+        }
+        self.renderer.clear_water();
+        self.project_water_ids.clear();
+        self.project_water_seconds = None;
+        self.mesh_dirty = true;
     }
 
     /// Upload static scene geometry followed by one identity-root skinned primitive.
@@ -1719,6 +1773,14 @@ mod tests {
         .unwrap();
         let mut scene_skin =
             viewport.upload_project_skin(&vertices, &indices, &sections, 0, animated, Vec::new()).unwrap();
+        let water = gv_terrain::water::WaterBody::new(
+            glam::DVec2::splat(-3.0),
+            glam::DVec2::splat(3.0),
+            gv_terrain::water::WaterSurface::new(0.0, Vec::new()).unwrap(),
+        )
+        .unwrap();
+        viewport.upload_project_water(&[water], 0.0).unwrap();
+        viewport.update_project_water(0.25).unwrap();
         viewport
             .update_project_skin(
                 &mut scene_skin,

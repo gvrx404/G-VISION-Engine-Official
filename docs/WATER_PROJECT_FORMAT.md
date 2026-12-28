@@ -17,4 +17,4 @@ GWW1 0.35
 body 20 40 80 48 1.2 0.7 0.0
 ```
 
-The runtime samples water depth and current every fixed PlaySession tick. Rain reduces the controller's terrain grip. The water file is currently edited by hand; Studio does not yet draw water surfaces or provide a water authoring panel.
+The runtime samples water depth and current every fixed PlaySession tick. Rain reduces the controller's terrain grip. The water file is currently edited by hand. Its surfaces appear in Studio Play and Player; Studio does not yet provide a water authoring panel.

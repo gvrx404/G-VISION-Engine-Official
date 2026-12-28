@@ -20,6 +20,21 @@ pub struct WaterProjectSettings {
 }
 
 impl WaterProjectSettings {
+    pub fn water_bodies(&self) -> Result<Vec<gv_terrain::water::WaterBody>, String> {
+        let mut bodies = Vec::new();
+        bodies.try_reserve_exact(self.bodies.len()).map_err(|error| error.to_string())?;
+        for region in &self.bodies {
+            let surface = gv_terrain::water::WaterSurface::new(region.level, Vec::new())
+                .ok_or("Water region has an invalid surface level")?;
+            let body = gv_terrain::water::WaterBody::new(region.min, region.max, surface)
+                .ok_or("Water region has invalid bounds")?;
+            bodies.push(body);
+        }
+        Ok(bodies)
+    }
+}
+
+impl WaterProjectSettings {
     /// Parse `GWW1 <rain>` followed by bounded `body` rows containing seven numbers.
     pub fn parse(source: &str) -> Result<Self, String> {
         if source.len() as u64 > MAX_CONFIG_BYTES {

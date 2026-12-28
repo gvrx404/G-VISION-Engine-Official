@@ -17,6 +17,8 @@ use uuid::Uuid;
 pub mod jolt;
 pub mod water_config;
 
+pub type ProjectWaterBody = gv_terrain::water::WaterBody;
+
 /// Script playback and a selected physics world advanced from the same bounded fixed clock.
 pub struct PlaySession {
     scripts: Playback,

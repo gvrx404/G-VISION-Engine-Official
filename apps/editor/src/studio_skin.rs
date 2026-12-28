@@ -33,6 +33,7 @@ impl StudioSkin {
             let restore_static_batch = self.scene_skin.take().is_some();
             self.prepared_root = None;
             self.prepared = false;
+            gpu.clear_project_water();
             return Ok(restore_static_batch);
         }
         let root = frame.root.ok_or("Project root is missing")?;
@@ -40,6 +41,9 @@ impl StudioSkin {
             let document = frame.document.ok_or("Scene document is missing for skin preparation")?;
             let prepared = gv_viewport::prepare_project_scene(root, document)?;
             let terrain = gv_viewport::terrain_surface_instances(&prepared, &document.objects)?;
+            let water_bodies = load_project_water(root)?;
+            let seconds = frame.tick as f64 * 0.0078125;
+            gpu.upload_project_water(&water_bodies, seconds)?;
             self.scene_skin = None;
             self.prepared_root = Some(root.to_path_buf());
             self.prepared = true;
@@ -67,10 +71,21 @@ impl StudioSkin {
                 SceneTransform { position: transform.position, rotation: transform.rotation, scale: transform.scale },
             )?;
         }
+        gpu.update_project_water(frame.tick as f64 * 0.0078125)?;
         Ok(false)
     }
 
     pub fn skin(&self) -> Option<&ImportedSkinning> {
         self.scene_skin.as_ref().map(SceneSkin::skin)
     }
+}
+
+fn load_project_water(root: &Path) -> Result<Vec<gv_terrain::water::WaterBody>, String> {
+    let relative = Path::new("assets/water.gvwater");
+    if !root.join(relative).is_file() {
+        return Ok(Vec::new());
+    }
+    let path = gv_project::resolve_asset(root, relative)?;
+    let settings = gv_runtime::water_config::WaterProjectSettings::read_file(&path)?;
+    settings.water_bodies()
 }

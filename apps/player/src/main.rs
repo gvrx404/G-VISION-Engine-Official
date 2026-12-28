@@ -11,6 +11,8 @@ struct Player {
     root: PathBuf,
     scene: SceneDocument,
     render_data: SceneRenderData,
+    water_settings: Option<gv_runtime::water_config::WaterProjectSettings>,
+    project_water: Vec<gv_runtime::ProjectWaterBody>,
     gpu_state: Option<egui_wgpu::RenderState>,
     viewport: Option<GpuViewport>,
     scene_skin: Option<gv_viewport::SceneSkin>,
@@ -27,6 +29,15 @@ impl Player {
     fn open(root: &Path, gpu_state: Option<egui_wgpu::RenderState>) -> Result<Self, String> {
         let project = gv_project::open_document(root)?;
         let render_data = gv_viewport::prepare_project_scene(&project.root, &project.scene)?;
+        let water_relative = Path::new("assets/water.gvwater");
+        let water_settings = if project.root.join(water_relative).is_file() {
+            let path = gv_project::resolve_asset(&project.root, water_relative)?;
+            Some(gv_runtime::water_config::WaterProjectSettings::read_file(&path)?)
+        } else {
+            None
+        };
+        let project_water =
+            water_settings.as_ref().map_or_else(|| Ok(Vec::new()), |settings| settings.water_bodies())?;
         let (scene_center, radius) = scene_bounds(&render_data);
         let transforms = gv_core::scene::scene_world_transforms(&project.scene.objects)
             .ok_or_else(|| "Project scene hierarchy became invalid during player startup".to_owned())?;
@@ -47,6 +58,8 @@ impl Player {
             root: project.root,
             scene: project.scene,
             render_data,
+            water_settings,
+            project_water,
             gpu_state,
             viewport: None,
             scene_skin: None,
@@ -111,6 +124,10 @@ impl Player {
                 };
                 match result {
                     Ok(scene_skin) => {
+                        if let Err(error) = viewport.upload_project_water(&self.project_water, 0.0) {
+                            self.viewport_error = Some(error);
+                            return;
+                        }
                         self.scene_skin = scene_skin;
                         self.viewport = Some(viewport);
                     }
@@ -165,10 +182,8 @@ impl Player {
                 .ok_or_else(|| "Could not create the built-in box physics world".to_owned())?;
             let mut session =
                 gv_runtime::PlaySession::new(&objects, physics, std::time::Duration::from_nanos(7_812_500), 8)?;
-            let water_relative = std::path::Path::new("assets/water.gvwater");
-            if self.root.join(water_relative).is_file() {
-                let path = gv_project::resolve_asset(&self.root, water_relative)?;
-                session.configure_water(gv_runtime::water_config::WaterProjectSettings::read_file(&path)?)?;
+            if let Some(settings) = self.water_settings.clone() {
+                session.configure_water(settings)?;
             }
             if let Some(transforms) = gv_core::scene::scene_world_transforms(&objects) {
                 for (index, region) in &self.render_data.terrain_surfaces {
@@ -296,6 +311,11 @@ impl eframe::App for Player {
                 .unwrap_or(skin.object_index);
             gv_core::scene::scene_world_transforms(objects)?.get(index).copied()
         });
+        let water_seconds = self.simulation.as_ref().map_or(0.0, |simulation| simulation.ticks() as f64 * 0.0078125);
+        if let Err(error) = self.viewport.as_mut().expect("viewport initialized").update_project_water(water_seconds) {
+            self.viewport_error = Some(error);
+            return;
+        }
         if let (Some(scene_skin), Some(transform)) = (&mut self.scene_skin, transform) {
             let tick = self.simulation.as_ref().map_or(0, gv_runtime::PlaySession::ticks);
             if let Err(error) =
