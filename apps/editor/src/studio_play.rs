@@ -1,6 +1,5 @@
 use super::{studio_mesh, Object};
 
-#[cfg(not(feature = "native"))]
 pub fn box_world(objects: &[Object], meshes: &studio_mesh::MeshLibrary) -> Option<gv_physics::box_world::BoxWorld> {
     let local_half_extents = objects
         .iter()
@@ -9,17 +8,46 @@ pub fn box_world(objects: &[Object], meshes: &studio_mesh::MeshLibrary) -> Optio
     gv_runtime::box_world_for_scene(objects, &local_half_extents)
 }
 
-#[cfg(not(feature = "native"))]
-pub fn start_box_session(
-    objects: &[Object],
-    meshes: &studio_mesh::MeshLibrary,
-) -> Result<gv_runtime::PlaySession, String> {
+pub fn start_session(objects: &[Object], meshes: &studio_mesh::MeshLibrary) -> Result<gv_runtime::PlaySession, String> {
+    #[cfg(feature = "native")]
+    if let Some(object) = objects.iter().find(|object| object.script.uses_contact()) {
+        return Err(format!(
+            "{} · Contact events need the default box physics backend; native contact callbacks are not integrated yet.",
+            object.name
+        ));
+    }
     let world = box_world(objects, meshes).ok_or_else(|| "Invalid primitive physics geometry".to_owned())?;
-    gv_runtime::PlaySession::new(objects, world, std::time::Duration::from_nanos(7_812_500), 8)
+    let session = gv_runtime::PlaySession::new(objects, world, std::time::Duration::from_nanos(7_812_500), 8)?;
+    #[cfg(feature = "native")]
+    let session = {
+        let transforms =
+            gv_core::scene::scene_world_transforms(objects).ok_or_else(|| "Scene hierarchy is invalid".to_owned())?;
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        for (object, transform) in objects.iter().zip(transforms) {
+            let Some(name) = &object.mesh else { continue };
+            let mesh = meshes.get(name).ok_or_else(|| format!("Could not load mesh {name}"))?;
+            let base = u32::try_from(vertices.len()).map_err(|_| "Project mesh has too many vertices")?;
+            vertices
+                .try_reserve(mesh.vertices.len())
+                .map_err(|_| "Could not allocate project mesh collision vertices")?;
+            indices.try_reserve(mesh.indices.len()).map_err(|_| "Could not allocate project mesh collision indices")?;
+            vertices.extend(
+                mesh.vertices
+                    .iter()
+                    .map(|vertex| transform.position + transform.rotation * (vertex.position * transform.scale)),
+            );
+            for index in &mesh.indices {
+                indices.push(base.checked_add(*index).ok_or("Project mesh index overflow")?);
+            }
+        }
+        let jolt = gv_runtime::jolt::world_for_scene(objects, &vertices, &indices)?;
+        session.with_jolt_backend(jolt.physics, jolt.bodies, jolt.character_index, jolt.character_motion)?
+    };
+    Ok(session)
 }
 
-#[cfg(not(feature = "native"))]
-pub fn advance_box_session(
+pub fn advance_session(
     session: &mut gv_runtime::PlaySession,
     objects: &mut [Object],
     fixed_steps: u32,
@@ -33,4 +61,41 @@ pub fn advance_box_session(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::{Quat, Vec3};
+    use gv_core::scene::SceneProgram;
+
+    fn character() -> Object {
+        Object {
+            id: uuid::Uuid::new_v4(),
+            parent: None,
+            name: "Character".into(),
+            position: Vec3::new(0.0, 0.55, 0.0),
+            size: Vec3::ONE,
+            rotation: Quat::IDENTITY,
+            mesh: None,
+            material: [1.0; 4],
+            pbr_override: None,
+            dynamic_body: true,
+            script: SceneProgram::default(),
+            camera: None,
+        }
+    }
+
+    #[test]
+    fn shared_studio_session_moves_and_syncs_the_character() {
+        let mut objects = vec![character()];
+        let mut session = start_session(&objects, &studio_mesh::MeshLibrary::default()).unwrap();
+        session.set_character_input(Vec3::X, true, false, false);
+        assert_eq!(
+            session.tick_fixed(&mut objects, std::time::Duration::from_nanos(1_000_000_000 / 128)),
+            super::super::studio_script::TickResult::Complete
+        );
+        assert!(objects[0].position.x > 0.02, "{:?}", objects[0].position);
+        assert!(objects[0].position.y > 0.4, "{:?}", objects[0].position);
+    }
 }

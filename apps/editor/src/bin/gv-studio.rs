@@ -529,10 +529,6 @@ struct Studio {
     viewport_bounds: Vec<Transform>,
     viewport_faces: Vec<(f32, usize, usize, [Pos2; 4])>,
     viewport_boxes: Vec<gv_render_wgpu::BoxInstance>,
-    #[cfg(feature = "native")]
-    pose_positions: Vec<Vec3>,
-    #[cfg(feature = "native")]
-    pose_rotations: Vec<Quat>,
     terrain_brush: Option<studio_terrain::TerrainBrush>,
     #[cfg(feature = "native")]
     terrain_route: Option<(uuid::Uuid, Vec<[f32; 3]>)>,
@@ -550,9 +546,6 @@ struct Studio {
     frame_all: bool,
     smoke: bool,
     script_open: bool,
-    #[cfg(feature = "native")]
-    scripts: studio_script::Playback,
-    #[cfg(not(feature = "native"))]
     runtime_session: Option<gv_runtime::PlaySession>,
     interact_key: Key,
     playing: bool,
@@ -561,8 +554,6 @@ struct Studio {
     step_requested: bool,
     status: String,
     last: std::time::Instant,
-    #[cfg(feature = "native")]
-    physics: Option<(gv_jolt::Physics, Vec<gv_jolt::RigidBody>)>,
     clock: gv_core::FixedClock,
 }
 
@@ -615,14 +606,7 @@ impl Studio {
 
     fn toggle_play(&mut self) {
         if self.playing {
-            #[cfg(feature = "native")]
-            {
-                self.physics = None;
-            }
-            #[cfg(not(feature = "native"))]
-            {
-                self.runtime_session = None;
-            }
+            self.runtime_session = None;
             if let Some(snapshot) = self.snapshot.take() {
                 self.objects = snapshot.objects;
                 self.sun = snapshot.sun;
@@ -635,61 +619,18 @@ impl Studio {
                 self.pitch = snapshot.pitch;
                 self.distance = snapshot.distance;
             }
-            #[cfg(feature = "native")]
-            {
-                self.scripts = Default::default();
-            }
             self.playing = false;
             self.paused = false;
             self.step_requested = false;
             self.status = "Stopped play session".into();
         } else {
-            #[cfg(feature = "native")]
-            let scripts = match studio_script::Playback::prepare(&self.objects) {
-                Ok(scripts) => scripts,
+            self.runtime_session = match studio_play::start_session(&self.objects, &self.meshes) {
+                Ok(session) => Some(session),
                 Err(message) => {
                     self.status = message;
                     return;
                 }
             };
-            #[cfg(not(feature = "native"))]
-            {
-                self.runtime_session = match studio_play::start_box_session(&self.objects, &self.meshes) {
-                    Ok(session) => Some(session),
-                    Err(message) => {
-                        self.status = message;
-                        return;
-                    }
-                };
-            }
-            #[cfg(feature = "native")]
-            {
-                let world = gv_jolt::Physics::new().and_then(|mut physics| {
-                    if !self.objects.iter().any(Object::is_terrain) {
-                        physics.add_box(Vec3::new(0., -1., 0.), Vec3::new(100., 1., 100.), false)?;
-                    }
-                    let transforms = world_transforms(&self.objects)?;
-                    let bodies = transforms
-                        .into_iter()
-                        .zip(&self.objects)
-                        .map(|(t, object)| {
-                            if let Some(name) = &object.mesh {
-                                let mesh = self.meshes.get(name)?;
-                                let vertices: Vec<_> = mesh.vertices.iter().map(|v| v.position * t.scale).collect();
-                                physics.add_static_mesh(t.position, t.rotation, &vertices, &mesh.indices)
-                            } else {
-                                physics.add_rotated_box(t.position, t.scale * 0.5, t.rotation, object.dynamic_body)
-                            }
-                        })
-                        .collect::<Option<Vec<_>>>()?;
-                    Some((physics, bodies))
-                });
-                if world.is_none() {
-                    self.status = "Could not create physics world".into();
-                    return;
-                }
-                self.physics = world;
-            }
             self.clock = gv_core::FixedClock::new(std::time::Duration::from_nanos(7_812_500), 8);
             self.snapshot = Some(PlaySnapshot {
                 camera: self.objects.iter().position(|o| o.camera.is_some()),
@@ -704,10 +645,6 @@ impl Studio {
                 pitch: self.pitch,
                 distance: self.distance,
             });
-            #[cfg(feature = "native")]
-            {
-                self.scripts = scripts;
-            }
             self.active_axis = None;
             self.marquee_start = None;
             self.playing = true;
@@ -718,9 +655,6 @@ impl Studio {
     }
 
     fn advance_play(&mut self, dt: f32) {
-        #[cfg(feature = "native")]
-        let node_step_requested = self.scripts.take_node_step_request();
-        #[cfg(not(feature = "native"))]
         let node_step_requested =
             self.runtime_session.as_mut().is_some_and(gv_runtime::PlaySession::take_node_step_request);
         if self.playing && (!self.paused || self.step_requested || node_step_requested) {
@@ -731,55 +665,9 @@ impl Studio {
             };
             self.step_requested = false;
             let frame = self.clock.advance(delta);
-            #[cfg(feature = "native")]
-            if let Some((physics, bodies)) = &mut self.physics {
-                for _ in 0..frame.fixed_steps {
-                    match self.scripts.tick_debug(&mut self.objects, frame.fixed_delta, |_, _| false) {
-                        studio_script::TickResult::PausedAt { object, node } => {
-                            self.paused = true;
-                            self.status =
-                                format!("Paused at script node #{node} on object {}", self.objects[object].name);
-                            break;
-                        }
-                        studio_script::TickResult::Failed => {
-                            self.paused = true;
-                            self.status = "Script or physics step failed. Stop to restore the authored scene.".into();
-                            break;
-                        }
-                        studio_script::TickResult::Complete if physics.step(128) => {}
-                        studio_script::TickResult::Complete => {
-                            self.paused = true;
-                            self.status = "Script or physics step failed. Stop to restore the authored scene.".into();
-                            break;
-                        }
-                    }
-                }
-                self.pose_positions.clear();
-                self.pose_rotations.clear();
-                if self.pose_positions.try_reserve(bodies.len()).is_err()
-                    || self.pose_rotations.try_reserve(bodies.len()).is_err()
-                {
-                    self.status = "Physics pose buffer allocation failed".into();
-                } else {
-                    let mut valid = true;
-                    for body in bodies.iter() {
-                        let (Some(position), Some(rotation)) = (physics.position(*body), physics.rotation(*body))
-                        else {
-                            valid = false;
-                            break;
-                        };
-                        self.pose_positions.push(position);
-                        self.pose_rotations.push(rotation);
-                    }
-                    if valid {
-                        set_world_poses(&mut self.objects, &self.pose_positions, &self.pose_rotations);
-                    }
-                }
-            }
-            #[cfg(not(feature = "native"))]
             if let Some(session) = &mut self.runtime_session {
                 if let Err(paused_at) =
-                    studio_play::advance_box_session(session, &mut self.objects, frame.fixed_steps, frame.fixed_delta)
+                    studio_play::advance_session(session, &mut self.objects, frame.fixed_steps, frame.fixed_delta)
                 {
                     self.paused = true;
                     self.status = paused_at.map_or_else(
@@ -2123,7 +2011,7 @@ fn reparent(objects: &mut [Object], child: usize, parent: Option<uuid::Uuid>) ->
     true
 }
 
-#[cfg(any(feature = "native", test))]
+#[cfg(all(test, not(feature = "native")))]
 fn set_world_poses(objects: &mut [Object], positions: &[Vec3], rotations: &[Quat]) {
     assert!(gv_core::scene::apply_scene_world_poses(objects, positions, rotations));
 }
@@ -2213,14 +2101,10 @@ impl eframe::App for Studio {
                 input.events.iter().any(|event| studio_script::is_action_press(event, self.interact_key))
             })
         {
-            #[cfg(feature = "native")]
-            self.scripts.queue_space();
-            #[cfg(not(feature = "native"))]
             if let Some(session) = &mut self.runtime_session {
                 session.queue_space();
             }
         }
-        #[cfg(not(feature = "native"))]
         if self.playing && !self.paused {
             let (forward, backward, left, right, run, crouch, jump, keyboard_allowed) = ctx.input(|input| {
                 (
@@ -2413,9 +2297,6 @@ impl eframe::App for Studio {
                     self.toggle_play();
                 }
                 if ui.add_enabled(self.playing, Button::new(if self.paused { "Resume" } else { "Pause" })).clicked() {
-                    #[cfg(feature = "native")]
-                    if self.paused && self.scripts.paused_at().is_some() { self.scripts.continue_from_breakpoint(); }
-                    #[cfg(not(feature = "native"))]
                     if self.paused && self.runtime_session.as_ref().is_some_and(|session| session.paused_at().is_some()) {
                         if let Some(session) = &mut self.runtime_session { session.continue_from_breakpoint(); }
                     }
@@ -2423,9 +2304,6 @@ impl eframe::App for Studio {
                     self.status = if self.paused { "Simulation paused" } else { "Simulation resumed" }.into();
                 }
                 if ui.add_enabled(self.playing && self.paused, Button::new("Step")).clicked() {
-                    #[cfg(feature = "native")]
-                    if self.scripts.paused_at().is_some() { self.scripts.continue_from_breakpoint(); }
-                    #[cfg(not(feature = "native"))]
                     if self.runtime_session.as_ref().is_some_and(|session| session.paused_at().is_some()) {
                         if let Some(session) = &mut self.runtime_session { session.continue_from_breakpoint(); }
                     }
@@ -3863,9 +3741,6 @@ impl eframe::App for Studio {
                 &ctx,
                 &mut self.script_open,
                 &mut self.objects[self.selected],
-                #[cfg(feature = "native")]
-                self.playing.then_some((&mut self.scripts, self.selected)),
-                #[cfg(not(feature = "native"))]
                 self.playing
                     .then_some((self.runtime_session.as_mut().expect("playing session is present"), self.selected)),
             );
@@ -3967,10 +3842,6 @@ fn initial_studio() -> Studio {
         viewport_bounds: Vec::new(),
         viewport_faces: Vec::new(),
         viewport_boxes: Vec::new(),
-        #[cfg(feature = "native")]
-        pose_positions: Vec::new(),
-        #[cfg(feature = "native")]
-        pose_rotations: Vec::new(),
         terrain_brush: None,
         #[cfg(feature = "native")]
         terrain_route: None,
@@ -3989,9 +3860,6 @@ fn initial_studio() -> Studio {
         frame_all: false,
         smoke: std::env::args().any(|s| s == "--smoke"),
         script_open: false,
-        #[cfg(feature = "native")]
-        scripts: Default::default(),
-        #[cfg(not(feature = "native"))]
         runtime_session: None,
         interact_key: Key::Space,
         playing: false,
@@ -4000,8 +3868,6 @@ fn initial_studio() -> Studio {
         step_requested: false,
         status: String::new(),
         last: std::time::Instant::now(),
-        #[cfg(feature = "native")]
-        physics: None,
         clock: gv_core::FixedClock::new(std::time::Duration::from_nanos(7_812_500), 8),
     };
     let mut app = app;

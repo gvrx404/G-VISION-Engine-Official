@@ -29,7 +29,7 @@ wgpu.workspace = true
 
 [features]
 audio = ["dep:gv-audio"]
-native = ["dep:gv-nav", "dep:gv-jolt", "gv-nav/native", "gv-jolt/native"]
+native = ["dep:gv-nav", "dep:gv-jolt", "gv-nav/native", "gv-jolt/native", "gv-runtime/jolt"]
 
 [dev-dependencies]
 pollster.workspace = true

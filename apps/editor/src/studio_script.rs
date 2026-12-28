@@ -14,7 +14,7 @@ mod graph_ui;
 pub use gv_core::visual_script::codec::{decode, encode};
 
 #[derive(Default)]
-#[cfg(any(feature = "native", test))]
+#[cfg(test)]
 pub struct Playback(gv_core::visual_script::playback::Playback);
 
 fn impulse_supported(object: &Object) -> bool {
@@ -34,7 +34,7 @@ const IMPULSE_HINT: &str = "Apply impulse needs a dynamic primitive in the defau
 const CONTACT_HINT: &str =
     "Contact events need the default box physics backend; native contact callbacks are not integrated yet.";
 
-#[cfg(any(feature = "native", test))]
+#[cfg(test)]
 impl Playback {
     pub fn prepare(objects: &[Object]) -> Result<Self, String> {
         for object in objects {
@@ -59,7 +59,7 @@ impl Playback {
     }
 }
 
-#[cfg(any(feature = "native", test))]
+#[cfg(test)]
 impl std::ops::Deref for Playback {
     type Target = gv_core::visual_script::playback::Playback;
 
@@ -68,7 +68,7 @@ impl std::ops::Deref for Playback {
     }
 }
 
-#[cfg(any(feature = "native", test))]
+#[cfg(test)]
 impl std::ops::DerefMut for Playback {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
@@ -86,7 +86,7 @@ pub trait RuntimePlayback {
     fn set_breakpoint(&mut self, object: usize, node: usize, enabled: bool);
 }
 
-#[cfg(any(feature = "native", test))]
+#[cfg(test)]
 impl RuntimePlayback for Playback {
     fn ticks(&self) -> u64 {
         self.0.ticks()
