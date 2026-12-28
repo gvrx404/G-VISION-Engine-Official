@@ -70,6 +70,8 @@ pub fn register_character_system(schedule: &mut gv_ecs::schedule::Schedule) -> b
 }
 use serde::{Deserialize, Serialize};
 
+pub mod character_controller;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Action {
     MoveForward,

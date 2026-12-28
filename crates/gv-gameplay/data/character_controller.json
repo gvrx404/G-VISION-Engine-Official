@@ -1,0 +1,8 @@
+{
+  "walk_speed": 3.5,
+  "run_speed": 6.0,
+  "crouch_speed": 1.8,
+  "jump_speed": 5.0,
+  "slope_limit_degrees": 48.0,
+  "step_height": 0.35
+}
