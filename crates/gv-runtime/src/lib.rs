@@ -8,7 +8,7 @@ use gv_core::{
 use gv_gameplay::cargo_balance::{CargoBalance, CargoBalanceInput, CargoLoad};
 use gv_gameplay::character_controller::{CharacterController, CharacterControllerInput};
 use gv_gameplay::delivery_loop::DeliveryLoop;
-use gv_gameplay::surface_interaction::{FootstepEvent, SurfaceBlend, SurfaceInteraction};
+use gv_gameplay::surface_interaction::{SurfaceBlend, SurfaceInteraction};
 use gv_gameplay::water_interaction::{WaterEffect, WaterInteraction};
 use gv_physics::box_world::BoxWorld;
 use std::time::Duration;
@@ -18,6 +18,7 @@ use uuid::Uuid;
 pub mod jolt;
 pub mod water_config;
 pub use gv_gameplay::delivery_loop::{DeliveryPhase, DeliveryResult, DeliverySave, DeliverySettings};
+pub use gv_gameplay::surface_interaction::FootstepEvent;
 
 pub type ProjectWaterBody = gv_terrain::water::WaterBody;
 

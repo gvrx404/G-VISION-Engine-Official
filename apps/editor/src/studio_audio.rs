@@ -1,6 +1,7 @@
 //! Windows Studio audition panel for local WAVE files.
 use eframe::egui::{self, Context};
-use gv_audio::{device::DeviceOutput, wav, PcmClip, VoiceId, VoiceSettings};
+use glam::Vec3;
+use gv_audio::{device::DeviceOutput, wav, Listener, PcmClip, SpatialEmitter, VoiceId, VoiceSettings};
 use std::{io::Read, time::Duration};
 
 pub fn is_wave(path: &std::path::Path) -> bool {
@@ -22,6 +23,7 @@ pub struct AudioPreview {
     devices: Vec<String>,
     selected_device: Option<String>,
     status: String,
+    pub use_for_play_footsteps: bool,
 }
 
 impl Default for AudioPreview {
@@ -41,6 +43,7 @@ impl Default for AudioPreview {
             devices: Vec::new(),
             selected_device: None,
             status: String::new(),
+            use_for_play_footsteps: false,
         }
     }
 }
@@ -116,6 +119,27 @@ impl AudioPreview {
         Ok(())
     }
 
+    pub fn play_footstep(&mut self, position: Vec3, listener: Listener) -> Result<(), String> {
+        if !self.use_for_play_footsteps {
+            return Ok(());
+        }
+        let clip = self.clip.clone().ok_or("Load a WAVE clip to use Play footsteps")?;
+        if self.output.is_none() {
+            self.output = Some(DeviceOutput::open_named(16, self.selected_device.as_deref())?);
+        }
+        let output = self.output.as_ref().ok_or("Audio output did not initialize")?;
+        let mut mixer = output.mixer().lock().map_err(|_| "Mixer lock poisoned")?;
+        mixer.set_listener(listener).map_err(|error| error.to_string())?;
+        mixer
+            .play_spatial(
+                clip,
+                VoiceSettings { gain: self.gain, ..Default::default() },
+                SpatialEmitter { position, near: 0.5, far: 16.0 },
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     pub fn show(&mut self, ctx: &Context) {
         if !self.open {
             return;
@@ -184,6 +208,7 @@ impl AudioPreview {
                 }
             });
             if let Some(clip) = &self.clip {
+                ui.checkbox(&mut self.use_for_play_footsteps, "Use this WAVE for spatial Play footsteps");
                 let last = clip.frames() - 1;
                 self.position = self.position.min(last);
                 let (rect, response) = ui

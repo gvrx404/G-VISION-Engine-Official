@@ -476,6 +476,8 @@ struct Studio {
     animation_preview: studio_animation::AnimationPreview,
     #[cfg(all(windows, feature = "audio"))]
     audio_preview: studio_audio::AudioPreview,
+    #[cfg(all(windows, feature = "audio"))]
+    footstep_events: Vec<gv_runtime::FootstepEvent>,
     camera_recording: Option<camera_recording::CameraRecording>,
     objects: Vec<Object>,
     material_clipboard: Option<([f32; 4], Option<[f32; 2]>)>,
@@ -660,6 +662,28 @@ impl Studio {
                             format!("Paused at script node #{node} on object {}", self.objects[object].name)
                         },
                     );
+                }
+                #[cfg(all(windows, feature = "audio"))]
+                {
+                    self.footstep_events.clear();
+                    session.take_footstep_events(&mut self.footstep_events);
+                    if self.audio_preview.use_for_play_footsteps {
+                        let listener = gv_audio::Listener {
+                            position: self.focus,
+                            right: Vec3::new(self.yaw.cos(), 0.0, -self.yaw.sin()),
+                        };
+                        let emitter_position = session.controlled_body_index().and_then(|index| {
+                            gv_core::scene::scene_world_transforms(&self.objects)?.get(index).map(|pose| pose.position)
+                        });
+                        if let Some(position) = emitter_position {
+                            for _event in &self.footstep_events {
+                                if let Err(error) = self.audio_preview.play_footstep(position, listener) {
+                                    self.status = format!("Footstep playback failed: {error}");
+                                    break;
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -3846,6 +3870,8 @@ fn initial_studio() -> Studio {
         animation_preview: studio_animation::AnimationPreview::default(),
         #[cfg(all(windows, feature = "audio"))]
         audio_preview: studio_audio::AudioPreview::default(),
+        #[cfg(all(windows, feature = "audio"))]
+        footstep_events: Vec::new(),
         camera_recording: None,
         material_clipboard: None,
         extra_selection: std::collections::HashSet::new(),
