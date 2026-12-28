@@ -1501,12 +1501,39 @@ mod tests {
         ))
         .unwrap();
         let mut viewport = GpuViewport::new(&state).unwrap();
-        let geometry = gv_assets::gltf_skeleton::import_skinned_primitive(source.as_bytes(), 0, 0, 0).unwrap();
-        let skin = viewport.upload_skin(geometry).unwrap();
+        let animated = gv_assets::gltf_animation::import_animated_primitive(source.as_bytes(), 0, 0, 0).unwrap();
+        let static_mesh = gv_assets::mesh::import_obj("v 2 0 0\nv 3 0 0\nv 2 1 0\nf 1 2 3\n").unwrap();
+        let (mut vertices, mut indices, mut sections) = (Vec::new(), Vec::new(), Vec::new());
+        append_mesh_instance(
+            &static_mesh,
+            SceneTransform { position: Vec3::ZERO, rotation: glam::Quat::IDENTITY, scale: Vec3::ONE },
+            [1.; 4],
+            None,
+            &mut vertices,
+            &mut indices,
+            &mut sections,
+        )
+        .unwrap();
+        let scene_skin = viewport.upload_project_skin(&vertices, &indices, &sections, 0, animated).unwrap();
+        viewport
+            .update_project_skin(
+                &scene_skin,
+                0.,
+                SceneTransform { position: Vec3::ZERO, rotation: glam::Quat::IDENTITY, scale: Vec3::ONE },
+            )
+            .unwrap();
         let eye = Vec3::new(2., 2., 4.);
         let view = Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y);
         let texture = viewport
-            .render_with_skin(&egui::Context::default(), &[], view, eye, [3., 1.5], DEFAULT_LIGHTS, Some(&skin))
+            .render_with_skin(
+                &egui::Context::default(),
+                &[],
+                view,
+                eye,
+                [3., 1.5],
+                DEFAULT_LIGHTS,
+                Some(scene_skin.skin()),
+            )
             .unwrap();
         assert!(texture.is_some());
     }

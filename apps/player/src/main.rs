@@ -368,6 +368,13 @@ fn scene_bounds(data: &SceneRenderData) -> (Vec3, f32) {
         min = min.min(position);
         max = max.max(position);
     }
+    for (_, transform, animated) in &data.skinned_primitives {
+        for vertex in &animated.geometry.mesh.vertices {
+            let position = transform.position + transform.rotation * (vertex.position * transform.scale);
+            min = min.min(position);
+            max = max.max(position);
+        }
+    }
     if !min.is_finite() || !max.is_finite() {
         return (Vec3::ZERO, 4.);
     }
