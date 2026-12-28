@@ -969,6 +969,11 @@ mod tests {
         wrong[0].position[0] += 1.;
         renderer.upload_mesh(&wrong, &skin.mesh.indices).unwrap();
         assert!(renderer.update_imported_skin(&skin).is_err());
+        let mut combined_vertices = vec![skin.render_vertices()[0]];
+        combined_vertices.extend(skin.render_vertices());
+        let combined_indices = skin.mesh.indices.iter().map(|index| index + 1).collect::<Vec<_>>();
+        renderer.upload_mesh(&combined_vertices, &combined_indices).unwrap();
+        renderer.update_imported_skin_range(&skin, 1).unwrap();
         renderer.upload_mesh(&skin.render_vertices(), &skin.mesh.indices).unwrap();
         renderer.update_imported_skin(&skin).unwrap();
         let vertices = skin.render_vertices();

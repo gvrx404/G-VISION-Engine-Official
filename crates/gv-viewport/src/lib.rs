@@ -475,6 +475,7 @@ pub struct GpuViewport {
     previous_camera: [f32; 16],
     previous_lights: Option<ViewportLights>,
     mesh_dirty: bool,
+    skin_first_vertex: usize,
     mesh_textures: HashMap<usize, (Weak<MaterialTexture>, MeshTexture)>,
     mesh_texture_bytes: usize,
     last_frame: Instant,
@@ -626,14 +627,31 @@ impl GpuViewport {
         self.renderer.trim_water_geometry_capacity().map_err(|error| error.to_string())
     }
 
+    /// Set the first vertex occupied by an uploaded skin in the shared mesh batch.
+    pub fn set_skin_first_vertex(&mut self, first_vertex: usize) {
+        if self.skin_first_vertex != first_vertex {
+            self.skin_first_vertex = first_vertex;
+            self.mesh_dirty = true;
+        }
+    }
+
     pub fn upload_skin(
         &mut self,
         geometry: gv_assets::gltf_skeleton::ImportedSkinnedGeometry,
     ) -> Result<gv_render_wgpu::asset_skinning::ImportedSkinning, String> {
-        let skin = gv_render_wgpu::asset_skinning::ImportedSkinning::new(&self.renderer.gpu, geometry)
-            .map_err(|e| e.to_string())?;
+        let skin = self.prepare_skin(geometry)?;
         self.upload_mesh(&skin.render_vertices(), &skin.mesh.indices, &skin.mesh.sections)?;
+        self.skin_first_vertex = 0;
         Ok(skin)
+    }
+
+    /// Prepare a GPU skin without replacing the viewport's current static mesh batch.
+    pub fn prepare_skin(
+        &self,
+        geometry: gv_assets::gltf_skeleton::ImportedSkinnedGeometry,
+    ) -> Result<gv_render_wgpu::asset_skinning::ImportedSkinning, String> {
+        gv_render_wgpu::asset_skinning::ImportedSkinning::new(&self.renderer.gpu, geometry)
+            .map_err(|error| error.to_string())
     }
 
     pub fn update_skin_clip(
@@ -777,6 +795,7 @@ impl GpuViewport {
             previous_camera: [f32::NAN; 16],
             previous_lights: None,
             mesh_dirty: false,
+            skin_first_vertex: 0,
             mesh_textures: HashMap::new(),
             mesh_texture_bytes: 0,
             last_frame: Instant::now() - Duration::from_secs(1),
@@ -929,7 +948,11 @@ impl GpuViewport {
         self.renderer.set_tone_mapper(lights.tone_mapper);
         self.renderer.set_spot_light(lights.spot).map_err(|e| e.to_string())?;
         if let Some(skin) = skin {
-            self.renderer.update_imported_skin(skin).map_err(|e| e.to_string())?;
+            if self.skin_first_vertex == 0 {
+                self.renderer.update_imported_skin(skin).map_err(|e| e.to_string())?;
+            } else {
+                self.renderer.update_imported_skin_range(skin, self.skin_first_vertex).map_err(|e| e.to_string())?;
+            }
         }
         let output = self.target.create_view(&Default::default());
         let capture_gpu_timing = self.gpu_timing_enabled && self.timestamp_receiver.is_none();

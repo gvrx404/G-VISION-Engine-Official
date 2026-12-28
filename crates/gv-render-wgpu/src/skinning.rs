@@ -193,6 +193,10 @@ impl GpuSkinning {
         self.generation.load(Ordering::Acquire)
     }
 
+    pub fn vertex_count(&self) -> u32 {
+        self.vertex_count
+    }
+
     /// Upload a new pose with the same joint count before submitting the dispatch.
     pub fn update_palette(&self, queue: &Queue, matrices: &[Mat4]) -> Result<(), GpuError> {
         if matrices.len() != self.joint_count {
@@ -259,6 +263,8 @@ pub(crate) struct SkinMeshTarget {
     pipeline: ComputePipeline,
     bind: BindGroup,
     count: u32,
+    _offset: Buffer,
+    first_vertex: usize,
 }
 
 impl SkinMeshTarget {
@@ -267,18 +273,20 @@ impl SkinMeshTarget {
         skin: &GpuSkinning,
         mesh: &Buffer,
         previous: &Buffer,
-        count: usize,
+        total_count: usize,
+        first_vertex: usize,
     ) -> Result<Self, GpuError> {
+        let count = skin.vertex_count as usize;
         let stride = std::mem::size_of::<crate::MeshVertex>();
-        if count != skin.vertex_count as usize
+        if first_vertex.checked_add(count).is_none_or(|end| end > total_count)
             || std::mem::offset_of!(crate::MeshVertex, position) != 0
             || std::mem::offset_of!(crate::MeshVertex, normal) != 12
             || !stride.is_multiple_of(4)
         {
             return Err(GpuError::Frame("incompatible skinned mesh layout"));
         }
-        let mesh_size = count.checked_mul(stride).ok_or(GpuError::Frame("skin mesh size overflow"))? as u64;
-        let previous_size = count.checked_mul(12).ok_or(GpuError::Frame("skin history size overflow"))? as u64;
+        let mesh_size = total_count.checked_mul(stride).ok_or(GpuError::Frame("skin mesh size overflow"))? as u64;
+        let previous_size = total_count.checked_mul(12).ok_or(GpuError::Frame("skin history size overflow"))? as u64;
         let limit = gpu.device.limits().max_storage_buffer_binding_size;
         if mesh_size > limit || previous_size > limit {
             return Err(GpuError::Frame("skin mesh exceeds storage binding limits"));
@@ -295,6 +303,11 @@ impl SkinMeshTarget {
             entry_point: Some("main"),
             compilation_options: Default::default(),
             cache: None,
+        });
+        let offset = gpu.device.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("skin mesh vertex offset"),
+            contents: bytemuck::cast_slice(&[first_vertex as u32]),
+            usage: BufferUsages::UNIFORM,
         });
         let bind = gpu.device.create_bind_group(&BindGroupDescriptor {
             label: Some("skin mesh transfer"),
@@ -317,13 +330,21 @@ impl SkinMeshTarget {
                         size: std::num::NonZeroU64::new(previous_size),
                     }),
                 },
+                BindGroupEntry { binding: 3, resource: offset.as_entire_binding() },
             ],
         });
-        Ok(Self { source: skin.output.clone(), pipeline, bind, count: skin.vertex_count })
+        Ok(Self {
+            source: skin.output.clone(),
+            pipeline,
+            bind,
+            count: skin.vertex_count,
+            _offset: offset,
+            first_vertex,
+        })
     }
 
-    pub(crate) fn matches(&self, skin: &GpuSkinning) -> bool {
-        self.source == skin.output
+    pub(crate) fn matches(&self, skin: &GpuSkinning, first_vertex: usize) -> bool {
+        self.source == skin.output && self.first_vertex == first_vertex
     }
 
     pub(crate) fn encode(&self, encoder: &mut CommandEncoder) {
@@ -381,7 +402,7 @@ mod tests {
             usage: BufferUsages::STORAGE | BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
-        let target = SkinMeshTarget::new(&gpu, &skin, &mesh, &previous, 1).unwrap();
+        let target = SkinMeshTarget::new(&gpu, &skin, &mesh, &previous, 1, 0).unwrap();
         let stride = std::mem::size_of::<crate::MeshVertex>() as u64;
         let read = gpu.device.create_buffer(&BufferDescriptor {
             label: None,

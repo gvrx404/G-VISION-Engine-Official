@@ -4891,7 +4891,28 @@ impl ForwardRenderer {
         {
             return Err(GpuError::Frame("imported skin does not match uploaded mesh"));
         }
-        self.update_skinned_mesh(&skin.gpu, skin.current_bounds()?)
+        self.update_imported_skin_range(skin, 0)
+    }
+
+    /// Bind one imported skin to its contiguous vertex range in a mixed static and skinned mesh batch.
+    /// `first_vertex` is the start of the skin's vertices in the uploaded batch.
+    #[cfg(feature = "asset-skinning")]
+    pub fn update_imported_skin_range(
+        &mut self,
+        skin: &crate::asset_skinning::ImportedSkinning,
+        first_vertex: usize,
+    ) -> Result<(), GpuError> {
+        let batch = self.mesh_buffers.as_ref().ok_or(GpuError::Frame("no mesh batch"))?;
+        let end = first_vertex.checked_add(skin.mesh.vertices.len()).ok_or(GpuError::Frame("skin range overflow"))?;
+        if end > batch.vertex_count
+            || batch.current_positions[first_vertex..end]
+                .iter()
+                .zip(&skin.mesh.vertices)
+                .any(|(position, vertex)| *position != vertex.position.to_array())
+        {
+            return Err(GpuError::Frame("imported skin does not match uploaded vertex range"));
+        }
+        self.update_skinned_mesh_range(&skin.gpu, skin.current_bounds()?, first_vertex)
     }
 
     /// Dispatch skinning and transfer positions and normals into the current
@@ -4902,6 +4923,15 @@ impl ForwardRenderer {
         skin: &crate::skinning::GpuSkinning,
         bounds: (glam::Vec3, glam::Vec3),
     ) -> Result<(), GpuError> {
+        self.update_skinned_mesh_range(skin, bounds, 0)
+    }
+
+    pub fn update_skinned_mesh_range(
+        &mut self,
+        skin: &crate::skinning::GpuSkinning,
+        bounds: (glam::Vec3, glam::Vec3),
+        first_vertex: usize,
+    ) -> Result<(), GpuError> {
         if !bounds.0.is_finite() || !bounds.1.is_finite() || !bounds.0.cmple(bounds.1).all() {
             return Err(GpuError::Frame("invalid skinned mesh bounds"));
         }
@@ -4909,7 +4939,12 @@ impl ForwardRenderer {
         if batch.skin_pending {
             return Err(GpuError::Frame("skinned mesh already updated for this frame"));
         }
-        if batch.skin_target.as_ref().is_some_and(|target| !target.matches(skin)) {
+        let end =
+            first_vertex.checked_add(skin.vertex_count() as usize).ok_or(GpuError::Frame("skin range overflow"))?;
+        if end > batch.vertex_count {
+            return Err(GpuError::Frame("skin range exceeds mesh batch"));
+        }
+        if batch.skin_target.as_ref().is_some_and(|target| !target.matches(skin, first_vertex)) {
             return Err(GpuError::Frame("upload a new mesh before changing skin sources"));
         }
         if batch.skin_target.is_none() {
@@ -4919,6 +4954,7 @@ impl ForwardRenderer {
                 &batch.vertices,
                 &batch.previous_positions,
                 batch.vertex_count,
+                first_vertex,
             )?);
         }
         let target = batch.skin_target.as_ref().unwrap();
@@ -4927,7 +4963,9 @@ impl ForwardRenderer {
         target.encode(&mut encoder);
         self.gpu.queue.submit([encoder.finish()]);
         for draw in &mut batch.draws {
-            draw.bounds = bounds;
+            if draw.vertex_range.start < end && first_vertex < draw.vertex_range.end {
+                draw.bounds = bounds;
+            }
         }
         batch.refit_bounds();
         batch.skin_pending = true;
