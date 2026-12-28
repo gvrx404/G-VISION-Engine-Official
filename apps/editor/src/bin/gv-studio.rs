@@ -676,8 +676,8 @@ impl Studio {
                             gv_core::scene::scene_world_transforms(&self.objects)?.get(index).map(|pose| pose.position)
                         });
                         if let Some(position) = emitter_position {
-                            for _event in &self.footstep_events {
-                                if let Err(error) = self.audio_preview.play_footstep(position, listener) {
+                            for event in &self.footstep_events {
+                                if let Err(error) = self.audio_preview.play_footstep(event.sound, position, listener) {
                                     self.status = format!("Footstep playback failed: {error}");
                                     break;
                                 }

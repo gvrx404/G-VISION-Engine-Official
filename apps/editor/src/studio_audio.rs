@@ -24,6 +24,8 @@ pub struct AudioPreview {
     selected_device: Option<String>,
     status: String,
     pub use_for_play_footsteps: bool,
+    footstep_paths: [String; 4],
+    footstep_clips: [Option<PcmClip>; 4],
 }
 
 impl Default for AudioPreview {
@@ -44,6 +46,8 @@ impl Default for AudioPreview {
             selected_device: None,
             status: String::new(),
             use_for_play_footsteps: false,
+            footstep_paths: std::array::from_fn(|_| String::new()),
+            footstep_clips: std::array::from_fn(|_| None),
         }
     }
 }
@@ -119,11 +123,17 @@ impl AudioPreview {
         Ok(())
     }
 
-    pub fn play_footstep(&mut self, position: Vec3, listener: Listener) -> Result<(), String> {
-        if !self.use_for_play_footsteps {
-            return Ok(());
-        }
-        let clip = self.clip.clone().ok_or("Load a WAVE clip to use Play footsteps")?;
+    pub fn play_footstep(
+        &mut self,
+        sound: gv_runtime::FootstepSoundId,
+        position: Vec3,
+        listener: Listener,
+    ) -> Result<(), String> {
+        let slot = footstep_slot(sound);
+        let clip = self.footstep_clips[slot]
+            .clone()
+            .or_else(|| self.use_for_play_footsteps.then(|| self.clip.clone()).flatten());
+        let Some(clip) = clip else { return Ok(()) };
         if self.output.is_none() {
             self.output = Some(DeviceOutput::open_named(16, self.selected_device.as_deref())?);
         }
@@ -207,8 +217,29 @@ impl AudioPreview {
                     self.status = "Stopped".into();
                 }
             });
+            ui.collapsing("Surface-specific Play footsteps", |ui| {
+                for slot in 0..4 {
+                    ui.horizontal(|ui| {
+                        ui.label(footstep_name(slot));
+                        ui.text_edit_singleline(&mut self.footstep_paths[slot]);
+                        if ui.button("Load").clicked() {
+                            let path = std::path::PathBuf::from(&self.footstep_paths[slot]);
+                            match load_wave(&path) {
+                                Ok(clip) => {
+                                    self.footstep_clips[slot] = Some(clip);
+                                    self.status = format!("Loaded {} footstep clip", footstep_name(slot));
+                                }
+                                Err(error) => self.status = error,
+                            }
+                        }
+                        if self.footstep_clips[slot].is_some() {
+                            ui.label("Loaded");
+                        }
+                    });
+                }
+            });
             if let Some(clip) = &self.clip {
-                ui.checkbox(&mut self.use_for_play_footsteps, "Use this WAVE for spatial Play footsteps");
+                ui.checkbox(&mut self.use_for_play_footsteps, "Use this WAVE for unmapped Play footsteps");
                 let last = clip.frames() - 1;
                 self.position = self.position.min(last);
                 let (rect, response) = ui
@@ -292,6 +323,30 @@ impl AudioPreview {
     }
 }
 
+fn load_wave(path: &std::path::Path) -> Result<PcmClip, String> {
+    const MAX_BYTES: u64 = 128 * 1024 * 1024;
+    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("WAVE file exceeds 128 MiB".into());
+    }
+    wav::decode(&bytes, 10_000_000).map_err(|error| error.to_string())
+}
+
+fn footstep_slot(sound: gv_runtime::FootstepSoundId) -> usize {
+    match sound {
+        gv_runtime::FootstepSoundId::SoftStep => 0,
+        gv_runtime::FootstepSoundId::StoneStep => 1,
+        gv_runtime::FootstepSoundId::WetStep => 2,
+        gv_runtime::FootstepSoundId::Splash => 3,
+    }
+}
+
+fn footstep_name(slot: usize) -> &'static str {
+    ["SoftStep / soil", "StoneStep / rock", "WetStep / mud", "Splash / water"].get(slot).copied().unwrap_or("Footstep")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,5 +356,13 @@ mod tests {
         assert!(is_wave(std::path::Path::new("sound.WAV")));
         assert!(!is_wave(std::path::Path::new("sound.wav.glb")));
         assert!(!is_wave(std::path::Path::new("sound")));
+    }
+
+    #[test]
+    fn maps_each_runtime_footstep_sound_to_a_stable_clip_slot() {
+        assert_eq!(footstep_slot(gv_runtime::FootstepSoundId::SoftStep), 0);
+        assert_eq!(footstep_slot(gv_runtime::FootstepSoundId::StoneStep), 1);
+        assert_eq!(footstep_slot(gv_runtime::FootstepSoundId::WetStep), 2);
+        assert_eq!(footstep_slot(gv_runtime::FootstepSoundId::Splash), 3);
     }
 }
