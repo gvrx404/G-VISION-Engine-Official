@@ -111,6 +111,45 @@ impl CharacterController {
     }
 }
 
+/// Step controller motors through a shared collision resolver and keep their
+/// ECS transforms in sync. Failed input or collision queries leave the motor untouched.
+pub fn step_characters_with_controller(
+    world: &mut gv_ecs::World,
+    controller: CharacterController,
+    dt: f32,
+    mut input: impl FnMut(gv_ecs::Entity) -> CharacterControllerInput,
+    mut resolve: impl FnMut(gv_ecs::Entity, Vec3, Vec3) -> Option<(Vec3, bool)>,
+) -> bool {
+    if !dt.is_finite() || dt < 0.0 {
+        return false;
+    }
+    world.for_each_pair_mut::<CharacterMotor, gv_ecs::Transform>(|entity, motor, transform| {
+        let Some(mut next) = controller.proposed_step(motor, input(entity), dt) else { return };
+        let Some((position, grounded)) = resolve(entity, motor.position, next.position) else { return };
+        if !position.is_finite() {
+            return;
+        }
+        if dt > 0.0 {
+            let actual = (position - motor.position) / dt;
+            if !actual.is_finite() {
+                return;
+            }
+            for axis in 0..3 {
+                if (position[axis] - next.position[axis]).abs() > 0.0001 {
+                    next.velocity[axis] = actual[axis];
+                }
+            }
+        }
+        if grounded && next.velocity.y <= 0.0 {
+            next.velocity.y = 0.0;
+        }
+        next.position = position;
+        next.grounded = grounded;
+        *motor = next;
+        transform.translation = position;
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,5 +190,28 @@ mod tests {
         let controller = CharacterController::defaults().unwrap();
         let bad = CharacterControllerInput { wish_direction: Vec3::splat(f32::NAN), ..input(false, false) };
         assert!(controller.movement(bad).is_none());
+    }
+
+    #[test]
+    fn ecs_step_uses_controller_speed_and_collision_result_atomically() {
+        let controller = CharacterController::defaults().unwrap();
+        let mut world = gv_ecs::World::new();
+        let entity = world.spawn();
+        world.insert(
+            entity,
+            CharacterMotor { position: Vec3::ZERO, velocity: Vec3::ZERO, speed: 0.0, jump_speed: 0.0, grounded: true },
+        );
+        world.insert(entity, gv_ecs::Transform::default());
+        let stepped = step_characters_with_controller(
+            &mut world,
+            controller,
+            1.0 / 60.0,
+            |_| input(true, false),
+            |_, _, proposed| Some((Vec3::new(proposed.x.min(0.05), 0.0, proposed.z), true)),
+        );
+        assert!(stepped);
+        assert_eq!(world.get::<CharacterMotor>(entity).unwrap().position, Vec3::X * 0.05);
+        assert_eq!(world.get::<gv_ecs::Transform>(entity).unwrap().translation, Vec3::X * 0.05);
+        assert_eq!(world.get::<CharacterMotor>(entity).unwrap().velocity.x, 3.0);
     }
 }
