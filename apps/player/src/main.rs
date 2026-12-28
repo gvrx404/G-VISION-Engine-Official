@@ -23,6 +23,7 @@ struct Player {
     last_frame: std::time::Instant,
     camera_target: Vec3,
     camera: PlayCamera,
+    camera_follow: gv_runtime::CameraFollow,
 }
 
 impl Player {
@@ -70,6 +71,7 @@ impl Player {
             last_frame: std::time::Instant::now(),
             camera_target,
             camera,
+            camera_follow: camera_follow_from_config(include_str!("../data/camera_follow.txt"))?,
         })
     }
 
@@ -220,6 +222,7 @@ impl Player {
         })();
         match started {
             Ok((simulation, objects)) => {
+                self.camera_follow.reset();
                 self.simulation = Some(simulation);
                 self.simulation_objects = Some(objects);
                 self.simulation_error = None;
@@ -230,6 +233,7 @@ impl Player {
     }
 
     fn stop_play(&mut self) {
+        self.camera_follow.reset();
         self.simulation = None;
         self.simulation_objects = None;
         self.simulation_error = None;
@@ -346,7 +350,7 @@ impl eframe::App for Player {
         }
         if let (Some(simulation), Some(objects)) = (&self.simulation, &self.simulation_objects) {
             if let Some(target) = controlled_character_position(simulation, objects) {
-                self.camera_target = target;
+                self.camera_target = smoothed_play_target(&mut self.camera_follow, target, frame_delta);
             }
         }
         if let Some(error) = &self.viewport_error {
@@ -453,6 +457,29 @@ fn controlled_character_position(
 ) -> Option<Vec3> {
     let index = simulation.controlled_body_index()?;
     gv_core::scene::scene_world_transforms(objects)?.get(index).map(|transform| transform.position)
+}
+
+fn smoothed_play_target(follow: &mut gv_runtime::CameraFollow, target: Vec3, delta: std::time::Duration) -> Vec3 {
+    follow.step(target, delta.as_secs_f32()).unwrap_or(target)
+}
+
+fn camera_follow_from_config(source: &str) -> Result<gv_runtime::CameraFollow, String> {
+    let mut values = source.split_whitespace();
+    let response_seconds = values
+        .next()
+        .ok_or("Camera follow data is missing response seconds")?
+        .parse::<f32>()
+        .map_err(|error| error.to_string())?;
+    let snap_distance = values
+        .next()
+        .ok_or("Camera follow data is missing snap distance")?
+        .parse::<f32>()
+        .map_err(|error| error.to_string())?;
+    if values.next().is_some() {
+        return Err("Camera follow data has extra values".into());
+    }
+    gv_runtime::CameraFollow::new(response_seconds, snap_distance)
+        .ok_or_else(|| "Camera follow data contains invalid values".to_owned())
 }
 
 fn scene_bounds(data: &SceneRenderData) -> (Vec3, f32) {
@@ -599,6 +626,25 @@ mod tests {
         let simulation =
             gv_runtime::PlaySession::new(&objects, physics, std::time::Duration::from_nanos(7_812_500), 8).unwrap();
         assert_eq!(controlled_character_position(&simulation, &objects), Some(object.position));
+    }
+
+    #[test]
+    fn play_camera_smooths_small_motion_and_snaps_large_teleports() {
+        let mut follow = gv_runtime::CameraFollow::new(0.15, 10.0).unwrap();
+        assert_eq!(smoothed_play_target(&mut follow, Vec3::ZERO, std::time::Duration::ZERO), Vec3::ZERO);
+        let target = smoothed_play_target(&mut follow, Vec3::X, std::time::Duration::from_millis(16));
+        assert!(target.x > 0.0 && target.x < 1.0);
+        assert_eq!(
+            smoothed_play_target(&mut follow, Vec3::X * 20.0, std::time::Duration::from_millis(16)),
+            Vec3::X * 20.0
+        );
+    }
+
+    #[test]
+    fn camera_follow_data_rejects_invalid_or_extra_values() {
+        assert!(camera_follow_from_config("0.15 10.0\n").is_ok());
+        assert!(camera_follow_from_config("NaN 10.0").is_err());
+        assert!(camera_follow_from_config("0.15 10.0 unexpected").is_err());
     }
     use gv_core::scene::{
         encode_document, PointSettings, SceneDocument, SceneObject, SceneProgram, SpotSettings, SunSettings,

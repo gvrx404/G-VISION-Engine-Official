@@ -17,6 +17,7 @@ use uuid::Uuid;
 #[cfg(feature = "jolt")]
 pub mod jolt;
 pub mod water_config;
+pub use gv_gameplay::camera::CameraFollow;
 pub use gv_gameplay::delivery_loop::{DeliveryPhase, DeliveryResult, DeliverySave, DeliverySettings};
 pub use gv_gameplay::surface_interaction::FootstepEvent;
 
