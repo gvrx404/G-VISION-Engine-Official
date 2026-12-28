@@ -1,5 +1,5 @@
 //! Fixed-step project simulation shared by runtime hosts.
-use glam::{Quat, Vec3};
+use glam::{DVec2, Quat, Vec2, Vec3};
 use gv_core::{
     scene::{apply_scene_world_poses, validate_hierarchy, SceneObject, SceneTransform},
     visual_script::playback::{Playback, TickResult},
@@ -8,6 +8,7 @@ use gv_core::{
 use gv_gameplay::cargo_balance::{CargoBalance, CargoBalanceInput, CargoLoad};
 use gv_gameplay::character_controller::{CharacterController, CharacterControllerInput};
 use gv_gameplay::surface_interaction::{FootstepEvent, SurfaceBlend, SurfaceInteraction};
+use gv_gameplay::water_interaction::{WaterEffect, WaterInteraction};
 use gv_physics::box_world::BoxWorld;
 use std::time::Duration;
 use uuid::Uuid;
@@ -31,6 +32,9 @@ pub struct PlaySession {
     surface_blend: SurfaceBlend,
     footstep_events: Vec<FootstepEvent>,
     terrain_surfaces: Vec<(gv_terrain::TerrainRegion, SceneTransform)>,
+    water_bodies: Vec<(gv_terrain::water::WaterBody, Vec2)>,
+    water_interaction: WaterInteraction,
+    rain_intensity: f32,
     #[cfg(feature = "jolt")]
     jolt: Option<jolt::JoltSession>,
     ticks: u64,
@@ -85,6 +89,9 @@ impl PlaySession {
             surface_blend,
             footstep_events: Vec::new(),
             terrain_surfaces: Vec::new(),
+            water_bodies: Vec::new(),
+            water_interaction: WaterInteraction::with_defaults()?,
+            rain_intensity: 0.0,
             #[cfg(feature = "jolt")]
             jolt: None,
             ticks: 0,
@@ -168,6 +175,28 @@ impl PlaySession {
         true
     }
 
+    /// Register a finite water body and its horizontal current velocity in meters per second.
+    pub fn register_water_body(&mut self, body: gv_terrain::water::WaterBody, current: Vec2) -> bool {
+        const MAX_WATER_BODIES: usize = 256;
+        if !current.is_finite()
+            || self.water_bodies.len() >= MAX_WATER_BODIES
+            || self.water_bodies.try_reserve(1).is_err()
+        {
+            return false;
+        }
+        self.water_bodies.push((body, current));
+        true
+    }
+
+    /// Set deterministic rain intensity for upcoming fixed ticks, from zero to one.
+    pub fn set_rain_intensity(&mut self, intensity: f32) -> bool {
+        if !intensity.is_finite() || !(0.0..=1.0).contains(&intensity) {
+            return false;
+        }
+        self.rain_intensity = intensity;
+        true
+    }
+
     /// Move pending deterministic footstep events into a reusable host buffer.
     pub fn take_footstep_events(&mut self, output: &mut Vec<FootstepEvent>) {
         output.clear();
@@ -243,6 +272,7 @@ impl PlaySession {
             return TickResult::Failed;
         }
         self.update_surface_from_scene(objects);
+        let Some(water_effect) = self.water_effect_from_scene(objects, fixed_delta) else { return TickResult::Failed };
         #[cfg(feature = "jolt")]
         let result = {
             let (scripts, box_physics, jolt) = (&mut self.scripts, &mut self.physics, &mut self.jolt);
@@ -265,7 +295,9 @@ impl PlaySession {
         } else {
             None
         };
-        let speed_scale = (cargo_step.map_or(1.0, |step| step.speed_scale) * self.surface_blend.grip).clamp(0.0, 1.0);
+        let speed_scale =
+            (cargo_step.map_or(1.0, |step| step.speed_scale) * self.surface_blend.grip * water_effect.grip_scale)
+                .clamp(0.0, 1.0);
         let mut controller_input = self.controller_input;
         if cargo_step.is_some_and(|step| !step.can_run) {
             controller_input.run = false;
@@ -277,7 +309,7 @@ impl PlaySession {
             });
             let (grounded, fall_impact) = {
                 let Some(jolt) = &mut self.jolt else { return TickResult::Failed };
-                if !jolt.step(objects, controller_input, speed_scale, fixed_delta) {
+                if !jolt.step(objects, controller_input, speed_scale, water_effect.current_acceleration, fixed_delta) {
                     return TickResult::Failed;
                 }
                 (jolt.character_grounded(), jolt.take_fall_impact())
@@ -319,7 +351,12 @@ impl PlaySession {
             ) else {
                 return TickResult::Failed;
             };
-            let velocity = Vec3::new(proposed.velocity.x, body.velocity.y, proposed.velocity.z);
+            let dt = fixed_delta.as_secs_f32();
+            let velocity = Vec3::new(
+                proposed.velocity.x + water_effect.current_acceleration.x * dt,
+                body.velocity.y,
+                proposed.velocity.z + water_effect.current_acceleration.y * dt,
+            );
             if !self.physics.set_velocity(index, velocity) {
                 return TickResult::Failed;
             }
@@ -401,6 +438,34 @@ impl PlaySession {
                 }
             }
         }
+    }
+
+    fn water_effect_from_scene(&self, objects: &[SceneObject], fixed_delta: Duration) -> Option<WaterEffect> {
+        let transforms = gv_core::scene::scene_world_transforms(objects)?;
+        let character = self.controlled_body.and_then(|index| transforms.get(index).copied());
+        let body_velocity = self
+            .controlled_body
+            .and_then(|index| self.physics.bodies().get(index))
+            .map_or(Vec2::ZERO, |body| Vec2::new(body.velocity.x, body.velocity.z));
+        let mut depth = 0.0_f32;
+        let mut current = Vec2::ZERO;
+        if let Some(character) = character {
+            let position = DVec2::new(f64::from(character.position.x), f64::from(character.position.z));
+            let seconds = self.ticks as f64 * fixed_delta.as_secs_f64();
+            let mut highest = f64::NEG_INFINITY;
+            for (body, flow) in &self.water_bodies {
+                if !body.contains(position) {
+                    continue;
+                }
+                let Some(sample) = body.surface.sample(position, seconds) else { continue };
+                if sample.height > highest {
+                    highest = sample.height;
+                    depth = (sample.height - f64::from(character.position.y)).max(0.0) as f32;
+                    current = *flow;
+                }
+            }
+        }
+        self.water_interaction.effect(depth, current, body_velocity, self.rain_intensity)
     }
 }
 
@@ -555,6 +620,47 @@ mod tests {
         session.take_footstep_events(&mut events);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].sound, FootstepSoundId::WetStep);
+    }
+
+    #[test]
+    fn registered_water_current_pushes_and_rain_reduces_controller_grip() {
+        use glam::DVec2;
+        use gv_terrain::water::{WaterBody, WaterSurface};
+
+        let player = {
+            let mut player = object("river walker", Vec3::new(0.0, 0.5, 0.0));
+            player.dynamic_body = true;
+            player
+        };
+        let make_session = || {
+            let physics = box_world_for_scene(std::slice::from_ref(&player), &[None]).unwrap();
+            let mut session =
+                PlaySession::new(std::slice::from_ref(&player), physics, Duration::from_millis(10), 4).unwrap();
+            let water =
+                WaterBody::new(DVec2::splat(-10.0), DVec2::splat(10.0), WaterSurface::new(1.0, Vec::new()).unwrap())
+                    .unwrap();
+            assert!(session.register_water_body(water, Vec2::X * 2.0));
+            session
+        };
+
+        let mut current_session = make_session();
+        let mut current_objects = vec![player.clone()];
+        assert_eq!(current_session.tick_fixed(&mut current_objects, Duration::from_millis(10)), TickResult::Complete);
+        assert!(current_objects[0].position.x > 0.0);
+
+        let mut dry_session = make_session();
+        let mut rainy_session = make_session();
+        assert!(rainy_session.set_rain_intensity(1.0));
+        let mut dry_objects = vec![player.clone()];
+        let mut rainy_objects = vec![player];
+        dry_session.set_character_input(Vec3::X, true, false, false);
+        rainy_session.set_character_input(Vec3::X, true, false, false);
+        for _ in 0..20 {
+            assert_eq!(dry_session.tick_fixed(&mut dry_objects, Duration::from_millis(10)), TickResult::Complete);
+            assert_eq!(rainy_session.tick_fixed(&mut rainy_objects, Duration::from_millis(10)), TickResult::Complete);
+        }
+        assert!(rainy_objects[0].position.x < dry_objects[0].position.x);
+        assert!(!rainy_session.set_rain_intensity(f32::NAN));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use glam::{Quat, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use gv_core::scene::{apply_scene_world_poses, scene_world_transforms, SceneObject};
 use gv_gameplay::character_controller::{CharacterController, CharacterControllerInput};
 use gv_jolt::{character_motion::CapsuleMotion, Physics, RigidBody};
@@ -76,6 +76,7 @@ impl JoltSession {
         objects: &mut [SceneObject],
         input: CharacterControllerInput,
         speed_scale: f32,
+        current_acceleration: Vec2,
         dt: Duration,
     ) -> bool {
         self.fall_impact = None;
@@ -96,7 +97,11 @@ impl JoltSession {
             else {
                 return false;
             };
-            let delta = proposed.position - motor.position;
+            if !current_acceleration.is_finite() {
+                return false;
+            }
+            let current_delta = current_acceleration * seconds * seconds;
+            let delta = proposed.position - motor.position + Vec3::new(current_delta.x, 0.0, current_delta.y);
             let stepped = if delta.y <= 0.0 {
                 self.motion
                     .move_with_step(
@@ -134,7 +139,8 @@ impl JoltSession {
                 return false;
             }
             motor.position = vertical.position;
-            motor.velocity = proposed.velocity;
+            motor.velocity =
+                proposed.velocity + Vec3::new(current_acceleration.x * seconds, 0.0, current_acceleration.y * seconds);
             motor.grounded = grounded;
             self.fall_impact = fall_impact;
         }
