@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 #[cfg(feature = "jolt")]
 pub mod jolt;
+pub mod water_config;
 
 /// Script playback and a selected physics world advanced from the same bounded fixed clock.
 pub struct PlaySession {
@@ -198,6 +199,32 @@ impl PlaySession {
         }
         self.rain_intensity = intensity;
         true
+    }
+
+    /// Atomically replace project water regions and rain intensity from validated settings.
+    pub fn configure_water(&mut self, settings: water_config::WaterProjectSettings) -> Result<(), String> {
+        if settings.bodies.len() > 256 {
+            return Err("Water configuration exceeds 256 bodies".into());
+        }
+        if !settings.rain_intensity.is_finite() || !(0.0..=1.0).contains(&settings.rain_intensity) {
+            return Err("Rain intensity must be finite and between zero and one".into());
+        }
+        let mut bodies = Vec::new();
+        bodies.try_reserve_exact(settings.bodies.len()).map_err(|error| error.to_string())?;
+        for region in settings.bodies {
+            let surface = gv_terrain::water::WaterSurface::new(region.level, Vec::new())
+                .ok_or("Water region has an invalid surface level")?;
+            let body = gv_terrain::water::WaterBody::new(region.min, region.max, surface)
+                .ok_or("Water region has invalid bounds")?;
+            if !region.current.is_finite() || region.current.abs().max_element() > 50.0 {
+                return Err("Water current exceeds 50 m/s per axis".into());
+            }
+            bodies.push((body, region.current));
+        }
+        self.water_bodies = bodies;
+        self.rain_intensity = settings.rain_intensity;
+        self.water_velocity = Vec2::ZERO;
+        Ok(())
     }
 
     /// Move pending deterministic footstep events into a reusable host buffer.

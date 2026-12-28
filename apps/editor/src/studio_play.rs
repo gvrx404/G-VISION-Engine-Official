@@ -8,7 +8,11 @@ pub fn box_world(objects: &[Object], meshes: &studio_mesh::MeshLibrary) -> Optio
     gv_runtime::box_world_for_scene(objects, &local_half_extents)
 }
 
-pub fn start_session(objects: &[Object], meshes: &studio_mesh::MeshLibrary) -> Result<gv_runtime::PlaySession, String> {
+pub fn start_session_in_project(
+    objects: &[Object],
+    meshes: &studio_mesh::MeshLibrary,
+    project_root: Option<&std::path::Path>,
+) -> Result<gv_runtime::PlaySession, String> {
     #[cfg(feature = "native")]
     if let Some(object) = objects.iter().find(|object| object.script.uses_contact()) {
         return Err(format!(
@@ -24,6 +28,13 @@ pub fn start_session(objects: &[Object], meshes: &studio_mesh::MeshLibrary) -> R
             if let Some(region) = meshes.terrain_region(name) {
                 session.register_terrain_surface(region, transform);
             }
+        }
+    }
+    if let Some(root) = project_root {
+        let water_relative = std::path::Path::new("assets/water.gvwater");
+        if root.join(water_relative).is_file() {
+            let path = gv_project::resolve_asset(root, water_relative)?;
+            session.configure_water(gv_runtime::water_config::WaterProjectSettings::read_file(&path)?)?;
         }
     }
     #[cfg(feature = "native")]
@@ -97,7 +108,7 @@ mod tests {
     #[test]
     fn shared_studio_session_moves_and_syncs_the_character() {
         let mut objects = vec![character()];
-        let mut session = start_session(&objects, &studio_mesh::MeshLibrary::default()).unwrap();
+        let mut session = start_session_in_project(&objects, &studio_mesh::MeshLibrary::default(), None).unwrap();
         session.set_character_input(Vec3::X, true, false, false);
         assert_eq!(
             session.tick_fixed(&mut objects, std::time::Duration::from_nanos(1_000_000_000 / 128)),
@@ -105,5 +116,22 @@ mod tests {
         );
         assert!(objects[0].position.x > 0.02, "{:?}", objects[0].position);
         assert!(objects[0].position.y > 0.4, "{:?}", objects[0].position);
+    }
+
+    #[test]
+    fn project_water_file_drives_river_current_in_studio_play() {
+        let root = std::env::temp_dir().join(format!("gv-studio-water-{}", uuid::Uuid::new_v4()));
+        let assets = root.join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::write(assets.join("water.gvwater"), "GWW1 0.0\nbody -10 -10 10 10 1.0 2.0 0.0\n").unwrap();
+        let mut objects = vec![character()];
+        let mut session =
+            start_session_in_project(&objects, &studio_mesh::MeshLibrary::default(), Some(&root)).unwrap();
+        assert_eq!(
+            session.tick_fixed(&mut objects, std::time::Duration::from_millis(10)),
+            super::super::studio_script::TickResult::Complete
+        );
+        assert!(objects[0].position.x > 0.0);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -601,13 +601,14 @@ impl Studio {
             self.step_requested = false;
             self.status = "Stopped play session".into();
         } else {
-            self.runtime_session = match studio_play::start_session(&self.objects, &self.meshes) {
-                Ok(session) => Some(session),
-                Err(message) => {
-                    self.status = message;
-                    return;
-                }
-            };
+            self.runtime_session =
+                match studio_play::start_session_in_project(&self.objects, &self.meshes, self.project.as_deref()) {
+                    Ok(session) => Some(session),
+                    Err(message) => {
+                        self.status = message;
+                        return;
+                    }
+                };
             self.clock = gv_core::FixedClock::new(std::time::Duration::from_nanos(7_812_500), 8);
             self.snapshot = Some(PlaySnapshot {
                 camera: self.objects.iter().position(|o| o.camera.is_some()),

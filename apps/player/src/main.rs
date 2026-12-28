@@ -165,6 +165,11 @@ impl Player {
                 .ok_or_else(|| "Could not create the built-in box physics world".to_owned())?;
             let mut session =
                 gv_runtime::PlaySession::new(&objects, physics, std::time::Duration::from_nanos(7_812_500), 8)?;
+            let water_relative = std::path::Path::new("assets/water.gvwater");
+            if self.root.join(water_relative).is_file() {
+                let path = gv_project::resolve_asset(&self.root, water_relative)?;
+                session.configure_water(gv_runtime::water_config::WaterProjectSettings::read_file(&path)?)?;
+            }
             if let Some(transforms) = gv_core::scene::scene_world_transforms(&objects) {
                 for (index, region) in &self.render_data.terrain_surfaces {
                     if let Some(transform) = transforms.get(*index).copied() {
@@ -574,6 +579,46 @@ mod tests {
         assert!(player.simulation.is_none());
         assert!(player.simulation_objects.is_none());
         assert_eq!(player.scene.objects[0], object);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn project_water_file_is_loaded_before_player_play() {
+        let root = std::env::temp_dir().join(format!("gv-player-water-{}", uuid::Uuid::new_v4()));
+        let object = SceneObject {
+            id: uuid::Uuid::new_v4(),
+            parent: None,
+            name: "River character".into(),
+            position: Vec3::new(0.0, 0.5, 0.0),
+            size: Vec3::ONE,
+            rotation: Quat::IDENTITY,
+            mesh: None,
+            material: [0.3, 0.5, 0.8, 0.],
+            pbr_override: None,
+            dynamic_body: true,
+            script: SceneProgram::default(),
+            camera: None,
+        };
+        let scene = SceneDocument {
+            objects: vec![object.clone()],
+            sun: SunSettings::default(),
+            point: PointSettings::default(),
+            spot: SpotSettings::default(),
+        };
+        gv_project::create(&root, &encode_document(&scene)).unwrap();
+        std::fs::write(root.join("assets/water.gvwater"), "GWW1 0\nbody -5 -5 5 5 1 2 0\n").unwrap();
+        let mut player = Player::open(&root, None).unwrap();
+        player.start_play();
+        assert!(player.simulation.is_some(), "player should create a shared play session");
+        player
+            .simulation
+            .as_mut()
+            .unwrap()
+            .advance(player.simulation_objects.as_mut().unwrap(), std::time::Duration::from_nanos(7_812_500))
+            .unwrap();
+        let played_position = player.simulation_objects.as_ref().unwrap()[0].position;
+        assert!(played_position.x > 0.0, "project current should move the character: {played_position:?}");
+        player.stop_play();
         std::fs::remove_dir_all(root).unwrap();
     }
 
