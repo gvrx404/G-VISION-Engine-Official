@@ -1417,6 +1417,7 @@ dependencies = [
  "glam",
  "gv-core",
  "gv-gameplay",
+ "gv-jolt",
  "gv-physics",
  "uuid",
 ]

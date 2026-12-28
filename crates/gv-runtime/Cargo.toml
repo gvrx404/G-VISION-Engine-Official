@@ -5,11 +5,15 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+jolt = ["dep:gv-jolt", "gv-gameplay/jolt"]
+
 [dependencies]
 glam.workspace = true
 gv-core = { path = "../gv-core" }
 gv-physics = { path = "../gv-physics" }
 gv-gameplay = { path = "../gv-gameplay" }
+gv-jolt = { path = "../gv-jolt", optional = true }
 uuid.workspace = true
 
 [[bench]]

@@ -265,6 +265,17 @@ int gv_force_torque(void* w,int handle,const float* force,const float* torque) t
     api.AddForceAndTorque(entry->id,vec(force),vec(torque));
     return 1;
 } catch (...){return 0;}
+int gv_set_velocity(void* w,int handle,const float* velocity) try {
+    if(!w || !velocity) return 0;
+    auto& p=*static_cast<World*>(w);
+    auto* entry=p.lookup(handle);
+    if(!entry) return 0;
+    auto& api=p.sim.GetBodyInterface();
+    if(api.GetMotionType(entry->id)!=EMotionType::Dynamic) return 0;
+    api.SetLinearVelocity(entry->id,vec(velocity));
+    api.ActivateBody(entry->id);
+    return 1;
+} catch (...){return 0;}
 int gv_step(void* w,float dt) try {
     auto& p=*static_cast<World*>(w);
     return p.sim.Update(dt,1,&p.temp,&p.jobs)==EPhysicsUpdateError::None;

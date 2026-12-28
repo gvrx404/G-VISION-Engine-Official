@@ -10,6 +10,9 @@ use gv_physics::box_world::BoxWorld;
 use std::time::Duration;
 use uuid::Uuid;
 
+#[cfg(feature = "jolt")]
+pub mod jolt;
+
 /// Script playback and a selected physics world advanced from the same bounded fixed clock.
 pub struct PlaySession {
     scripts: Playback,
@@ -20,6 +23,8 @@ pub struct PlaySession {
     controller: CharacterController,
     controlled_body: Option<usize>,
     controller_input: CharacterControllerInput,
+    #[cfg(feature = "jolt")]
+    jolt: Option<jolt::JoltSession>,
     ticks: u64,
 }
 
@@ -64,8 +69,29 @@ impl PlaySession {
                 crouch: false,
                 jump: false,
             },
+            #[cfg(feature = "jolt")]
+            jolt: None,
             ticks: 0,
         })
+    }
+
+    #[cfg(feature = "jolt")]
+    pub fn with_jolt_backend(
+        mut self,
+        physics: gv_jolt::Physics,
+        bodies: Vec<Option<gv_jolt::RigidBody>>,
+        character_index: Option<usize>,
+        character_motion: gv_jolt::character_motion::CapsuleMotion,
+    ) -> Result<Self, String> {
+        self.jolt = Some(jolt::JoltSession::new(
+            physics,
+            bodies,
+            character_index,
+            character_motion,
+            self.controller,
+            &self.object_ids,
+        )?);
+        Ok(self)
     }
 
     pub fn physics(&self) -> &BoxWorld {
@@ -144,10 +170,28 @@ impl PlaySession {
         {
             return TickResult::Failed;
         }
+        #[cfg(feature = "jolt")]
+        let result = {
+            let (scripts, box_physics, jolt) = (&mut self.scripts, &mut self.physics, &mut self.jolt);
+            scripts.tick_debug(objects, fixed_delta, |index, impulse| {
+                let box_applied = box_physics.apply_impulse(index, impulse);
+                let jolt_applied = jolt.as_mut().is_none_or(|native| native.apply_impulse(index, impulse, fixed_delta));
+                box_applied && jolt_applied
+            })
+        };
+        #[cfg(not(feature = "jolt"))]
         let result =
             self.scripts.tick_debug(objects, fixed_delta, |index, impulse| self.physics.apply_impulse(index, impulse));
         if result != TickResult::Complete {
             return result;
+        }
+        #[cfg(feature = "jolt")]
+        if let Some(jolt) = &mut self.jolt {
+            if !jolt.step(objects, self.controller_input, fixed_delta) || !self.scripts.queue_contacts(&[]) {
+                return TickResult::Failed;
+            }
+            self.ticks = self.ticks.saturating_add(1);
+            return TickResult::Complete;
         }
         if let Some(index) = self.controlled_body {
             let Some(body) = self.physics.bodies().get(index).copied() else { return TickResult::Failed };
@@ -286,6 +330,25 @@ mod tests {
         assert_eq!(session.tick_fixed(&mut objects, Duration::from_millis(10)), TickResult::Complete);
         assert!((objects[0].position.x - 0.06).abs() < 1e-6);
         assert_eq!(objects[0].position, session.physics().bodies()[0].position);
+    }
+
+    #[cfg(feature = "jolt")]
+    #[test]
+    fn jolt_play_session_moves_and_syncs_capsule_character() {
+        let mut player = object("player", Vec3::new(0.0, 0.55, 0.0));
+        player.dynamic_body = true;
+        let objects = vec![player];
+        let box_world = box_world_for_scene(&objects, &[None]).unwrap();
+        let native = jolt::world_for_scene(&objects, &[], &[]).unwrap();
+        let mut session = PlaySession::new(&objects, box_world, Duration::from_nanos(1_000_000_000 / 128), 4)
+            .unwrap()
+            .with_jolt_backend(native.physics, native.bodies, native.character_index, native.character_motion)
+            .unwrap();
+        let mut objects = objects;
+        session.set_character_input(Vec3::X, true, false, false);
+        assert_eq!(session.tick_fixed(&mut objects, Duration::from_nanos(1_000_000_000 / 128)), TickResult::Complete);
+        assert!(objects[0].position.x > 0.02, "{:?}", objects[0].position);
+        assert!(objects[0].position.y > 0.4, "{:?}", objects[0].position);
     }
 
     #[test]

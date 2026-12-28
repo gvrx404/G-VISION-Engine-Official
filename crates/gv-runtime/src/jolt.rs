@@ -1,0 +1,178 @@
+use glam::{Quat, Vec3};
+use gv_core::scene::{apply_scene_world_poses, scene_world_transforms, SceneObject};
+use gv_gameplay::character_controller::{CharacterController, CharacterControllerInput};
+use gv_jolt::{character_motion::CapsuleMotion, Physics, RigidBody};
+use std::time::Duration;
+
+/// Native Jolt state owned by a shared PlaySession.
+pub struct JoltSession {
+    physics: Physics,
+    bodies: Vec<Option<RigidBody>>,
+    character_index: Option<usize>,
+    character_body: Option<RigidBody>,
+    character_motor: Option<gv_gameplay::CharacterMotor>,
+    motion: CapsuleMotion,
+    controller: CharacterController,
+}
+
+pub struct SceneJoltWorld {
+    pub physics: Physics,
+    pub bodies: Vec<Option<RigidBody>>,
+    pub character_index: Option<usize>,
+    pub character_motion: CapsuleMotion,
+}
+
+impl JoltSession {
+    pub fn new(
+        physics: Physics,
+        bodies: Vec<Option<RigidBody>>,
+        character_index: Option<usize>,
+        motion: CapsuleMotion,
+        controller: CharacterController,
+        object_ids: &[uuid::Uuid],
+    ) -> Result<Self, String> {
+        if bodies.len() != object_ids.len() {
+            return Err("Jolt body mapping does not match the scene".into());
+        }
+        let (character_body, character_motor) = if let Some(index) = character_index {
+            let body = bodies.get(index).copied().flatten().ok_or("Jolt character body is missing")?;
+            let position = physics.position(body).ok_or("Jolt character body is invalid")?;
+            (
+                Some(body),
+                Some(gv_gameplay::CharacterMotor {
+                    position,
+                    velocity: Vec3::ZERO,
+                    speed: 0.0,
+                    jump_speed: 0.0,
+                    grounded: false,
+                }),
+            )
+        } else {
+            (None, None)
+        };
+        let mut motion = motion;
+        motion.min_ground_normal_y = controller.settings().minimum_ground_normal_y();
+        Ok(Self { physics, bodies, character_index, character_body, character_motor, motion, controller })
+    }
+
+    pub fn apply_impulse(&mut self, index: usize, impulse: Vec3, _dt: Duration) -> bool {
+        let Some(body) = self.bodies.get(index).copied().flatten() else { return false };
+        let Some((velocity, _)) = self.physics.velocities(body) else { return false };
+        self.physics.set_linear_velocity(body, velocity + impulse)
+    }
+
+    pub fn step(&mut self, objects: &mut [SceneObject], input: CharacterControllerInput, dt: Duration) -> bool {
+        if objects.len() != self.bodies.len() {
+            return false;
+        }
+        let seconds = dt.as_secs_f32();
+        let Some(hz) = (seconds.is_finite() && seconds > 0.0).then(|| (1.0 / seconds).round() as u32) else {
+            return false;
+        };
+        if !(30..=240).contains(&hz) || (1.0 / hz as f32 - seconds).abs() > 0.00001 {
+            return false;
+        }
+        if let (Some(index), Some(body), Some(motor)) =
+            (self.character_index, self.character_body, self.character_motor.as_mut())
+        {
+            let Some(proposed) = self.controller.proposed_step(motor, input, seconds) else { return false };
+            let delta = proposed.position - motor.position;
+            let stepped = if delta.y <= 0.0 {
+                self.motion
+                    .move_with_step(
+                        &self.physics,
+                        motor.position,
+                        Vec3::new(delta.x, 0.0, delta.z),
+                        self.controller.settings().step_height,
+                        Some(body),
+                    )
+                    .ok()
+            } else {
+                self.motion
+                    .move_and_slide(&self.physics, motor.position, Vec3::new(delta.x, 0.0, delta.z), Some(body))
+                    .ok()
+            };
+            let Some(stepped) = stepped else { return false };
+            let Some(vertical) =
+                self.motion.move_and_slide(&self.physics, stepped.position, Vec3::Y * delta.y, Some(body)).ok()
+            else {
+                return false;
+            };
+            let grounded = delta.y <= 0.0
+                && self
+                    .motion
+                    .ground_probe(&self.physics, vertical.position, self.motion.skin * 3.0, Some(body))
+                    .ok()
+                    .flatten()
+                    .is_some();
+            let rotation =
+                scene_world_transforms(objects).and_then(|transforms| transforms.get(index).map(|t| t.rotation));
+            let Some(rotation) = rotation else { return false };
+            if !self.physics.move_kinematic(body, vertical.position, rotation, seconds) {
+                return false;
+            }
+            motor.position = vertical.position;
+            motor.velocity = proposed.velocity;
+            motor.grounded = grounded;
+        }
+        if !self.physics.step(hz) {
+            return false;
+        }
+        let Some(current) = scene_world_transforms(objects) else { return false };
+        let mut positions = Vec::with_capacity(objects.len());
+        let mut rotations = Vec::with_capacity(objects.len());
+        for (index, transform) in current.iter().enumerate() {
+            let pose = self.bodies[index]
+                .and_then(|body| self.physics.position(body).zip(self.physics.rotation(body)))
+                .unwrap_or((transform.position, transform.rotation));
+            positions.push(pose.0);
+            rotations.push(pose.1);
+        }
+        apply_scene_world_poses(objects, &positions, &rotations)
+    }
+
+    pub fn physics(&self) -> &Physics {
+        &self.physics
+    }
+}
+
+/// Build a Jolt world from scene boxes and an optional already transformed mesh batch.
+pub fn world_for_scene(
+    objects: &[SceneObject],
+    mesh_vertices: &[Vec3],
+    mesh_indices: &[u32],
+) -> Result<SceneJoltWorld, String> {
+    let transforms = scene_world_transforms(objects).ok_or("Scene hierarchy is invalid")?;
+    let mut physics = Physics::new().ok_or("Could not create Jolt world")?;
+    if !objects.iter().any(SceneObject::is_terrain) {
+        physics
+            .add_box(Vec3::new(0.0, -1.0, 0.0), Vec3::new(100.0, 1.0, 100.0), false)
+            .ok_or("Could not create default ground")?;
+    }
+    if !mesh_vertices.is_empty() {
+        physics
+            .add_static_mesh(Vec3::ZERO, Quat::IDENTITY, mesh_vertices, mesh_indices)
+            .ok_or("Could not create project mesh collision body")?;
+    }
+    let character_index =
+        objects.iter().position(|object| object.dynamic_body && object.mesh.is_none() && !object.script.uses_impulse());
+    let mut bodies = Vec::with_capacity(objects.len());
+    let mut motion = CapsuleMotion { radius: 0.3, half_height: 0.6, skin: 0.02, min_ground_normal_y: 0.7 };
+    for (index, (object, transform)) in objects.iter().zip(transforms).enumerate() {
+        if object.mesh.is_some() {
+            bodies.push(None);
+            continue;
+        }
+        let half = transform.scale * 0.5;
+        let body = if character_index == Some(index) {
+            motion.radius = half.x.min(half.z).max(0.05);
+            motion.half_height = (half.y - motion.radius).max(0.05);
+            physics.add_kinematic_box(transform.position, half, transform.rotation)
+        } else {
+            physics.add_rotated_box(transform.position, half, transform.rotation, object.dynamic_body)
+        }
+        .ok_or_else(|| format!("Could not create Jolt body for {}", object.name))?;
+        bodies.push(Some(body));
+    }
+    Ok(SceneJoltWorld { physics, bodies, character_index, character_motion: motion })
+}

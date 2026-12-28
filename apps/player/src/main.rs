@@ -121,13 +121,30 @@ impl Player {
     }
 
     fn start_play(&mut self) {
-        let started = gv_runtime::box_world_for_scene(&self.scene.objects, &self.render_data.mesh_local_half_extents)
-            .ok_or_else(|| "Could not create the built-in box physics world".to_owned())
-            .and_then(|physics| {
-                let objects = self.scene.objects.clone();
-                gv_runtime::PlaySession::new(&objects, physics, std::time::Duration::from_nanos(7_812_500), 8)
-                    .map(|session| (session, objects))
-            });
+        let started = (|| -> Result<_, String> {
+            let objects = self.scene.objects.clone();
+            let physics = gv_runtime::box_world_for_scene(&objects, &self.render_data.mesh_local_half_extents)
+                .ok_or_else(|| "Could not create the built-in box physics world".to_owned())?;
+            let mut session =
+                gv_runtime::PlaySession::new(&objects, physics, std::time::Duration::from_nanos(7_812_500), 8)?;
+            #[cfg(feature = "native")]
+            {
+                let vertices = self
+                    .render_data
+                    .mesh_vertices
+                    .iter()
+                    .map(|vertex| Vec3::from_array(vertex.position))
+                    .collect::<Vec<_>>();
+                let jolt = gv_runtime::jolt::world_for_scene(&objects, &vertices, &self.render_data.mesh_indices)?;
+                session = session.with_jolt_backend(
+                    jolt.physics,
+                    jolt.bodies,
+                    jolt.character_index,
+                    jolt.character_motion,
+                )?;
+            }
+            Ok((session, objects))
+        })();
         match started {
             Ok((simulation, objects)) => {
                 self.simulation = Some(simulation);
@@ -479,7 +496,12 @@ mod tests {
             .unwrap()
             .advance(player.simulation_objects.as_mut().unwrap(), std::time::Duration::from_nanos(7_812_500))
             .unwrap();
-        assert!(player.simulation_objects.as_ref().unwrap()[0].position.y > object.position.y);
+        assert!(
+            player.simulation_objects.as_ref().unwrap()[0].position.y > object.position.y,
+            "before={:?}, after={:?}",
+            object.position,
+            player.simulation_objects.as_ref().unwrap()[0].position
+        );
         assert_eq!(player.scene.objects[0], object, "play should not mutate the authored scene");
 
         player.stop_play();

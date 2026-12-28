@@ -21,6 +21,7 @@ int gv_add_cooked_mesh(void* world,const float* center,const float* rotation,con
 int gv_position(void* world,int index,float* position);
 int gv_velocities(void* world,int handle,float* linear,float* angular);
 int gv_force_torque(void* world,int handle,const float* force,const float* torque);
+int gv_set_velocity(void* world,int handle,const float* velocity);
 int gv_step(void* world,float dt);
 int gv_save(void* world);
 int gv_restore(void* world);

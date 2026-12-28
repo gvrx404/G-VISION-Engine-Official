@@ -56,6 +56,7 @@ unsafe extern "C" {
     pub fn gv_position(world: *mut c_void, index: c_int, position: *mut f32) -> c_int;
     pub fn gv_velocities(world: *mut c_void, handle: c_int, linear: *mut f32, angular: *mut f32) -> c_int;
     pub fn gv_force_torque(world: *mut c_void, handle: c_int, force: *const f32, torque: *const f32) -> c_int;
+    pub fn gv_set_velocity(world: *mut c_void, handle: c_int, velocity: *const f32) -> c_int;
     pub fn gv_step(world: *mut c_void, dt: f32) -> c_int;
     pub fn gv_save(world: *mut c_void) -> c_int;
     pub fn gv_restore(world: *mut c_void) -> c_int;

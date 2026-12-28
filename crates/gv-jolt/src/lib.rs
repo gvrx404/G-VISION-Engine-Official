@@ -243,6 +243,15 @@ impl Physics {
         unsafe { gv_force_torque(self.0.as_ptr(), id.0, force.to_array().as_ptr(), torque.to_array().as_ptr()) != 0 }
     }
 
+    /// Set the linear velocity of a dynamic body and activate it.
+    pub fn set_linear_velocity(&mut self, id: RigidBody, velocity: Vec3) -> bool {
+        if !velocity.is_finite() {
+            return false;
+        }
+        // SAFETY: the shim validates the world-local dynamic handle and copies the live vector.
+        unsafe { gv_set_velocity(self.0.as_ptr(), id.0, velocity.to_array().as_ptr()) != 0 }
+    }
+
     /// Evaluate and apply water forces to a dynamic body once before each step.
     pub fn apply_buoyancy(
         &mut self,
@@ -568,7 +577,22 @@ fn fall_restore_and_land() {
     for _ in 0..255 {
         assert!(p.step(128))
     }
+
     assert!((p.position(b).unwrap().y - 0.5).abs() < 0.03);
+}
+
+#[test]
+fn sets_linear_velocity_on_dynamic_body() {
+    let mut physics = Physics::new().unwrap();
+    let body = physics.add_box(Vec3::new(0.0, 2.0, 0.0), Vec3::splat(0.5), true).unwrap();
+    assert!(physics.set_linear_velocity(body, Vec3::Y * 5.0));
+    assert!(physics.step(128));
+    assert!(
+        physics.position(body).unwrap().y > 2.02,
+        "position={:?} velocity={:?}",
+        physics.position(body),
+        physics.velocities(body)
+    );
 }
 
 #[test]
