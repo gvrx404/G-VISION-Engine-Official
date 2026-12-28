@@ -666,6 +666,7 @@ mod tests {
             spot: SpotSettings::default(),
         };
         gv_project::create(&root, &encode_document(&scene)).unwrap();
+        std::fs::write(root.join("assets/water.gvwater"), "GWW1 0.2\nbody -5 -5 5 5 0.0 0.0 0.0\n").unwrap();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let state = pollster::block_on(egui_wgpu::RenderState::create(
             &egui_wgpu::WgpuConfiguration::default(),
