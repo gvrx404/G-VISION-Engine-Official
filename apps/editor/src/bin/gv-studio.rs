@@ -2299,6 +2299,12 @@ impl eframe::App for Studio {
                         if let Some(result) = session.delivery_result() {
                             ui.label(format!("Score {} · {}% integrity", result.score, result.cargo_integrity_percent));
                         }
+                        if ui.button("Save Delivery").clicked() {
+                            self.status = match studio_play::save_delivery_progress(session, self.project.as_deref()) {
+                                Ok(()) => "Saved delivery progress".into(),
+                                Err(error) => error,
+                            };
+                        }
                     }
                 }
                 if ui.add_enabled(self.project.is_some(), Button::new("Water…")).clicked() {

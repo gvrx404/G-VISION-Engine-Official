@@ -188,7 +188,15 @@ impl Player {
             let delivery_relative = Path::new("assets/delivery.json");
             if self.root.join(delivery_relative).is_file() {
                 let path = gv_project::resolve_asset(&self.root, delivery_relative)?;
-                session.start_delivery(gv_runtime::DeliverySettings::read_file(&path)?)?;
+                let settings = gv_runtime::DeliverySettings::read_file(&path)?;
+                let save_relative = Path::new("saves/delivery.gvsave");
+                if self.root.join(save_relative).exists() {
+                    let bytes = gv_project::read_asset(&self.root, save_relative, 4096)?;
+                    let source = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
+                    session.load_delivery(settings, source)?;
+                } else {
+                    session.start_delivery(settings)?;
+                }
             }
             if let Some(transforms) = gv_core::scene::scene_world_transforms(&objects) {
                 for (index, region) in &self.render_data.terrain_surfaces {
@@ -258,6 +266,23 @@ impl eframe::App for Player {
                 ui.label(label);
                 if let Some(result) = self.simulation.as_ref().and_then(gv_runtime::PlaySession::delivery_result) {
                     ui.label(format!("Score {} · {}% integrity", result.score, result.cargo_integrity_percent));
+                }
+                if ui.button("Save Delivery").clicked() {
+                    self.simulation_error = match self.simulation.as_ref() {
+                        Some(session) => match session.save_delivery() {
+                            Ok(Some(source)) => gv_project::write_asset(
+                                &self.root,
+                                Path::new("saves/delivery.gvsave"),
+                                source.as_bytes(),
+                                4096,
+                            )
+                            .map(|()| "Saved delivery progress".to_owned())
+                            .err(),
+                            Ok(None) => Some("No delivery route is active".into()),
+                            Err(error) => Some(error),
+                        },
+                        None => Some("No delivery route is active".into()),
+                    };
                 }
             }
         });

@@ -181,9 +181,13 @@ impl PlaySession {
 
     pub fn load_delivery(&mut self, settings: DeliverySettings, source: &str) -> Result<(), String> {
         let delivery = DeliveryLoop::load_json(settings, source)?;
-        self.cargo = (delivery.phase() == gv_gameplay::delivery_loop::DeliveryPhase::Carrying)
-            .then(|| CargoBalance::with_defaults(delivery.cargo_load()))
-            .transpose()?;
+        self.cargo = if delivery.phase() == gv_gameplay::delivery_loop::DeliveryPhase::Carrying {
+            let mut cargo = CargoBalance::with_defaults(delivery.cargo_load())?;
+            cargo.restore_integrity_percent(delivery.cargo_integrity_percent());
+            Some(cargo)
+        } else {
+            None
+        };
         self.delivery = Some(delivery);
         Ok(())
     }
@@ -672,6 +676,7 @@ mod tests {
             .unwrap();
         assert!(session.interact_delivery(Vec3::new(0.0, 0.5, 0.0)).unwrap());
         assert_eq!(session.delivery_phase(), Some(DeliveryPhase::Carrying));
+        assert!(session.report_fall_impact(5.0).is_some());
         session.advance(&mut objects, Duration::from_millis(10)).unwrap();
         let saved = session.save_delivery().unwrap().unwrap();
         let mut restored =
@@ -684,6 +689,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(restored.delivery_phase(), Some(DeliveryPhase::Carrying));
+        assert_eq!(
+            restored.cargo_balance().map(|cargo| cargo.cargo_integrity().round() as u8),
+            session.cargo_balance().map(|cargo| cargo.cargo_integrity().round() as u8)
+        );
         assert_eq!(restored.save_delivery().unwrap(), Some(saved));
     }
 

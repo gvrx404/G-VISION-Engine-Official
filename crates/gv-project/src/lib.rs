@@ -166,6 +166,49 @@ pub fn resolve_asset(root: &Path, relative: &Path) -> Result<PathBuf, String> {
     Ok(canonical_asset)
 }
 
+/// Read a project-relative regular file with a strict byte limit.
+pub fn read_asset(root: &Path, relative: &Path, max_bytes: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let path = resolve_asset(root, relative)?;
+    let cap = u64::try_from(max_bytes).map_err(|_| "Project asset byte limit is invalid")?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(cap.saturating_add(1)).read_to_end(&mut bytes))
+        .map_err(|error| format!("Could not read project asset: {error}"))?;
+    if bytes.len() > max_bytes {
+        return Err(format!("Project asset exceeds {max_bytes} bytes"));
+    }
+    Ok(bytes)
+}
+
+/// Write a bounded project-relative asset and reject parent or file symlinks outside the project.
+pub fn write_asset(root: &Path, relative: &Path, bytes: &[u8], max_bytes: usize) -> Result<(), String> {
+    use std::path::Component;
+    if bytes.len() > max_bytes {
+        return Err(format!("Project asset exceeds {max_bytes} bytes"));
+    }
+    if relative.as_os_str().is_empty()
+        || relative.components().any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err("Project asset path must contain only relative name components".into());
+    }
+    let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
+    let target = canonical_root.join(relative);
+    let parent = target.parent().ok_or("Project asset path has no parent")?;
+    std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    let canonical_parent = parent.canonicalize().map_err(|error| error.to_string())?;
+    if !canonical_parent.starts_with(&canonical_root) {
+        return Err("Project asset parent resolves outside the project folder".into());
+    }
+    if target.exists() {
+        let canonical_target = target.canonicalize().map_err(|error| error.to_string())?;
+        if !canonical_target.starts_with(&canonical_root) || !canonical_target.is_file() {
+            return Err("Project asset resolves outside the project folder or is not a file".into());
+        }
+    }
+    std::fs::write(target, bytes).map_err(|error| format!("Could not write project asset: {error}"))
+}
+
 fn load_document(root: &Path, descriptor: &ProjectDescriptor) -> Result<gv_core::scene::SceneDocument, String> {
     let canonical_scene = resolve_asset(root, &descriptor.startup_scene)
         .map_err(|error| format!("Project startup scene is invalid: {error}"))?;
@@ -309,6 +352,18 @@ mod tests {
         assert!(create(&root, scene).is_err());
         std::fs::write(root.join(DESCRIPTOR), "GVPJ2\nstartup_scene=../outside.gvscene\n").unwrap();
         assert!(open(&root).unwrap_err().contains("project-local"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn bounded_project_assets_round_trip_and_reject_traversal() {
+        let root = temporary_project("bounded-asset");
+        std::fs::create_dir_all(&root).unwrap();
+        let relative = Path::new("saves/state.gvsave");
+        assert!(write_asset(&root, relative, b"state", 16).is_ok());
+        assert_eq!(read_asset(&root, relative, 16).unwrap(), b"state");
+        assert!(read_asset(&root, relative, 4).is_err());
+        assert!(write_asset(&root, Path::new("../outside"), b"bad", 16).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 

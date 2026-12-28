@@ -40,7 +40,14 @@ pub fn start_session_in_project(
         if root.join(delivery_relative).is_file() {
             let path = gv_project::resolve_asset(root, delivery_relative)?;
             let settings = gv_runtime::DeliverySettings::read_file(&path)?;
-            session.start_delivery(settings)?;
+            let save_relative = std::path::Path::new("saves/delivery.gvsave");
+            if root.join(save_relative).exists() {
+                let bytes = gv_project::read_asset(root, save_relative, 4096)?;
+                let source = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
+                session.load_delivery(settings, source)?;
+            } else {
+                session.start_delivery(settings)?;
+            }
         }
     }
     #[cfg(feature = "native")]
@@ -70,6 +77,15 @@ pub fn start_session_in_project(
         session.with_jolt_backend(jolt.physics, jolt.bodies, jolt.character_index, jolt.character_motion)?
     };
     Ok(session)
+}
+
+pub fn save_delivery_progress(
+    session: &gv_runtime::PlaySession,
+    project_root: Option<&std::path::Path>,
+) -> Result<(), String> {
+    let source = session.save_delivery()?.ok_or("No delivery route is active")?;
+    let root = project_root.ok_or("Open a project to save delivery progress")?;
+    gv_project::write_asset(root, std::path::Path::new("saves/delivery.gvsave"), source.as_bytes(), 4096)
 }
 
 pub fn advance_session(

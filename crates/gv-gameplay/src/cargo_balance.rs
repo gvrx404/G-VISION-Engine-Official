@@ -139,6 +139,11 @@ impl CargoBalance {
         self.cargo_integrity
     }
 
+    /// Restore saved cargo condition without changing its configured load.
+    pub fn restore_integrity_percent(&mut self, percent: u8) {
+        self.cargo_integrity = f32::from(percent.min(100));
+    }
+
     pub fn step(&mut self, input: CargoBalanceInput, dt: f32) -> Option<CargoBalanceStep> {
         if !dt.is_finite() || dt <= 0.0 || dt > 1.0 {
             return None;
