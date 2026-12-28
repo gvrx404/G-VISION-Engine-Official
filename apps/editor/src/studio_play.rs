@@ -17,7 +17,15 @@ pub fn start_session(objects: &[Object], meshes: &studio_mesh::MeshLibrary) -> R
         ));
     }
     let world = box_world(objects, meshes).ok_or_else(|| "Invalid primitive physics geometry".to_owned())?;
-    let session = gv_runtime::PlaySession::new(objects, world, std::time::Duration::from_nanos(7_812_500), 8)?;
+    let mut session = gv_runtime::PlaySession::new(objects, world, std::time::Duration::from_nanos(7_812_500), 8)?;
+    if let Some(transforms) = gv_core::scene::scene_world_transforms(objects) {
+        for (object, transform) in objects.iter().zip(transforms) {
+            let Some(name) = object.mesh.as_deref() else { continue };
+            if let Some(region) = meshes.terrain_region(name) {
+                session.register_terrain_surface(region, transform);
+            }
+        }
+    }
     #[cfg(feature = "native")]
     let session = {
         let transforms =

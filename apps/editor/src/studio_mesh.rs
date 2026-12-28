@@ -393,6 +393,14 @@ impl MeshLibrary {
     pub fn get(&self, name: &str) -> Option<&Mesh> {
         self.cache.get(name)
     }
+
+    pub fn terrain_region(&self, name: &str) -> Option<gv_terrain::TerrainRegion> {
+        if !valid_mesh_name(name) || !name.ends_with(".gvc") {
+            return None;
+        }
+        let bytes = read_asset_source(&self.mesh_path(name)).ok()?;
+        gv_editor::Cell::decode(&bytes).map(|cell| cell.terrain)
+    }
     pub fn refresh(&mut self) {
         self.cache = HashMap::new();
         self.collision = HashMap::new();

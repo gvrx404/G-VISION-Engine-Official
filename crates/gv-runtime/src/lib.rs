@@ -1,7 +1,7 @@
 //! Fixed-step project simulation shared by runtime hosts.
 use glam::{Quat, Vec3};
 use gv_core::{
-    scene::{apply_scene_world_poses, validate_hierarchy, SceneObject},
+    scene::{apply_scene_world_poses, validate_hierarchy, SceneObject, SceneTransform},
     visual_script::playback::{Playback, TickResult},
     FixedClock, FrameTime,
 };
@@ -30,6 +30,7 @@ pub struct PlaySession {
     surface_interaction: SurfaceInteraction,
     surface_blend: SurfaceBlend,
     footstep_events: Vec<FootstepEvent>,
+    terrain_surfaces: Vec<(gv_terrain::TerrainRegion, SceneTransform)>,
     #[cfg(feature = "jolt")]
     jolt: Option<jolt::JoltSession>,
     ticks: u64,
@@ -83,6 +84,7 @@ impl PlaySession {
             surface_interaction,
             surface_blend,
             footstep_events: Vec::new(),
+            terrain_surfaces: Vec::new(),
             #[cfg(feature = "jolt")]
             jolt: None,
             ticks: 0,
@@ -151,6 +153,19 @@ impl PlaySession {
     /// Sample one terrain region at its local coordinates and set its four material layers.
     pub fn set_terrain_surface(&mut self, region: &gv_terrain::TerrainRegion, x: f64, z: f64) -> bool {
         gv_terrain::surface::material_weights(region, x, z).is_some_and(|weights| self.set_surface_weights(weights))
+    }
+
+    /// Register an authored terrain cell for automatic surface sampling in Play.
+    pub fn register_terrain_surface(&mut self, region: gv_terrain::TerrainRegion, transform: SceneTransform) -> bool {
+        if !transform.position.is_finite()
+            || !transform.scale.is_finite()
+            || transform.scale.min_element() <= 0.0
+            || !transform.rotation.is_finite()
+        {
+            return false;
+        }
+        self.terrain_surfaces.push((region, transform));
+        true
     }
 
     /// Move pending deterministic footstep events into a reusable host buffer.
@@ -223,6 +238,7 @@ impl PlaySession {
         {
             return TickResult::Failed;
         }
+        self.update_surface_from_scene(objects);
         #[cfg(feature = "jolt")]
         let result = {
             let (scripts, box_physics, jolt) = (&mut self.scripts, &mut self.physics, &mut self.jolt);
@@ -357,6 +373,29 @@ impl PlaySession {
         let travel = Vec3::new(end.x - start.x, 0.0, end.z - start.z).length();
         if let Some(event) = self.surface_interaction.advance(self.surface_blend, travel, grounded) {
             self.footstep_events.push(event);
+        }
+    }
+
+    fn update_surface_from_scene(&mut self, objects: &[SceneObject]) {
+        if self.terrain_surfaces.is_empty() {
+            return;
+        }
+        let Some(index) = self.controlled_body else { return };
+        let Some(transforms) = gv_core::scene::scene_world_transforms(objects) else { return };
+        let Some(character) = transforms.get(index) else { return };
+        if let Some(default_surface) = self.surface_interaction.sample([1.0, 0.0, 0.0, 0.0]) {
+            self.surface_blend = default_surface;
+        }
+        for (region, transform) in &self.terrain_surfaces {
+            let local = transform.rotation.conjugate() * (character.position - transform.position);
+            let local = local / transform.scale;
+            if let Some(weights) = gv_terrain::surface::material_weights(region, f64::from(local.x), f64::from(local.z))
+            {
+                if let Some(blend) = self.surface_interaction.sample(weights) {
+                    self.surface_blend = blend;
+                    return;
+                }
+            }
         }
     }
 }
@@ -526,6 +565,33 @@ mod tests {
             PlaySession::new(&[], box_world_for_scene(&[], &[]).unwrap(), Duration::from_millis(10), 4).unwrap();
         assert!(session.set_terrain_surface(&region, 0.5, 0.5));
         assert!(!session.set_terrain_surface(&region, 1.0, 1.0));
+    }
+
+    #[test]
+    fn registered_terrain_cell_drives_play_surface_events_automatically() {
+        use glam::UVec2;
+        use gv_gameplay::surface_interaction::FootstepSoundId;
+        let mut region = gv_terrain::TerrainRegion::new(
+            gv_terrain::RegionId(gv_terrain::IVec2Compat { x: 0, y: 0 }),
+            UVec2::splat(2),
+        );
+        region.control.fill([0, 0, 255, 0]);
+        let mut player = object("walker", Vec3::new(0.0, 0.5, 0.0));
+        player.dynamic_body = true;
+        let physics = box_world_for_scene(std::slice::from_ref(&player), &[None]).unwrap();
+        let mut objects = vec![player];
+        let mut session = PlaySession::new(&objects, physics, Duration::from_millis(10), 4).unwrap();
+        let transform =
+            gv_core::scene::SceneTransform { position: Vec3::ZERO, rotation: Quat::IDENTITY, scale: Vec3::ONE };
+        assert!(session.register_terrain_surface(region, transform));
+        session.set_character_input(Vec3::X, true, false, false);
+        for _ in 0..30 {
+            assert_eq!(session.tick_fixed(&mut objects, Duration::from_millis(10)), TickResult::Complete);
+        }
+        let mut events = Vec::new();
+        session.take_footstep_events(&mut events);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].sound, FootstepSoundId::WetStep);
     }
 
     #[cfg(feature = "jolt")]

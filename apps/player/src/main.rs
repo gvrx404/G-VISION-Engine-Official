@@ -125,8 +125,15 @@ impl Player {
             let objects = self.scene.objects.clone();
             let physics = gv_runtime::box_world_for_scene(&objects, &self.render_data.mesh_local_half_extents)
                 .ok_or_else(|| "Could not create the built-in box physics world".to_owned())?;
-            let session =
+            let mut session =
                 gv_runtime::PlaySession::new(&objects, physics, std::time::Duration::from_nanos(7_812_500), 8)?;
+            if let Some(transforms) = gv_core::scene::scene_world_transforms(&objects) {
+                for (index, region) in &self.render_data.terrain_surfaces {
+                    if let Some(transform) = transforms.get(*index).copied() {
+                        session.register_terrain_surface(region.clone(), transform);
+                    }
+                }
+            }
             #[cfg(feature = "native")]
             let session = {
                 let vertices = self

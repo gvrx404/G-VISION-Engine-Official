@@ -64,6 +64,8 @@ pub struct SceneRenderData {
     pub mesh_sections: Vec<MeshSection>,
     /// Local half extents aligned with the source scene's objects for physics setup.
     pub mesh_local_half_extents: Vec<Option<Vec3>>,
+    /// Terrain control maps aligned with source scene object indices.
+    pub terrain_surfaces: Vec<(usize, gv_terrain::TerrainRegion)>,
 }
 
 /// Resolve project-root mesh references, decode them through `gv-assets`, and assemble one
@@ -95,20 +97,41 @@ pub fn prepare_project_scene(root: &std::path::Path, document: &SceneDocument) -
             return Err(format!("{}: invalid project mesh reference {name:?}", object.name));
         }
         if let Some(mesh) = mesh_cache.get(name) {
+            if name.ends_with(".gvc") {
+                let relative = std::path::Path::new("assets/meshes").join(name);
+                let path = gv_project::resolve_asset(root, &relative)
+                    .map_err(|error| format!("{name}: could not resolve project mesh: {error}"))?;
+                let bytes = gv_assets::gltf_file::read_mesh_source(&path)
+                    .map_err(|error| format!("{name}: could not read project terrain cell: {error}"))?;
+                let (region, _) = gv_terrain::cell::decode(&bytes).ok_or_else(|| {
+                    format!("{name}: project terrain cell is invalid or contains no visible geometry")
+                })?;
+                result.terrain_surfaces.push((result.mesh_local_half_extents.len(), region));
+            }
             result.mesh_local_half_extents.push(Some(mesh_local_half_extents(mesh)));
             append_project_mesh(&mut result, mesh, object, transform, name)?;
         } else {
             let relative = std::path::Path::new("assets/meshes").join(name);
             let path = gv_project::resolve_asset(root, &relative)
                 .map_err(|error| format!("{name}: could not resolve project mesh: {error}"))?;
-            let mesh = if name.ends_with(".gvc") {
+            let terrain_region = if name.ends_with(".gvc") {
                 let bytes = gv_assets::gltf_file::read_mesh_source(&path)
                     .map_err(|error| format!("{name}: could not read project terrain cell: {error}"))?;
-                gv_terrain::cell::decode_mesh(&bytes)
-                    .ok_or_else(|| format!("{name}: project terrain cell is invalid or contains no visible geometry"))?
+                let (region, blocks) = gv_terrain::cell::decode(&bytes).ok_or_else(|| {
+                    format!("{name}: project terrain cell is invalid or contains no visible geometry")
+                })?;
+                let mesh = gv_terrain::cell::build_mesh(&region, &blocks).ok_or_else(|| {
+                    format!("{name}: project terrain cell is invalid or contains no visible geometry")
+                })?;
+                result.terrain_surfaces.push((result.mesh_local_half_extents.len(), region));
+                Some(mesh)
             } else {
-                gv_assets::mesh_loader::load_mesh_file(&path)
-                    .map_err(|error| format!("{name}: could not decode project mesh: {error}"))?
+                None
+            };
+            let mesh = match terrain_region {
+                Some(mesh) => mesh,
+                None => gv_assets::mesh_loader::load_mesh_file(&path)
+                    .map_err(|error| format!("{name}: could not decode project mesh: {error}"))?,
             };
             result.mesh_local_half_extents.push(Some(mesh_local_half_extents(&mesh)));
             append_project_mesh(&mut result, &mesh, object, transform, name)?;
@@ -1105,6 +1128,30 @@ mod tests {
             spot: Default::default(),
         };
         assert_eq!(document_box_instances(&document).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn project_scene_preparation_keeps_terrain_control_maps_for_play() {
+        let root = std::env::temp_dir().join(format!("gv-viewport-terrain-{}", uuid::Uuid::new_v4()));
+        let mesh_dir = root.join("assets/meshes");
+        std::fs::create_dir_all(&mesh_dir).unwrap();
+        let mut encoded = b"GVC1".to_vec();
+        for _ in 0..32 * 32 {
+            encoded.extend(0.0f32.to_le_bytes());
+            encoded.extend([0, 0, 255, 0, 0, 0]);
+        }
+        std::fs::write(mesh_dir.join("ground.gvc"), encoded).unwrap();
+        let document = SceneDocument {
+            objects: vec![scene_object(50, None, Some("ground.gvc"))],
+            sun: Default::default(),
+            point: Default::default(),
+            spot: Default::default(),
+        };
+        let prepared = prepare_project_scene(&root, &document).unwrap();
+        assert_eq!(prepared.terrain_surfaces.len(), 1);
+        assert_eq!(prepared.terrain_surfaces[0].0, 0);
+        assert_eq!(prepared.terrain_surfaces[0].1.control[0], [0, 0, 255, 0]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
