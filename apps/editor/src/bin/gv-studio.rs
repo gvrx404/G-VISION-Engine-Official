@@ -16,6 +16,8 @@ mod studio_animation;
 #[cfg(all(windows, feature = "audio"))]
 #[path = "../studio_audio.rs"]
 mod studio_audio;
+#[path = "../studio_delivery.rs"]
+mod studio_delivery;
 #[path = "../studio_mesh.rs"]
 mod studio_mesh;
 #[path = "../studio_play.rs"]
@@ -527,6 +529,7 @@ struct Studio {
     runtime_session: Option<gv_runtime::PlaySession>,
     studio_skin: studio_skin::StudioSkin,
     water_editor: studio_water::WaterEditor,
+    delivery_editor: studio_delivery::DeliveryEditor,
     interact_key: Key,
     playing: bool,
     snapshot: Option<PlaySnapshot>,
@@ -2310,6 +2313,9 @@ impl eframe::App for Studio {
                 if ui.add_enabled(self.project.is_some(), Button::new("Water…")).clicked() {
                     self.water_editor.toggle(self.project.as_deref());
                 }
+                if ui.add_enabled(self.project.is_some(), Button::new("Delivery…")).clicked() {
+                    self.delivery_editor.toggle(self.project.as_deref());
+                }
                 if ui.add_enabled(self.playing, Button::new(if self.paused { "Resume" } else { "Pause" })).clicked() {
                     if self.paused && self.runtime_session.as_ref().is_some_and(|session| session.paused_at().is_some()) {
                         if let Some(session) = &mut self.runtime_session { session.continue_from_breakpoint(); }
@@ -3782,6 +3788,7 @@ impl eframe::App for Studio {
         });
         self.draw_terrain_brush(&ctx);
         self.water_editor.show(&ctx, self.project.as_deref(), self.playing, &mut self.status);
+        self.delivery_editor.show(&ctx, self.project.as_deref(), self.playing, &mut self.status);
         if self.script_open {
             studio_script::editor(
                 &ctx,
@@ -3909,6 +3916,7 @@ fn initial_studio() -> Studio {
         runtime_session: None,
         studio_skin: studio_skin::StudioSkin::default(),
         water_editor: studio_water::WaterEditor::default(),
+        delivery_editor: studio_delivery::DeliveryEditor::default(),
         interact_key: Key::Space,
         playing: false,
         snapshot: None,

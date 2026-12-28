@@ -16,4 +16,4 @@ Studio Play and G-VISION Player load `assets/delivery.json` when starting a proj
 }
 ```
 
-Positions and mount offsets use world meters. The player presses the configured interact key in Studio or Space in Player near point A to pick up the cargo, then uses the same key near point B to deliver it. The shared fixed-tick runtime tracks elapsed ticks and cargo integrity and reports score after delivery. **Save Delivery** writes bounded progress to `saves/delivery.gvsave`; Play loads it when present. The save stores phase, elapsed ticks and cargo integrity.
+Positions and mount offsets use world meters. In Studio, choose **Delivery…** to edit and validate this route; standalone Player reads the same project file. The player presses the configured interact key in Studio or Space in Player near point A to pick up the cargo, then uses the same key near point B to deliver it. The shared fixed-tick runtime tracks elapsed ticks and cargo integrity and reports score after delivery. **Save Delivery** writes bounded progress to `saves/delivery.gvsave`; Play loads it when present. The save stores phase, elapsed ticks and cargo integrity.

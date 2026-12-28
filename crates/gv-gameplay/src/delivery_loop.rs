@@ -56,6 +56,10 @@ impl DeliverySettings {
         settings.validate().map_err(str::to_owned)
     }
 
+    pub fn to_json_pretty(self) -> Result<String, String> {
+        serde_json::to_string_pretty(&self).map_err(|error| error.to_string())
+    }
+
     pub fn defaults() -> Result<Self, String> {
         Self::from_json(DEFAULT_SETTINGS)
     }
