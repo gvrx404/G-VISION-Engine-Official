@@ -161,6 +161,10 @@ impl JoltSession {
     pub fn take_fall_impact(&mut self) -> Option<f32> {
         self.fall_impact.take()
     }
+
+    pub fn character_grounded(&self) -> bool {
+        self.character_motor.as_ref().is_some_and(|motor| motor.grounded)
+    }
 }
 
 /// Build a Jolt world from scene boxes and an optional already transformed mesh batch.

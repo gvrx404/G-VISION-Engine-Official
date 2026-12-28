@@ -13,6 +13,7 @@ glam.workspace = true
 gv-core = { path = "../gv-core" }
 gv-physics = { path = "../gv-physics" }
 gv-gameplay = { path = "../gv-gameplay" }
+gv-terrain = { path = "../gv-terrain" }
 gv-jolt = { path = "../gv-jolt", optional = true }
 uuid.workspace = true
 

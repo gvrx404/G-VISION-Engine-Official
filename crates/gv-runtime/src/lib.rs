@@ -7,6 +7,7 @@ use gv_core::{
 };
 use gv_gameplay::cargo_balance::{CargoBalance, CargoBalanceInput, CargoLoad};
 use gv_gameplay::character_controller::{CharacterController, CharacterControllerInput};
+use gv_gameplay::surface_interaction::{FootstepEvent, SurfaceBlend, SurfaceInteraction};
 use gv_physics::box_world::BoxWorld;
 use std::time::Duration;
 use uuid::Uuid;
@@ -26,6 +27,9 @@ pub struct PlaySession {
     controller_input: CharacterControllerInput,
     cargo: Option<CargoBalance>,
     cargo_input: CargoBalanceInput,
+    surface_interaction: SurfaceInteraction,
+    surface_blend: SurfaceBlend,
+    footstep_events: Vec<FootstepEvent>,
     #[cfg(feature = "jolt")]
     jolt: Option<jolt::JoltSession>,
     ticks: u64,
@@ -58,6 +62,8 @@ impl PlaySession {
         let object_ids = objects.iter().map(|object| object.id).collect();
         let controller = CharacterController::defaults()?;
         let controlled_body = objects.iter().position(|object| object.dynamic_body && object.mesh.is_none());
+        let surface_interaction = SurfaceInteraction::with_defaults()?;
+        let surface_blend = surface_interaction.sample([1.0, 0.0, 0.0, 0.0]).ok_or("Invalid default surface")?;
         Ok(Self {
             scripts,
             physics,
@@ -74,6 +80,9 @@ impl PlaySession {
             },
             cargo: None,
             cargo_input: CargoBalanceInput::default(),
+            surface_interaction,
+            surface_blend,
+            footstep_events: Vec::new(),
             #[cfg(feature = "jolt")]
             jolt: None,
             ticks: 0,
@@ -96,6 +105,7 @@ impl PlaySession {
             self.controller,
             &self.object_ids,
         )?);
+        self.controlled_body = character_index;
         Ok(self)
     }
 
@@ -129,6 +139,25 @@ impl PlaySession {
 
     pub fn report_fall_impact(&mut self, impact_speed_mps: f32) -> Option<f32> {
         self.cargo.as_mut()?.apply_fall_impact(impact_speed_mps)
+    }
+
+    /// Set normalized terrain material weights for the next fixed ticks.
+    pub fn set_surface_weights(&mut self, weights: [f32; 4]) -> bool {
+        let Some(blend) = self.surface_interaction.sample(weights) else { return false };
+        self.surface_blend = blend;
+        true
+    }
+
+    /// Sample one terrain region at its local coordinates and set its four material layers.
+    pub fn set_terrain_surface(&mut self, region: &gv_terrain::TerrainRegion, x: f64, z: f64) -> bool {
+        gv_terrain::surface::material_weights(region, x, z).is_some_and(|weights| self.set_surface_weights(weights))
+    }
+
+    /// Move pending deterministic footstep events into a reusable host buffer.
+    pub fn take_footstep_events(&mut self, output: &mut Vec<FootstepEvent>) {
+        output.clear();
+        output.extend(self.footstep_events.iter().copied());
+        self.footstep_events.clear();
     }
 
     pub fn set_breakpoint(&mut self, object: usize, node: usize, enabled: bool) {
@@ -216,17 +245,33 @@ impl PlaySession {
         } else {
             None
         };
-        let speed_scale = cargo_step.map_or(1.0, |step| step.speed_scale);
+        let speed_scale = (cargo_step.map_or(1.0, |step| step.speed_scale) * self.surface_blend.grip).clamp(0.0, 1.0);
         let mut controller_input = self.controller_input;
         if cargo_step.is_some_and(|step| !step.can_run) {
             controller_input.run = false;
         }
         #[cfg(feature = "jolt")]
-        if let Some(jolt) = &mut self.jolt {
-            if !jolt.step(objects, controller_input, speed_scale, fixed_delta) || !self.scripts.queue_contacts(&[]) {
+        if self.jolt.is_some() {
+            let start = self.controlled_body.and_then(|index| {
+                gv_core::scene::scene_world_transforms(objects).and_then(|transforms| transforms.get(index).copied())
+            });
+            let (grounded, fall_impact) = {
+                let Some(jolt) = &mut self.jolt else { return TickResult::Failed };
+                if !jolt.step(objects, controller_input, speed_scale, fixed_delta) {
+                    return TickResult::Failed;
+                }
+                (jolt.character_grounded(), jolt.take_fall_impact())
+            };
+            if !self.scripts.queue_contacts(&[]) {
                 return TickResult::Failed;
             }
-            if let Some(impact_speed) = jolt.take_fall_impact() {
+            let end = self.controlled_body.and_then(|index| {
+                gv_core::scene::scene_world_transforms(objects).and_then(|transforms| transforms.get(index).copied())
+            });
+            if let (Some(start), Some(end)) = (start, end) {
+                self.queue_footstep(start.position, end.position, grounded);
+            }
+            if let Some(impact_speed) = fall_impact {
                 if let Some(cargo) = &mut self.cargo {
                     if cargo.apply_fall_impact(impact_speed).is_none() {
                         return TickResult::Failed;
@@ -268,6 +313,8 @@ impl PlaySession {
                 return TickResult::Failed;
             }
         }
+        let movement_start =
+            self.controlled_body.and_then(|index| self.physics.bodies().get(index).map(|body| body.position));
         let fall_candidate = self
             .controlled_body
             .and_then(|index| self.physics.bodies().get(index).map(|body| (index, (-body.velocity.y).max(0.0))));
@@ -287,6 +334,11 @@ impl PlaySession {
                 }
             }
         }
+        if let (Some(index), Some(start)) = (self.controlled_body, movement_start) {
+            let Some(body) = self.physics.bodies().get(index) else { return TickResult::Failed };
+            let grounded = self.physics.floor.is_some_and(|floor| body.position.y - body.half.y <= floor + 0.03);
+            self.queue_footstep(start, body.position, grounded);
+        }
         let positions = self.physics.bodies().iter().map(|body| body.position).collect::<Vec<_>>();
         let Some(transforms) = gv_core::scene::scene_world_transforms(objects) else { return TickResult::Failed };
         let rotations = transforms.into_iter().map(|transform| transform.rotation).collect::<Vec<Quat>>();
@@ -295,6 +347,17 @@ impl PlaySession {
         }
         self.ticks = self.ticks.saturating_add(1);
         TickResult::Complete
+    }
+
+    fn queue_footstep(&mut self, start: Vec3, end: Vec3, grounded: bool) {
+        const MAX_PENDING: usize = 32;
+        if self.footstep_events.len() >= MAX_PENDING {
+            return;
+        }
+        let travel = Vec3::new(end.x - start.x, 0.0, end.z - start.z).length();
+        if let Some(event) = self.surface_interaction.advance(self.surface_blend, travel, grounded) {
+            self.footstep_events.push(event);
+        }
     }
 }
 
@@ -428,6 +491,41 @@ mod tests {
         }
         assert!((objects[0].position.y - 0.5).abs() < 0.01);
         assert!(session.cargo_balance().unwrap().cargo_integrity() < 100.0);
+    }
+
+    #[test]
+    fn terrain_weights_change_grip_and_emit_surface_footstep_ids() {
+        use gv_gameplay::surface_interaction::FootstepSoundId;
+        let mut player = object("walker", Vec3::new(0.0, 0.5, 0.0));
+        player.dynamic_body = true;
+        let physics = box_world_for_scene(std::slice::from_ref(&player), &[None]).unwrap();
+        let mut objects = vec![player];
+        let mut session = PlaySession::new(&objects, physics, Duration::from_millis(10), 4).unwrap();
+        assert!(session.set_surface_weights([0.0, 0.0, 1.0, 0.0]));
+        assert!(!session.set_surface_weights([0.0; 4]));
+        session.set_character_input(Vec3::X, true, false, false);
+        for _ in 0..30 {
+            assert_eq!(session.tick_fixed(&mut objects, Duration::from_millis(10)), TickResult::Complete);
+        }
+        assert!(objects[0].position.x < 30.0 * 0.06 * 0.5);
+        let mut events = Vec::new();
+        session.take_footstep_events(&mut events);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].sound, FootstepSoundId::WetStep);
+    }
+
+    #[test]
+    fn terrain_surface_sampling_uses_existing_blended_region_weights() {
+        use glam::UVec2;
+        let mut region = gv_terrain::TerrainRegion::new(
+            gv_terrain::RegionId(gv_terrain::IVec2Compat { x: 0, y: 0 }),
+            UVec2::splat(2),
+        );
+        region.control.fill([0, 0, 0, 255]);
+        let mut session =
+            PlaySession::new(&[], box_world_for_scene(&[], &[]).unwrap(), Duration::from_millis(10), 4).unwrap();
+        assert!(session.set_terrain_surface(&region, 0.5, 0.5));
+        assert!(!session.set_terrain_surface(&region, 1.0, 1.0));
     }
 
     #[cfg(feature = "jolt")]

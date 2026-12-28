@@ -16,6 +16,7 @@ pub mod range;
 pub mod root_motion;
 #[cfg(feature = "streamed-collision")]
 pub mod streamed_character;
+pub mod surface_interaction;
 
 /// Input for one fixed simulation step. Missing entities receive neutral input.
 pub struct CharacterFrame {

@@ -1,0 +1,9 @@
+{
+  "stride_length_m": 0.78,
+  "layers": [
+    { "surface": "soil", "grip": 1.0, "sound": "soft_step" },
+    { "surface": "rock", "grip": 0.94, "sound": "stone_step" },
+    { "surface": "mud", "grip": 0.48, "sound": "wet_step" },
+    { "surface": "water", "grip": 0.35, "sound": "splash" }
+  ]
+}

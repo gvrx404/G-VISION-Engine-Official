@@ -1419,6 +1419,7 @@ dependencies = [
  "gv-gameplay",
  "gv-jolt",
  "gv-physics",
+ "gv-terrain",
  "uuid",
 ]
 
