@@ -344,6 +344,11 @@ impl eframe::App for Player {
                 }
             }
         }
+        if let (Some(simulation), Some(objects)) = (&self.simulation, &self.simulation_objects) {
+            if let Some(target) = controlled_character_position(simulation, objects) {
+                self.camera_target = target;
+            }
+        }
         if let Some(error) = &self.viewport_error {
             ui.colored_label(egui::Color32::LIGHT_RED, format!("Viewport initialization failed: {error}"));
             return;
@@ -440,6 +445,14 @@ impl Player {
 
 fn camera_planar_axes(yaw: f32) -> (Vec3, Vec3) {
     (Vec3::new(-yaw.sin(), 0., -yaw.cos()), Vec3::new(yaw.cos(), 0., -yaw.sin()))
+}
+
+fn controlled_character_position(
+    simulation: &gv_runtime::PlaySession,
+    objects: &[gv_core::scene::SceneObject],
+) -> Option<Vec3> {
+    let index = simulation.controlled_body_index()?;
+    gv_core::scene::scene_world_transforms(objects)?.get(index).map(|transform| transform.position)
 }
 
 fn scene_bounds(data: &SceneRenderData) -> (Vec3, f32) {
@@ -563,6 +576,29 @@ mod tests {
         assert_eq!(right, Vec3::X);
         assert!(forward.dot(right).abs() < f32::EPSILON);
         assert!((camera_planar_axes(0.7).0.length() - 1.).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn play_camera_target_tracks_the_shared_controlled_character() {
+        let object = SceneObject {
+            id: uuid::Uuid::new_v4(),
+            parent: None,
+            name: "Character".into(),
+            position: Vec3::new(4.0, 0.5, -3.0),
+            size: Vec3::ONE,
+            rotation: Quat::IDENTITY,
+            mesh: None,
+            material: [0.3, 0.5, 0.8, 0.],
+            pbr_override: None,
+            dynamic_body: true,
+            script: SceneProgram::default(),
+            camera: None,
+        };
+        let objects = vec![object.clone()];
+        let physics = gv_runtime::box_world_for_scene(&objects, &[None]).unwrap();
+        let simulation =
+            gv_runtime::PlaySession::new(&objects, physics, std::time::Duration::from_nanos(7_812_500), 8).unwrap();
+        assert_eq!(controlled_character_position(&simulation, &objects), Some(object.position));
     }
     use gv_core::scene::{
         encode_document, PointSettings, SceneDocument, SceneObject, SceneProgram, SpotSettings, SunSettings,
