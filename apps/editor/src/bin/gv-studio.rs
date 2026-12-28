@@ -4,8 +4,11 @@ use gv_core::scene::{
     PlayCamera, PointSettings, SceneDocument, SceneObject as Object, SceneToneMapper, SpotSettings, SunSettings,
 };
 use gv_project as studio_project;
-use gv_render_wgpu::{PointLight, SpotLight, ToneMapper};
+
 use gv_viewport::{GpuViewport, ViewportLights};
+#[path = "../studio_lighting.rs"]
+mod studio_lighting;
+use studio_lighting::{point_light, renderer_tone_mapper, spot_light};
 #[path = "../camera_recording.rs"]
 mod camera_recording;
 #[path = "../studio_animation.rs"]
@@ -330,35 +333,6 @@ impl StudioQuality {
 }
 
 const DEFAULT_MATERIAL: [f32; 4] = gv_core::scene::DEFAULT_SCENE_MATERIAL;
-
-fn renderer_tone_mapper(mapper: SceneToneMapper) -> ToneMapper {
-    match mapper {
-        SceneToneMapper::Filmic => ToneMapper::Filmic,
-        SceneToneMapper::Reinhard => ToneMapper::Reinhard,
-        SceneToneMapper::Linear => ToneMapper::Linear,
-    }
-}
-
-fn point_light(settings: PointSettings) -> Option<PointLight> {
-    settings.enabled.then_some(PointLight {
-        position: settings.position,
-        radiance: settings.color * settings.intensity,
-        radius: settings.radius,
-    })
-}
-
-fn spot_light(settings: SpotSettings) -> Option<SpotLight> {
-    let azimuth = settings.azimuth.to_radians();
-    let elevation = settings.elevation.to_radians();
-    settings.enabled.then_some(SpotLight {
-        position: settings.position,
-        direction: Vec3::new(elevation.cos() * azimuth.cos(), elevation.sin(), elevation.cos() * azimuth.sin()),
-        radiance: settings.color * settings.intensity,
-        range: settings.range,
-        inner_angle: settings.inner_angle.to_radians(),
-        outer_angle: settings.outer_angle.to_radians(),
-    })
-}
 
 fn starter_scene_objects() -> Vec<Object> {
     [
