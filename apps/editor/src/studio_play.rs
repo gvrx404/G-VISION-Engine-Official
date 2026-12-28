@@ -36,6 +36,12 @@ pub fn start_session_in_project(
             let path = gv_project::resolve_asset(root, water_relative)?;
             session.configure_water(gv_runtime::water_config::WaterProjectSettings::read_file(&path)?)?;
         }
+        let delivery_relative = std::path::Path::new("assets/delivery.json");
+        if root.join(delivery_relative).is_file() {
+            let path = gv_project::resolve_asset(root, delivery_relative)?;
+            let settings = gv_runtime::DeliverySettings::read_file(&path)?;
+            session.start_delivery(settings)?;
+        }
     }
     #[cfg(feature = "native")]
     let session = {
@@ -132,6 +138,25 @@ mod tests {
             super::super::studio_script::TickResult::Complete
         );
         assert!(objects[0].position.x > 0.0);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn project_delivery_file_starts_shared_pickup_flow_in_studio_play() {
+        let root = std::env::temp_dir().join(format!("gv-studio-delivery-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::write(
+            root.join("assets/delivery.json"),
+            r#"{"pickup_position":[0.0,0.55,0.0],"delivery_position":[10.0,0.55,0.0],"pickup_radius_m":1.0,"delivery_radius_m":1.0,"cargo_mass_kg":20.0,"cargo_mount_position":[0.0,0.0,0.0],"time_limit_ticks":20,"time_score_per_tick":1,"integrity_score_per_percent":1}"#,
+        )
+        .unwrap();
+        let objects = vec![character()];
+        let mut session =
+            start_session_in_project(&objects, &studio_mesh::MeshLibrary::default(), Some(&root)).unwrap();
+        assert_eq!(session.delivery_phase(), Some(gv_runtime::DeliveryPhase::WaitingForPickup));
+        assert!(session.interact_delivery(objects[0].position).unwrap());
+        assert_eq!(session.delivery_phase(), Some(gv_runtime::DeliveryPhase::Carrying));
+        assert!(session.cargo_balance().is_some());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

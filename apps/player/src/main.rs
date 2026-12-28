@@ -185,6 +185,11 @@ impl Player {
             if let Some(settings) = self.water_settings.clone() {
                 session.configure_water(settings)?;
             }
+            let delivery_relative = Path::new("assets/delivery.json");
+            if self.root.join(delivery_relative).is_file() {
+                let path = gv_project::resolve_asset(&self.root, delivery_relative)?;
+                session.start_delivery(gv_runtime::DeliverySettings::read_file(&path)?)?;
+            }
             if let Some(transforms) = gv_core::scene::scene_world_transforms(&objects) {
                 for (index, region) in &self.render_data.terrain_surfaces {
                     if let Some(transform) = transforms.get(*index).copied() {
@@ -244,6 +249,17 @@ impl eframe::App for Player {
             } else if ui.button("Play").clicked() {
                 self.start_play();
             }
+            if let Some(phase) = self.simulation.as_ref().and_then(gv_runtime::PlaySession::delivery_phase) {
+                let label = match phase {
+                    gv_runtime::DeliveryPhase::WaitingForPickup => "Cargo: waiting at pickup",
+                    gv_runtime::DeliveryPhase::Carrying => "Cargo: carrying",
+                    gv_runtime::DeliveryPhase::Delivered => "Cargo: delivered",
+                };
+                ui.label(label);
+                if let Some(result) = self.simulation.as_ref().and_then(gv_runtime::PlaySession::delivery_result) {
+                    ui.label(format!("Score {} · {}% integrity", result.score, result.cargo_integrity_percent));
+                }
+            }
         });
         ui.separator();
         if let Some(error) = &self.simulation_error {
@@ -277,6 +293,17 @@ impl eframe::App for Player {
             simulation.set_character_input(wish_direction, run && keyboard_allowed, crouch && keyboard_allowed, jump);
             if jump {
                 simulation.queue_space();
+                if simulation.delivery_phase().is_some() {
+                    if let Some(index) = simulation.controlled_body_index() {
+                        if let Some(transform) =
+                            gv_core::scene::scene_world_transforms(objects).and_then(|poses| poses.get(index).copied())
+                        {
+                            if let Err(error) = simulation.interact_delivery(transform.position) {
+                                self.simulation_error = Some(error);
+                            }
+                        }
+                    }
+                }
             }
             match simulation.advance(objects, frame_delta) {
                 Ok(_) => {
@@ -639,6 +666,44 @@ mod tests {
         let played_position = player.simulation_objects.as_ref().unwrap()[0].position;
         assert!(played_position.x > 0.0, "project current should move the character: {played_position:?}");
         player.stop_play();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn project_delivery_file_wires_pickup_into_shared_player_session() {
+        let root = std::env::temp_dir().join(format!("gv-player-delivery-{}", uuid::Uuid::new_v4()));
+        let object = SceneObject {
+            id: uuid::Uuid::new_v4(),
+            parent: None,
+            name: "Delivery character".into(),
+            position: Vec3::new(0.0, 0.55, 0.0),
+            size: Vec3::ONE,
+            rotation: Quat::IDENTITY,
+            mesh: None,
+            material: [0.3, 0.5, 0.8, 0.],
+            pbr_override: None,
+            dynamic_body: true,
+            script: SceneProgram::default(),
+            camera: None,
+        };
+        let scene = SceneDocument {
+            objects: vec![object],
+            sun: SunSettings::default(),
+            point: PointSettings::default(),
+            spot: SpotSettings::default(),
+        };
+        gv_project::create(&root, &encode_document(&scene)).unwrap();
+        std::fs::write(
+            root.join("assets/delivery.json"),
+            r#"{"pickup_position":[0.0,0.55,0.0],"delivery_position":[10.0,0.55,0.0],"pickup_radius_m":1.0,"delivery_radius_m":1.0,"cargo_mass_kg":20.0,"cargo_mount_position":[0.0,0.0,0.0],"time_limit_ticks":20,"time_score_per_tick":1,"integrity_score_per_percent":1}"#,
+        )
+        .unwrap();
+        let mut player = Player::open(&root, None).unwrap();
+        player.start_play();
+        let session = player.simulation.as_mut().unwrap();
+        assert_eq!(session.delivery_phase(), Some(gv_runtime::DeliveryPhase::WaitingForPickup));
+        assert!(session.interact_delivery(Vec3::new(0.0, 0.55, 0.0)).unwrap());
+        assert_eq!(session.delivery_phase(), Some(gv_runtime::DeliveryPhase::Carrying));
         std::fs::remove_dir_all(root).unwrap();
     }
 

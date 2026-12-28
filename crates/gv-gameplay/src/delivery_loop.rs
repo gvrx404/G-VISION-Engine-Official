@@ -1,5 +1,7 @@
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
+use std::io::Read;
+use std::path::Path;
 
 const DEFAULT_SETTINGS: &str = include_str!("../data/delivery_loop.json");
 
@@ -56,6 +58,18 @@ impl DeliverySettings {
 
     pub fn defaults() -> Result<Self, String> {
         Self::from_json(DEFAULT_SETTINGS)
+    }
+
+    pub fn read_file(path: &Path) -> Result<Self, String> {
+        let mut bytes = Vec::new();
+        std::fs::File::open(path)
+            .and_then(|file| file.take(4097).read_to_end(&mut bytes))
+            .map_err(|error| format!("Could not read delivery route: {error}"))?;
+        if bytes.len() > 4096 {
+            return Err("Delivery route exceeds 4 KiB".into());
+        }
+        let source = std::str::from_utf8(&bytes).map_err(|error| format!("Delivery route is not UTF-8: {error}"))?;
+        Self::from_json(source)
     }
 
     pub fn cargo_load(self) -> crate::cargo_balance::CargoLoad {

@@ -2084,6 +2084,17 @@ impl eframe::App for Studio {
         {
             if let Some(session) = &mut self.runtime_session {
                 session.queue_space();
+                if session.delivery_phase().is_some() {
+                    if let Some(index) = session.controlled_body_index() {
+                        if let Some(transform) = gv_core::scene::scene_world_transforms(&self.objects)
+                            .and_then(|poses| poses.get(index).copied())
+                        {
+                            if let Err(error) = session.interact_delivery(transform.position) {
+                                self.status = error;
+                            }
+                        }
+                    }
+                }
             }
         }
         if self.playing && !self.paused {
@@ -2276,6 +2287,19 @@ impl eframe::App for Studio {
                     || self.take_palette_command(StudioCommand::Play)
                 {
                     self.toggle_play();
+                }
+                if let Some(session) = &self.runtime_session {
+                    if let Some(phase) = session.delivery_phase() {
+                        let label = match phase {
+                            gv_runtime::DeliveryPhase::WaitingForPickup => "Cargo: waiting at pickup",
+                            gv_runtime::DeliveryPhase::Carrying => "Cargo: carrying",
+                            gv_runtime::DeliveryPhase::Delivered => "Cargo: delivered",
+                        };
+                        ui.label(label);
+                        if let Some(result) = session.delivery_result() {
+                            ui.label(format!("Score {} · {}% integrity", result.score, result.cargo_integrity_percent));
+                        }
+                    }
                 }
                 if ui.add_enabled(self.project.is_some(), Button::new("Water…")).clicked() {
                     self.water_editor.toggle(self.project.as_deref());
