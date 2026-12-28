@@ -14,6 +14,7 @@ pub struct JoltSession {
     motion: CapsuleMotion,
     controller: CharacterController,
     fall_impact: Option<f32>,
+    current_displacement: Vec2,
 }
 
 pub struct SceneJoltWorld {
@@ -62,6 +63,7 @@ impl JoltSession {
             motion,
             controller,
             fall_impact: None,
+            current_displacement: Vec2::ZERO,
         })
     }
 
@@ -76,7 +78,7 @@ impl JoltSession {
         objects: &mut [SceneObject],
         input: CharacterControllerInput,
         speed_scale: f32,
-        current_acceleration: Vec2,
+        current_velocity: Vec2,
         dt: Duration,
     ) -> bool {
         self.fall_impact = None;
@@ -97,10 +99,15 @@ impl JoltSession {
             else {
                 return false;
             };
-            if !current_acceleration.is_finite() {
+            if !current_velocity.is_finite() {
                 return false;
             }
-            let current_delta = current_acceleration * seconds * seconds;
+            if current_velocity == Vec2::ZERO {
+                self.current_displacement = Vec2::ZERO;
+            } else {
+                self.current_displacement += current_velocity * seconds;
+            }
+            let current_delta = self.current_displacement;
             let delta = proposed.position - motor.position + Vec3::new(current_delta.x, 0.0, current_delta.y);
             let stepped = if delta.y <= 0.0 {
                 self.motion
@@ -118,6 +125,11 @@ impl JoltSession {
                     .ok()
             };
             let Some(stepped) = stepped else { return false };
+            if Vec2::new(stepped.position.x - motor.position.x, stepped.position.z - motor.position.z).length_squared()
+                > 0.0
+            {
+                self.current_displacement = Vec2::ZERO;
+            }
             let Some(vertical) =
                 self.motion.move_and_slide(&self.physics, stepped.position, Vec3::Y * delta.y, Some(body)).ok()
             else {
@@ -139,8 +151,7 @@ impl JoltSession {
                 return false;
             }
             motor.position = vertical.position;
-            motor.velocity =
-                proposed.velocity + Vec3::new(current_acceleration.x * seconds, 0.0, current_acceleration.y * seconds);
+            motor.velocity = proposed.velocity + Vec3::new(current_velocity.x, 0.0, current_velocity.y);
             motor.grounded = grounded;
             self.fall_impact = fall_impact;
         }

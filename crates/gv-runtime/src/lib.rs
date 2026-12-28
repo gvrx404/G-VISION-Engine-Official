@@ -35,6 +35,7 @@ pub struct PlaySession {
     water_bodies: Vec<(gv_terrain::water::WaterBody, Vec2)>,
     water_interaction: WaterInteraction,
     rain_intensity: f32,
+    water_velocity: Vec2,
     #[cfg(feature = "jolt")]
     jolt: Option<jolt::JoltSession>,
     ticks: u64,
@@ -92,6 +93,7 @@ impl PlaySession {
             water_bodies: Vec::new(),
             water_interaction: WaterInteraction::with_defaults()?,
             rain_intensity: 0.0,
+            water_velocity: Vec2::ZERO,
             #[cfg(feature = "jolt")]
             jolt: None,
             ticks: 0,
@@ -179,6 +181,7 @@ impl PlaySession {
     pub fn register_water_body(&mut self, body: gv_terrain::water::WaterBody, current: Vec2) -> bool {
         const MAX_WATER_BODIES: usize = 256;
         if !current.is_finite()
+            || current.abs().max_element() > 50.0
             || self.water_bodies.len() >= MAX_WATER_BODIES
             || self.water_bodies.try_reserve(1).is_err()
         {
@@ -288,6 +291,11 @@ impl PlaySession {
         if result != TickResult::Complete {
             return result;
         }
+        if water_effect.immersion > 0.0 {
+            self.water_velocity += water_effect.current_acceleration * fixed_delta.as_secs_f32();
+        } else {
+            self.water_velocity = Vec2::ZERO;
+        }
         let cargo_step = if let Some(cargo) = &mut self.cargo {
             let input = CargoBalanceInput { running: self.controller_input.run, ..self.cargo_input };
             let Some(step) = cargo.step(input, fixed_delta.as_secs_f32()) else { return TickResult::Failed };
@@ -309,7 +317,7 @@ impl PlaySession {
             });
             let (grounded, fall_impact) = {
                 let Some(jolt) = &mut self.jolt else { return TickResult::Failed };
-                if !jolt.step(objects, controller_input, speed_scale, water_effect.current_acceleration, fixed_delta) {
+                if !jolt.step(objects, controller_input, speed_scale, self.water_velocity, fixed_delta) {
                     return TickResult::Failed;
                 }
                 (jolt.character_grounded(), jolt.take_fall_impact())
@@ -351,11 +359,10 @@ impl PlaySession {
             ) else {
                 return TickResult::Failed;
             };
-            let dt = fixed_delta.as_secs_f32();
             let velocity = Vec3::new(
-                proposed.velocity.x + water_effect.current_acceleration.x * dt,
+                proposed.velocity.x + self.water_velocity.x,
                 body.velocity.y,
-                proposed.velocity.z + water_effect.current_acceleration.y * dt,
+                proposed.velocity.z + self.water_velocity.y,
             );
             if !self.physics.set_velocity(index, velocity) {
                 return TickResult::Failed;
@@ -443,10 +450,7 @@ impl PlaySession {
     fn water_effect_from_scene(&self, objects: &[SceneObject], fixed_delta: Duration) -> Option<WaterEffect> {
         let transforms = gv_core::scene::scene_world_transforms(objects)?;
         let character = self.controlled_body.and_then(|index| transforms.get(index).copied());
-        let body_velocity = self
-            .controlled_body
-            .and_then(|index| self.physics.bodies().get(index))
-            .map_or(Vec2::ZERO, |body| Vec2::new(body.velocity.x, body.velocity.z));
+        let body_velocity = self.water_velocity;
         let mut depth = 0.0_f32;
         let mut current = Vec2::ZERO;
         if let Some(character) = character {
@@ -639,6 +643,7 @@ mod tests {
             let water =
                 WaterBody::new(DVec2::splat(-10.0), DVec2::splat(10.0), WaterSurface::new(1.0, Vec::new()).unwrap())
                     .unwrap();
+            assert!(!session.register_water_body(water.clone(), Vec2::splat(51.0)));
             assert!(session.register_water_body(water, Vec2::X * 2.0));
             session
         };
@@ -721,6 +726,36 @@ mod tests {
         assert_eq!(session.tick_fixed(&mut objects, Duration::from_nanos(1_000_000_000 / 128)), TickResult::Complete);
         assert!(objects[0].position.x > 0.02, "{:?}", objects[0].position);
         assert!(objects[0].position.y > 0.4, "{:?}", objects[0].position);
+    }
+
+    #[cfg(feature = "jolt")]
+    #[test]
+    fn jolt_character_receives_registered_water_current() {
+        use glam::DVec2;
+        use gv_terrain::water::{WaterBody, WaterSurface};
+
+        let mut player = object("river walker", Vec3::new(0.0, 0.55, 0.0));
+        player.dynamic_body = true;
+        let objects = vec![player];
+        let box_world = box_world_for_scene(&objects, &[None]).unwrap();
+        let native = jolt::world_for_scene(&objects, &[], &[]).unwrap();
+        let mut session = PlaySession::new(&objects, box_world, Duration::from_nanos(1_000_000_000 / 128), 4)
+            .unwrap()
+            .with_jolt_backend(native.physics, native.bodies, native.character_index, native.character_motion)
+            .unwrap();
+        let water =
+            WaterBody::new(DVec2::splat(-10.0), DVec2::splat(10.0), WaterSurface::new(10.0, Vec::new()).unwrap())
+                .unwrap();
+        assert!(session.register_water_body(water, Vec2::X * 10.0));
+        let mut objects = objects;
+        for _ in 0..50 {
+            assert_eq!(
+                session.tick_fixed(&mut objects, Duration::from_nanos(1_000_000_000 / 128)),
+                TickResult::Complete
+            );
+        }
+        assert!(session.water_velocity.x > 0.1, "water velocity should build, got {}", session.water_velocity.x);
+        assert!(objects[0].position.x > 0.005, "water current should carry the capsule, got {}", objects[0].position.x);
     }
 
     #[cfg(feature = "jolt")]
