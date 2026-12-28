@@ -584,7 +584,6 @@ impl Studio {
     fn toggle_play(&mut self) {
         if self.playing {
             self.runtime_session = None;
-            self.studio_skin = studio_skin::StudioSkin::default();
             if let Some(snapshot) = self.snapshot.take() {
                 self.objects = snapshot.objects;
                 self.sun = snapshot.sun;
