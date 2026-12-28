@@ -1428,7 +1428,8 @@ impl Studio {
                     SpotSettings::default(),
                 );
                 studio_project::create(path, &scene).and_then(|root| {
-                    let startup = load_scene_at(&studio_project::scene_path(&root)).map_err(|error| error.to_string())?;
+                    let startup =
+                        load_scene_at(&studio_project::scene_path(&root)).map_err(|error| error.to_string())?;
                     Ok((root, startup))
                 })
             } else {
@@ -4429,7 +4430,9 @@ fn cook_project_pack(project: &std::path::Path, output: &std::path::Path) -> Res
     let cleanup = std::fs::remove_dir_all(&stage);
     match (result, cleanup) {
         (Ok(entries), Ok(())) => Ok(entries),
-        (Ok(entries), Err(error)) => Err(format!("Pack was created, but temporary staging cleanup failed: {error}; entries={entries}")),
+        (Ok(entries), Err(error)) => {
+            Err(format!("Pack was created, but temporary staging cleanup failed: {error}; entries={entries}"))
+        }
         (Err(error), _) => Err(error),
     }
 }
