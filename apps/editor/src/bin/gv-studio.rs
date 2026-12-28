@@ -15,6 +15,8 @@ mod studio_animation;
 mod studio_audio;
 #[path = "../studio_mesh.rs"]
 mod studio_mesh;
+#[path = "../studio_play.rs"]
+mod studio_play;
 #[path = "../studio_recovery.rs"]
 mod studio_recovery;
 #[path = "../studio_script.rs"]
@@ -652,16 +654,7 @@ impl Studio {
             };
             #[cfg(not(feature = "native"))]
             {
-                let Some(world) = scene_box_world(&self.objects, &self.meshes) else {
-                    self.status = "Invalid primitive physics geometry".into();
-                    return;
-                };
-                self.runtime_session = match gv_runtime::PlaySession::new(
-                    &self.objects,
-                    world,
-                    std::time::Duration::from_nanos(7_812_500),
-                    8,
-                ) {
+                self.runtime_session = match studio_play::start_box_session(&self.objects, &self.meshes) {
                     Ok(session) => Some(session),
                     Err(message) => {
                         self.status = message;
@@ -785,23 +778,16 @@ impl Studio {
             }
             #[cfg(not(feature = "native"))]
             if let Some(session) = &mut self.runtime_session {
-                for _ in 0..frame.fixed_steps {
-                    match session.tick_fixed(&mut self.objects, frame.fixed_delta) {
-                        studio_script::TickResult::PausedAt { object, node } => {
-                            self.paused = true;
-                            self.status =
-                                format!("Paused at script node #{node} on object {}", self.objects[object].name);
-                            break;
-                        }
-                        studio_script::TickResult::Failed => {
-                            self.paused = true;
-                            self.status =
-                                "Script, physics, or contact processing failed. Stop to restore the authored scene."
-                                    .into();
-                            break;
-                        }
-                        studio_script::TickResult::Complete => {}
-                    }
+                if let Err(paused_at) =
+                    studio_play::advance_box_session(session, &mut self.objects, frame.fixed_steps, frame.fixed_delta)
+                {
+                    self.paused = true;
+                    self.status = paused_at.map_or_else(
+                        || "Script, physics, or contact processing failed. Stop to restore the authored scene.".into(),
+                        |(object, node)| {
+                            format!("Paused at script node #{node} on object {}", self.objects[object].name)
+                        },
+                    );
                 }
             }
         }
@@ -2140,15 +2126,6 @@ fn reparent(objects: &mut [Object], child: usize, parent: Option<uuid::Uuid>) ->
 #[cfg(any(feature = "native", test))]
 fn set_world_poses(objects: &mut [Object], positions: &[Vec3], rotations: &[Quat]) {
     assert!(gv_core::scene::apply_scene_world_poses(objects, positions, rotations));
-}
-
-#[cfg(not(feature = "native"))]
-fn scene_box_world(objects: &[Object], meshes: &studio_mesh::MeshLibrary) -> Option<gv_physics::box_world::BoxWorld> {
-    let local_half_extents = objects
-        .iter()
-        .map(|object| object.mesh.as_deref().and_then(|name| meshes.local_half_extents(name)))
-        .collect::<Vec<_>>();
-    gv_runtime::box_world_for_scene(objects, &local_half_extents)
 }
 
 fn hierarchy_order(objects: &[Object]) -> Vec<(usize, usize)> {
@@ -5041,7 +5018,7 @@ mod tests {
     #[test]
     fn starter_project_cube_lands_on_its_ground() {
         let mut objects = starter_scene_objects();
-        let mut physics = scene_box_world(&objects, &studio_mesh::MeshLibrary::default()).unwrap();
+        let mut physics = studio_play::box_world(&objects, &studio_mesh::MeshLibrary::default()).unwrap();
         for _ in 0..256 {
             assert!(physics.step(1. / 128.));
         }
@@ -5058,7 +5035,7 @@ mod tests {
         let mut mesh = object(Vec3::ZERO, None);
         mesh.mesh = Some("imported.glb".into());
         mesh.dynamic_body = true;
-        let physics = scene_box_world(&[mesh], &studio_mesh::MeshLibrary::default()).unwrap();
+        let physics = studio_play::box_world(&[mesh], &studio_mesh::MeshLibrary::default()).unwrap();
         assert_eq!(physics.bodies()[0].inverse_mass, 0.);
     }
 
@@ -5076,7 +5053,7 @@ mod tests {
             encode_scene_document(&authored, SunSettings::default(), PointSettings::default(), SpotSettings::default());
         let mut runtime = decode_scene_document(&encoded).unwrap().objects;
         assert_eq!(runtime, authored);
-        let mut physics = scene_box_world(&runtime, &studio_mesh::MeshLibrary::default()).unwrap();
+        let mut physics = studio_play::box_world(&runtime, &studio_mesh::MeshLibrary::default()).unwrap();
         for _ in 0..240 {
             assert!(physics.step(1. / 128.));
         }
