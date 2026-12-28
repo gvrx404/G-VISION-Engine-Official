@@ -865,6 +865,49 @@ impl GpuViewport {
         Ok(())
     }
 
+    /// Upload static scene geometry followed by one identity-root skinned primitive.
+    /// The returned vertex offset is used automatically by `render_with_skin`.
+    pub fn upload_mesh_with_skin(
+        &mut self,
+        vertices: &[MeshVertex],
+        indices: &[u32],
+        sections: &[MeshSection],
+        skin: &gv_render_wgpu::asset_skinning::ImportedSkinning,
+    ) -> Result<usize, String> {
+        let first_vertex = vertices.len();
+        let first_index = indices.len();
+        let skin_vertices = skin.render_vertices();
+        let vertex_offset = u32::try_from(first_vertex).map_err(|_| "Scene skin vertex offset overflow")?;
+        let index_offset = u32::try_from(first_index).map_err(|_| "Scene skin index offset overflow")?;
+        let mut combined_vertices = Vec::new();
+        combined_vertices
+            .try_reserve_exact(vertices.len().saturating_add(skin_vertices.len()))
+            .map_err(|error| error.to_string())?;
+        combined_vertices.extend_from_slice(vertices);
+        combined_vertices.extend_from_slice(&skin_vertices);
+        let mut combined_indices = Vec::new();
+        combined_indices
+            .try_reserve_exact(indices.len().saturating_add(skin.mesh.indices.len()))
+            .map_err(|error| error.to_string())?;
+        combined_indices.extend_from_slice(indices);
+        for index in &skin.mesh.indices {
+            combined_indices.push(index.checked_add(vertex_offset).ok_or("Scene skin index overflow")?);
+        }
+        let mut combined_sections = sections.to_vec();
+        combined_sections.try_reserve(skin.mesh.sections.len()).map_err(|error| error.to_string())?;
+        for section in &skin.mesh.sections {
+            let mut section = section.clone();
+            section.indices.start =
+                section.indices.start.checked_add(index_offset).ok_or("Scene skin draw offset overflow")?;
+            section.indices.end =
+                section.indices.end.checked_add(index_offset).ok_or("Scene skin draw offset overflow")?;
+            combined_sections.push(section);
+        }
+        self.upload_mesh(&combined_vertices, &combined_indices, &combined_sections)?;
+        self.skin_first_vertex = first_vertex;
+        Ok(first_vertex)
+    }
+
     pub fn render(
         &mut self,
         ctx: &egui::Context,
