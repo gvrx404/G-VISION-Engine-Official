@@ -294,7 +294,7 @@ impl eframe::App for Player {
         if let (Some(scene_skin), Some(transform)) = (&mut self.scene_skin, transform) {
             let tick = self.simulation.as_ref().map_or(0, gv_runtime::PlaySession::ticks);
             if let Err(error) =
-                self.viewport.as_ref().expect("viewport initialized").update_project_skin(scene_skin, tick, transform)
+                self.viewport.as_mut().expect("viewport initialized").update_project_skin(scene_skin, tick, transform)
             {
                 self.viewport_error = Some(error);
                 return;
