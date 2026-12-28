@@ -4309,6 +4309,22 @@ fn initial_studio() -> Studio {
 
 fn main() -> eframe::Result {
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
+    if arguments.first().is_some_and(|arg| arg == "--cook-project") {
+        if arguments.len() != 3 {
+            eprintln!("Usage: gv-studio --cook-project <project-folder> <new-pack-file>");
+            std::process::exit(2);
+        }
+        let project = std::path::Path::new(&arguments[1]);
+        let output = std::path::Path::new(&arguments[2]);
+        match cook_project_pack(project, output) {
+            Ok(entries) => println!("Cooked {entries} project file(s) into {}", output.display()),
+            Err(error) => {
+                eprintln!("Project cooking failed: {error}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
     if arguments.first().is_some_and(|arg| arg == "--check-project") {
         let Some(path) = arguments.get(1) else {
             eprintln!("Missing project folder after --check-project");
@@ -4386,6 +4402,83 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+fn cook_project_pack(project: &std::path::Path, output: &std::path::Path) -> Result<usize, String> {
+    check_project_startup(project)?;
+    if output.exists() {
+        return Err("Choose a new pack file; existing output will not be replaced".into());
+    }
+    let parent = output.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+    let parent = parent.canonicalize().map_err(|error| format!("Pack output folder: {error}"))?;
+    let project = project.canonicalize().map_err(|error| format!("Project folder: {error}"))?;
+    let stage = parent.join(format!(".gv-project-cook-{}.tmp", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&stage).map_err(|error| error.to_string())?;
+    let result = (|| {
+        let descriptor = project.join("gvision.gvproject");
+        copy_regular_file(&descriptor, &stage.join("gvision.gvproject"))?;
+        let scene = studio_project::scene_path(&project);
+        let scene_name = scene.file_name().ok_or("Startup scene has no file name")?;
+        copy_regular_file(&scene, &stage.join(scene_name))?;
+        copy_project_tree(&project.join("assets"), &stage.join("assets"))?;
+        let entries = count_project_files(&stage)?;
+        gv_assets::cook::cook_directory(&stage, output, 256 * 1024 * 1024)
+            .map_err(|error| format!("Could not create validated asset pack: {error}"))?;
+        Ok(entries)
+    })();
+    let cleanup = std::fs::remove_dir_all(&stage);
+    match (result, cleanup) {
+        (Ok(entries), Ok(())) => Ok(entries),
+        (Ok(entries), Err(error)) => Err(format!("Pack was created, but temporary staging cleanup failed: {error}; entries={entries}")),
+        (Err(error), _) => Err(error),
+    }
+}
+
+fn copy_regular_file(source: &std::path::Path, destination: &std::path::Path) -> Result<(), String> {
+    let metadata = std::fs::symlink_metadata(source).map_err(|error| format!("{}: {error}", source.display()))?;
+    if !metadata.file_type().is_file() {
+        return Err(format!("Project payload is not a regular file: {}", source.display()));
+    }
+    std::fs::copy(source, destination).map_err(|error| format!("{}: {error}", source.display()))?;
+    Ok(())
+}
+
+fn copy_project_tree(source: &std::path::Path, destination: &std::path::Path) -> Result<(), String> {
+    let metadata = std::fs::symlink_metadata(source).map_err(|error| format!("{}: {error}", source.display()))?;
+    if !metadata.file_type().is_dir() {
+        return Err(format!("Project asset root is not a regular directory: {}", source.display()));
+    }
+    std::fs::create_dir(destination).map_err(|error| error.to_string())?;
+    for entry in std::fs::read_dir(source).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let source_path = entry.path();
+        let destination_path = destination.join(entry.file_name());
+        let kind = entry.file_type().map_err(|error| error.to_string())?;
+        if kind.is_dir() {
+            copy_project_tree(&source_path, &destination_path)?;
+        } else if kind.is_file() {
+            copy_regular_file(&source_path, &destination_path)?;
+        } else {
+            return Err(format!("Project contains an unsupported asset entry: {}", source_path.display()));
+        }
+    }
+    Ok(())
+}
+
+fn count_project_files(root: &std::path::Path) -> Result<usize, String> {
+    let mut count = 0usize;
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(directory).map_err(|error| error.to_string())? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            if entry.file_type().map_err(|error| error.to_string())?.is_dir() {
+                pending.push(entry.path());
+            } else {
+                count = count.checked_add(1).ok_or("Project file count overflow")?;
+            }
+        }
+    }
+    Ok(count)
 }
 
 fn check_project_startup(path: &std::path::Path) -> Result<String, String> {
