@@ -792,7 +792,6 @@ mod tests {
     fn gvsc21_reopens_graph_with_legacy_sibling_and_resets_each_play() {
         use super::super::{
             decode_scene_document, encode_scene_document, initial_studio, save_scene_at, starter_scene_objects,
-            studio_project,
         };
         let mut studio = initial_studio();
         studio.objects = starter_scene_objects();
@@ -801,8 +800,8 @@ mod tests {
         let before = studio.objects.clone();
         let root = std::env::temp_dir().join(format!("gv-graph-{}", uuid::Uuid::new_v4()));
         let old = encode_scene_document(&before, studio.sun, studio.point, studio.spot);
-        studio_project::create(&root, &old).unwrap();
-        studio.project = Some(studio_project::open(&root).unwrap());
+        gv_runtime::project::create(&root, &old).unwrap();
+        studio.project = Some(gv_runtime::project::open(&root).unwrap());
         let ctx = Context::default();
         for label in ["Edit graph", "Use Interact toggle", "Apply graph"] {
             click(&ctx, &mut studio.objects[1], label, None);
@@ -824,7 +823,7 @@ mod tests {
                 && std::fs::read_to_string(f.path()).unwrap() == old
         }));
         let mut reopened = initial_studio();
-        reopened.project = Some(studio_project::open(&root).unwrap());
+        reopened.project = Some(gv_runtime::project::open(&root).unwrap());
         reopened.load_scene_from(&path);
         assert_eq!(reopened.objects, authored);
         for _ in 0..2 {

@@ -13,8 +13,6 @@ mod studio_audio;
 mod studio_gpu;
 #[path = "../studio_mesh.rs"]
 mod studio_mesh;
-#[path = "../studio_project.rs"]
-mod studio_project;
 #[path = "../studio_recovery.rs"]
 mod studio_recovery;
 #[path = "../studio_script.rs"]
@@ -985,7 +983,7 @@ impl Studio {
     }
 
     fn project_scene_path(&self) -> std::path::PathBuf {
-        self.project.as_deref().map(studio_project::scene_path).unwrap_or_else(|| "studio-scene.gvscene".into())
+        self.project.as_deref().map(gv_runtime::project::scene_path).unwrap_or_else(|| "studio-scene.gvscene".into())
     }
 
     fn has_unsaved_scene_changes(&self) -> bool {
@@ -1427,13 +1425,13 @@ impl Studio {
                     PointSettings::default(),
                     SpotSettings::default(),
                 );
-                studio_project::create(path, &scene).and_then(|root| {
+                gv_runtime::project::create(path, &scene).and_then(|root| {
                     let startup =
-                        load_scene_at(&studio_project::scene_path(&root)).map_err(|error| error.to_string())?;
+                        load_scene_at(&gv_runtime::project::scene_path(&root)).map_err(|error| error.to_string())?;
                     Ok((root, startup))
                 })
             } else {
-                studio_project::open_validated(path, |scene_path| {
+                gv_runtime::project::open_validated(path, |scene_path| {
                     load_scene_at(scene_path).map_err(|error| error.to_string())
                 })
             };
@@ -4346,7 +4344,7 @@ fn main() -> eframe::Result {
     while let Some(arg) = args.next() {
         if arg == "--project" {
             let result = args.next().ok_or_else(|| "Missing project folder".to_owned()).and_then(|path| {
-                let (root, scene) = studio_project::open_validated(std::path::Path::new(&path), |scene_path| {
+                let (root, scene) = gv_runtime::project::open_validated(std::path::Path::new(&path), |scene_path| {
                     load_scene_at(scene_path).map_err(|error| error.to_string())
                 })?;
                 app.activate_project(root, scene)
@@ -4418,7 +4416,7 @@ fn cook_project_pack(project: &std::path::Path, output: &std::path::Path) -> Res
     let result = (|| {
         let descriptor = project.join("gvision.gvproject");
         copy_regular_file(&descriptor, &stage.join("gvision.gvproject"))?;
-        let scene = studio_project::scene_path(&project);
+        let scene = gv_runtime::project::scene_path(&project);
         let scene_name = scene.file_name().ok_or("Startup scene has no file name")?;
         copy_regular_file(&scene, &stage.join(scene_name))?;
         copy_project_tree(&project.join("assets"), &stage.join("assets"))?;
@@ -4485,7 +4483,7 @@ fn count_project_files(root: &std::path::Path) -> Result<usize, String> {
 }
 
 fn check_project_startup(path: &std::path::Path) -> Result<String, String> {
-    let (root, scene) = studio_project::open_validated(path, |scene_path| {
+    let (root, scene) = gv_runtime::project::open_validated(path, |scene_path| {
         load_scene_at(scene_path).map_err(|error| error.to_string())
     })?;
     let mut app = initial_studio();
@@ -4598,8 +4596,8 @@ mod tests {
         let text = encode_scene_document(&authored, studio.sun, studio.point, studio.spot);
         assert!(text.starts_with("GVSC19\n"));
         assert_eq!(decode_scene_document(&text.replace('\n', "\r\n")).unwrap().objects, authored);
-        studio_project::create(&root, &text).unwrap();
-        studio.project = Some(studio_project::open(&root).unwrap());
+        gv_runtime::project::create(&root, &text).unwrap();
+        studio.project = Some(gv_runtime::project::open(&root).unwrap());
         let path = studio.project_scene_path();
         save_scene_at(&authored, studio.sun, studio.point, studio.spot, &path).unwrap();
         studio.objects = before;
@@ -4812,7 +4810,7 @@ mod tests {
         studio.saved_scene = Some(studio.scene_document());
         let saved = studio.scene_document();
         let saved_text = encode_scene_document(&saved.objects, saved.sun, saved.point, saved.spot);
-        studio_project::create(&root, &saved_text).unwrap();
+        gv_runtime::project::create(&root, &saved_text).unwrap();
         studio.project = Some(root.clone());
         let mut recovered = saved.clone();
         recovered.objects[1].position.x += 3.0;
@@ -4834,7 +4832,7 @@ mod tests {
         studio.checkpoint_recovery(now);
         assert_eq!(load_project_recovery(&root).unwrap().objects, recovered.objects);
         assert!(directory.exists());
-        assert_eq!(load_scene_at(&studio_project::scene_path(&root)).unwrap().objects, saved.objects);
+        assert_eq!(load_scene_at(&gv_runtime::project::scene_path(&root)).unwrap().objects, saved.objects);
         let _ = studio_recovery::clear(&directory);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -4916,7 +4914,7 @@ mod tests {
         studio.objects = vec![first, second];
         studio.saved_scene = Some(studio.scene_document());
         let saved_text = encode_scene_document(&studio.objects, studio.sun, studio.point, studio.spot);
-        studio_project::create(&project, &saved_text).unwrap();
+        gv_runtime::project::create(&project, &saved_text).unwrap();
         studio.project = Some(project.clone());
         studio.bind_project_asset_libraries(project);
 
@@ -4969,7 +4967,7 @@ mod tests {
         let starter = starter_scene_objects();
         let starter_text =
             encode_scene_document(&starter, SunSettings::default(), PointSettings::default(), SpotSettings::default());
-        studio_project::create(&root, &starter_text).unwrap();
+        gv_runtime::project::create(&root, &starter_text).unwrap();
         let source = workspace.join("material.obj");
         std::fs::write(&source, b"v 0 0 0\nv 1 0 0\nv 0 0 1\nf 1 2 3\n").unwrap();
         studio_mesh::import_file_for_project(&source, Some(&root)).unwrap();
@@ -4981,7 +4979,7 @@ mod tests {
         mesh_object.material = [0.7, 0.4, 0.2, 0.3];
         mesh_object.pbr_override = Some([0.8, 0.2]);
         let authored = vec![mesh_object];
-        let scene_path = studio_project::scene_path(&root);
+        let scene_path = gv_runtime::project::scene_path(&root);
         save_scene_at(
             &authored,
             SunSettings::default(),
@@ -5354,9 +5352,9 @@ mod tests {
         let authored = vec![cube];
         let scene =
             encode_scene_document(&authored, SunSettings::default(), PointSettings::default(), SpotSettings::default());
-        studio_project::create(&root, &scene).unwrap();
-        let opened = studio_project::open(&root).unwrap();
-        let path = studio_project::scene_path(&opened);
+        gv_runtime::project::create(&root, &scene).unwrap();
+        let opened = gv_runtime::project::open(&root).unwrap();
+        let path = gv_runtime::project::scene_path(&opened);
         assert_eq!(load_scene_at(&path).unwrap().objects, authored);
         save_scene_at(&authored, SunSettings::default(), PointSettings::default(), SpotSettings::default(), &path)
             .unwrap();

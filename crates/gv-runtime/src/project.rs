@@ -72,7 +72,6 @@ pub fn create(path: &Path, scene: &str) -> Result<PathBuf, String> {
     Ok(root)
 }
 
-#[cfg(test)]
 pub fn open(path: &Path) -> Result<PathBuf, String> {
     open_validated(path, |_| Ok(())).map(|(root, ())| root)
 }

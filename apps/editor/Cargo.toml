@@ -12,6 +12,7 @@ egui-wgpu = "0.38.1"
 glam.workspace = true
 uuid.workspace = true
 gv-core = {path="../../crates/gv-core"}
+gv-runtime = {path="../../crates/gv-runtime"}
 gv-terrain = {path="../../crates/gv-terrain"}
 gv-voxel = {path="../../crates/gv-voxel"}
 gv-nav = {path="../../crates/gv-nav",optional=true}
