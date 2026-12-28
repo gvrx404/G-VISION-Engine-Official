@@ -261,7 +261,7 @@ impl Player {
 }
 
 impl eframe::App for Player {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.initialize_viewport();
         ui.horizontal(|ui| {
@@ -331,6 +331,34 @@ impl eframe::App for Player {
                 }
             }
         });
+        if let Some(viewport) = self.viewport.as_mut() {
+            egui::CollapsingHeader::new("Performance").show(ui, |ui| {
+                let mut stats = viewport.viewport_stats();
+                let mut enabled = stats.gpu_timing_enabled;
+                if ui.checkbox(&mut enabled, "Capture GPU timestamps").changed() {
+                    if let Err(error) = viewport.set_gpu_timing_enabled(enabled) {
+                        ui.colored_label(egui::Color32::YELLOW, error);
+                    }
+                    stats = viewport.viewport_stats();
+                }
+                if let Some(cpu) = frame.info().cpu_usage {
+                    ui.label(format!("Frame CPU: {:.2} ms", f64::from(cpu) * 1_000.0));
+                }
+                let gpu = stats
+                    .gpu_render_time
+                    .map_or_else(|| "pending".to_owned(), |time| format!("{:.2} ms", time.as_secs_f64() * 1_000.0));
+                ui.label(format!("GPU render: {gpu}"));
+                if let Some(water) = stats.gpu_water_time {
+                    ui.label(format!("GPU water: {:.2} ms", water.as_secs_f64() * 1_000.0));
+                }
+                if let Some(bytes) = stats.renderer_gpu_memory_bytes {
+                    ui.label(format!("Reported renderer GPU memory: {:.1} MiB", bytes as f64 / (1024.0 * 1024.0)));
+                }
+                if let Some(error) = &stats.gpu_timing_error {
+                    ui.colored_label(egui::Color32::YELLOW, error);
+                }
+            });
+        }
         ui.separator();
         if let Some(error) = &self.simulation_error {
             ui.colored_label(egui::Color32::LIGHT_RED, format!("Simulation stopped: {error}"));
