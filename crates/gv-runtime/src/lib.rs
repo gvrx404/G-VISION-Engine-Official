@@ -5,6 +5,7 @@ use gv_core::{
     visual_script::playback::{Playback, TickResult},
     FixedClock, FrameTime,
 };
+use gv_gameplay::cargo_balance::{CargoBalance, CargoBalanceInput, CargoLoad};
 use gv_gameplay::character_controller::{CharacterController, CharacterControllerInput};
 use gv_physics::box_world::BoxWorld;
 use std::time::Duration;
@@ -23,6 +24,8 @@ pub struct PlaySession {
     controller: CharacterController,
     controlled_body: Option<usize>,
     controller_input: CharacterControllerInput,
+    cargo: Option<CargoBalance>,
+    cargo_input: CargoBalanceInput,
     #[cfg(feature = "jolt")]
     jolt: Option<jolt::JoltSession>,
     ticks: u64,
@@ -69,6 +72,8 @@ impl PlaySession {
                 crouch: false,
                 jump: false,
             },
+            cargo: None,
+            cargo_input: CargoBalanceInput::default(),
             #[cfg(feature = "jolt")]
             jolt: None,
             ticks: 0,
@@ -105,6 +110,25 @@ impl PlaySession {
     /// Set camera-relative character input for upcoming fixed ticks.
     pub fn set_character_input(&mut self, wish_direction: Vec3, run: bool, crouch: bool, jump: bool) {
         self.controller_input = CharacterControllerInput { wish_direction, run, crouch, jump };
+    }
+
+    pub fn set_cargo_load(&mut self, load: CargoLoad) -> Result<(), String> {
+        self.cargo = Some(CargoBalance::with_defaults(load)?);
+        self.cargo_input = CargoBalanceInput::default();
+        Ok(())
+    }
+
+    pub fn set_cargo_bracing(&mut self, brace_left: bool, brace_right: bool) {
+        self.cargo_input.brace_left = brace_left;
+        self.cargo_input.brace_right = brace_right;
+    }
+
+    pub fn cargo_balance(&self) -> Option<&CargoBalance> {
+        self.cargo.as_ref()
+    }
+
+    pub fn report_fall_impact(&mut self, impact_speed_mps: f32) -> Option<f32> {
+        self.cargo.as_mut()?.apply_fall_impact(impact_speed_mps)
     }
 
     pub fn set_breakpoint(&mut self, object: usize, node: usize, enabled: bool) {
@@ -185,10 +209,29 @@ impl PlaySession {
         if result != TickResult::Complete {
             return result;
         }
+        let cargo_step = if let Some(cargo) = &mut self.cargo {
+            let input = CargoBalanceInput { running: self.controller_input.run, ..self.cargo_input };
+            let Some(step) = cargo.step(input, fixed_delta.as_secs_f32()) else { return TickResult::Failed };
+            Some(step)
+        } else {
+            None
+        };
+        let speed_scale = cargo_step.map_or(1.0, |step| step.speed_scale);
+        let mut controller_input = self.controller_input;
+        if cargo_step.is_some_and(|step| !step.can_run) {
+            controller_input.run = false;
+        }
         #[cfg(feature = "jolt")]
         if let Some(jolt) = &mut self.jolt {
-            if !jolt.step(objects, self.controller_input, fixed_delta) || !self.scripts.queue_contacts(&[]) {
+            if !jolt.step(objects, controller_input, speed_scale, fixed_delta) || !self.scripts.queue_contacts(&[]) {
                 return TickResult::Failed;
+            }
+            if let Some(impact_speed) = jolt.take_fall_impact() {
+                if let Some(cargo) = &mut self.cargo {
+                    if cargo.apply_fall_impact(impact_speed).is_none() {
+                        return TickResult::Failed;
+                    }
+                }
             }
             self.ticks = self.ticks.saturating_add(1);
             return TickResult::Complete;
@@ -203,9 +246,12 @@ impl PlaySession {
                 jump_speed: 0.0,
                 grounded,
             };
-            let Some(proposed) =
-                self.controller.proposed_step(&motor, self.controller_input, fixed_delta.as_secs_f32())
-            else {
+            let Some(proposed) = self.controller.proposed_step_with_speed_scale(
+                &motor,
+                controller_input,
+                fixed_delta.as_secs_f32(),
+                speed_scale,
+            ) else {
                 return TickResult::Failed;
             };
             let velocity = Vec3::new(proposed.velocity.x, body.velocity.y, proposed.velocity.z);
@@ -222,11 +268,24 @@ impl PlaySession {
                 return TickResult::Failed;
             }
         }
+        let fall_candidate = self
+            .controlled_body
+            .and_then(|index| self.physics.bodies().get(index).map(|body| (index, (-body.velocity.y).max(0.0))));
         if !self.physics.step(fixed_delta.as_secs_f32())
             || !self.physics.contact_pairs(&mut self.contacts)
             || !self.scripts.queue_contacts(&self.contacts)
         {
             return TickResult::Failed;
+        }
+        if let (Some((index, impact_speed)), Some(floor)) = (fall_candidate, self.physics.floor) {
+            let Some(body) = self.physics.bodies().get(index) else { return TickResult::Failed };
+            if body.position.y - body.half.y <= floor + 0.001 && body.velocity.y >= -0.001 && impact_speed > 0.0 {
+                if let Some(cargo) = &mut self.cargo {
+                    if cargo.apply_fall_impact(impact_speed).is_none() {
+                        return TickResult::Failed;
+                    }
+                }
+            }
         }
         let positions = self.physics.bodies().iter().map(|body| body.position).collect::<Vec<_>>();
         let Some(transforms) = gv_core::scene::scene_world_transforms(objects) else { return TickResult::Failed };
@@ -332,6 +391,45 @@ mod tests {
         assert_eq!(objects[0].position, session.physics().bodies()[0].position);
     }
 
+    #[test]
+    fn cargo_mass_scales_fixed_step_movement_and_falls_damage_cargo() {
+        let mut light_player = object("light carrier", Vec3::new(0.0, 0.5, 0.0));
+        light_player.dynamic_body = true;
+        let mut heavy_player = light_player.clone();
+        heavy_player.name = "heavy carrier".into();
+        let light_world = box_world_for_scene(&[light_player.clone()], &[None]).unwrap();
+        let heavy_world = box_world_for_scene(&[heavy_player.clone()], &[None]).unwrap();
+        let mut light = PlaySession::new(&[light_player.clone()], light_world, Duration::from_millis(10), 4).unwrap();
+        let mut heavy = PlaySession::new(&[heavy_player.clone()], heavy_world, Duration::from_millis(10), 4).unwrap();
+        heavy.set_cargo_load(CargoLoad { mass_kg: 50.0, mount_position: Vec3::new(0.2, 0.0, 0.0) }).unwrap();
+        light.set_character_input(Vec3::X, true, false, false);
+        heavy.set_character_input(Vec3::X, true, false, false);
+        let mut light_objects = vec![light_player];
+        let mut heavy_objects = vec![heavy_player];
+        for _ in 0..10 {
+            assert_eq!(light.tick_fixed(&mut light_objects, Duration::from_millis(10)), TickResult::Complete);
+            assert_eq!(heavy.tick_fixed(&mut heavy_objects, Duration::from_millis(10)), TickResult::Complete);
+        }
+        assert!(heavy_objects[0].position.x < light_objects[0].position.x);
+        assert!(heavy.report_fall_impact(5.0).unwrap() > 0.0);
+        assert!(heavy.cargo_balance().unwrap().cargo_integrity() < 100.0);
+    }
+
+    #[test]
+    fn falling_character_damages_attached_cargo_on_landing() {
+        let mut player = object("falling carrier", Vec3::new(0.0, 4.0, 0.0));
+        player.dynamic_body = true;
+        let physics = box_world_for_scene(std::slice::from_ref(&player), &[None]).unwrap();
+        let mut objects = vec![player];
+        let mut session = PlaySession::new(&objects, physics, Duration::from_millis(10), 4).unwrap();
+        session.set_cargo_load(CargoLoad { mass_kg: 30.0, mount_position: Vec3::ZERO }).unwrap();
+        for _ in 0..140 {
+            assert_eq!(session.tick_fixed(&mut objects, Duration::from_millis(10)), TickResult::Complete);
+        }
+        assert!((objects[0].position.y - 0.5).abs() < 0.01);
+        assert!(session.cargo_balance().unwrap().cargo_integrity() < 100.0);
+    }
+
     #[cfg(feature = "jolt")]
     #[test]
     fn jolt_play_session_moves_and_syncs_capsule_character() {
@@ -349,6 +447,29 @@ mod tests {
         assert_eq!(session.tick_fixed(&mut objects, Duration::from_nanos(1_000_000_000 / 128)), TickResult::Complete);
         assert!(objects[0].position.x > 0.02, "{:?}", objects[0].position);
         assert!(objects[0].position.y > 0.4, "{:?}", objects[0].position);
+    }
+
+    #[cfg(feature = "jolt")]
+    #[test]
+    fn jolt_landing_reports_a_fall_impact_to_attached_cargo() {
+        let mut player = object("falling carrier", Vec3::new(0.0, 4.0, 0.0));
+        player.dynamic_body = true;
+        let world = box_world_for_scene(std::slice::from_ref(&player), &[None]).unwrap();
+        let native = jolt::world_for_scene(std::slice::from_ref(&player), &[], &[]).unwrap();
+        let mut objects = vec![player];
+        let mut session = PlaySession::new(&objects, world, Duration::from_nanos(1_000_000_000 / 128), 4)
+            .unwrap()
+            .with_jolt_backend(native.physics, native.bodies, native.character_index, native.character_motion)
+            .unwrap();
+        session.set_cargo_load(CargoLoad { mass_kg: 30.0, mount_position: Vec3::ZERO }).unwrap();
+        for _ in 0..300 {
+            assert_eq!(
+                session.tick_fixed(&mut objects, Duration::from_nanos(1_000_000_000 / 128)),
+                TickResult::Complete
+            );
+        }
+        assert!(objects[0].position.y < 0.8, "{:?}", objects[0].position);
+        assert!(session.cargo_balance().unwrap().cargo_integrity() < 100.0);
     }
 
     #[test]

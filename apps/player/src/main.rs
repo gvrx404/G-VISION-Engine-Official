@@ -125,10 +125,10 @@ impl Player {
             let objects = self.scene.objects.clone();
             let physics = gv_runtime::box_world_for_scene(&objects, &self.render_data.mesh_local_half_extents)
                 .ok_or_else(|| "Could not create the built-in box physics world".to_owned())?;
-            let mut session =
+            let session =
                 gv_runtime::PlaySession::new(&objects, physics, std::time::Duration::from_nanos(7_812_500), 8)?;
             #[cfg(feature = "native")]
-            {
+            let session = {
                 let vertices = self
                     .render_data
                     .mesh_vertices
@@ -136,13 +136,8 @@ impl Player {
                     .map(|vertex| Vec3::from_array(vertex.position))
                     .collect::<Vec<_>>();
                 let jolt = gv_runtime::jolt::world_for_scene(&objects, &vertices, &self.render_data.mesh_indices)?;
-                session = session.with_jolt_backend(
-                    jolt.physics,
-                    jolt.bodies,
-                    jolt.character_index,
-                    jolt.character_motion,
-                )?;
-            }
+                session.with_jolt_backend(jolt.physics, jolt.bodies, jolt.character_index, jolt.character_motion)?
+            };
             Ok((session, objects))
         })();
         match started {

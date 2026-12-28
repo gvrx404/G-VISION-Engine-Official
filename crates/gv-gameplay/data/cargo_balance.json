@@ -1,0 +1,16 @@
+{
+  "max_cargo_mass_kg": 80.0,
+  "stamina_max": 100.0,
+  "run_stamina_per_second": 12.0,
+  "stamina_mass_scale_per_kg": 0.025,
+  "brace_stamina_per_second": 2.0,
+  "stamina_recovery_per_second": 8.0,
+  "speed_penalty_per_kg": 0.006,
+  "balance_moment_per_kg_meter_per_second": 0.06,
+  "brace_recovery_per_second": 1.8,
+  "stumble_threshold": 0.9,
+  "stumble_recovery_threshold": 0.25,
+  "stumble_speed_scale": 0.35,
+  "fall_damage_threshold_mps": 2.0,
+  "fall_damage_per_mps": 4.0
+}

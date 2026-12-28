@@ -103,9 +103,23 @@ impl CharacterController {
         input: CharacterControllerInput,
         dt: f32,
     ) -> Option<CharacterMotor> {
+        self.proposed_step_with_speed_scale(motor, input, dt, 1.0)
+    }
+
+    /// Build a motor proposal with a deterministic runtime speed modifier.
+    pub fn proposed_step_with_speed_scale(
+        self,
+        motor: &CharacterMotor,
+        input: CharacterControllerInput,
+        dt: f32,
+        speed_scale: f32,
+    ) -> Option<CharacterMotor> {
+        if !speed_scale.is_finite() || !(0.0..=1.0).contains(&speed_scale) {
+            return None;
+        }
         let movement = self.movement(input)?;
         let mut configured = *motor;
-        configured.speed = self.speed(input);
+        configured.speed = self.speed(input) * speed_scale;
         configured.jump_speed = self.settings.jump_speed;
         configured.proposed_step(movement, dt)
     }

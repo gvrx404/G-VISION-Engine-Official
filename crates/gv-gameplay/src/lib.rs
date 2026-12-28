@@ -4,6 +4,7 @@ pub mod animation_lod;
 pub mod camera;
 pub mod camera_director;
 pub mod camera_rail;
+pub mod cargo_balance;
 #[cfg(feature = "jolt")]
 pub mod character_physics;
 #[cfg(feature = "streamed-collision")]

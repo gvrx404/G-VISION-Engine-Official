@@ -13,6 +13,7 @@ pub struct JoltSession {
     character_motor: Option<gv_gameplay::CharacterMotor>,
     motion: CapsuleMotion,
     controller: CharacterController,
+    fall_impact: Option<f32>,
 }
 
 pub struct SceneJoltWorld {
@@ -52,7 +53,16 @@ impl JoltSession {
         };
         let mut motion = motion;
         motion.min_ground_normal_y = controller.settings().minimum_ground_normal_y();
-        Ok(Self { physics, bodies, character_index, character_body, character_motor, motion, controller })
+        Ok(Self {
+            physics,
+            bodies,
+            character_index,
+            character_body,
+            character_motor,
+            motion,
+            controller,
+            fall_impact: None,
+        })
     }
 
     pub fn apply_impulse(&mut self, index: usize, impulse: Vec3, _dt: Duration) -> bool {
@@ -61,7 +71,14 @@ impl JoltSession {
         self.physics.set_linear_velocity(body, velocity + impulse)
     }
 
-    pub fn step(&mut self, objects: &mut [SceneObject], input: CharacterControllerInput, dt: Duration) -> bool {
+    pub fn step(
+        &mut self,
+        objects: &mut [SceneObject],
+        input: CharacterControllerInput,
+        speed_scale: f32,
+        dt: Duration,
+    ) -> bool {
+        self.fall_impact = None;
         if objects.len() != self.bodies.len() {
             return false;
         }
@@ -75,7 +92,10 @@ impl JoltSession {
         if let (Some(index), Some(body), Some(motor)) =
             (self.character_index, self.character_body, self.character_motor.as_mut())
         {
-            let Some(proposed) = self.controller.proposed_step(motor, input, seconds) else { return false };
+            let Some(proposed) = self.controller.proposed_step_with_speed_scale(motor, input, seconds, speed_scale)
+            else {
+                return false;
+            };
             let delta = proposed.position - motor.position;
             let stepped = if delta.y <= 0.0 {
                 self.motion
@@ -105,6 +125,8 @@ impl JoltSession {
                     .ok()
                     .flatten()
                     .is_some();
+            let fall_impact =
+                (grounded && !motor.grounded && proposed.velocity.y < 0.0).then_some(-proposed.velocity.y);
             let rotation =
                 scene_world_transforms(objects).and_then(|transforms| transforms.get(index).map(|t| t.rotation));
             let Some(rotation) = rotation else { return false };
@@ -114,6 +136,7 @@ impl JoltSession {
             motor.position = vertical.position;
             motor.velocity = proposed.velocity;
             motor.grounded = grounded;
+            self.fall_impact = fall_impact;
         }
         if !self.physics.step(hz) {
             return false;
@@ -133,6 +156,10 @@ impl JoltSession {
 
     pub fn physics(&self) -> &Physics {
         &self.physics
+    }
+
+    pub fn take_fall_impact(&mut self) -> Option<f32> {
+        self.fall_impact.take()
     }
 }
 
