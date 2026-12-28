@@ -2334,6 +2334,26 @@ impl eframe::App for Studio {
                         }
                     }
                 }
+                if self.playing && self.studio_skin.clip_count() > 1 {
+                    let current = self.studio_skin.current_clip().unwrap_or(0);
+                    let mut selected = current;
+                    ComboBox::from_id_salt("play-animation-clip")
+                        .selected_text(self.studio_skin.clip_label(current).unwrap_or_else(|| "Animation".into()))
+                        .show_ui(ui, |ui| {
+                            for index in 0..self.studio_skin.clip_count() {
+                                ui.selectable_value(
+                                    &mut selected,
+                                    index,
+                                    self.studio_skin.clip_label(index).unwrap_or_else(|| "Animation".into()),
+                                );
+                            }
+                        });
+                    if selected != current {
+                        if let Err(error) = self.studio_skin.transition_to_clip(selected) {
+                            self.status = format!("Could not transition animation: {error}");
+                        }
+                    }
+                }
                 if ui.add_enabled(self.project.is_some(), Button::new("Water…")).clicked() {
                     self.water_editor.toggle(self.project.as_deref());
                 }

@@ -22,6 +22,22 @@ pub struct StudioSkin {
 }
 
 impl StudioSkin {
+    pub fn clip_count(&self) -> usize {
+        self.scene_skin.as_ref().map_or(0, SceneSkin::clip_count)
+    }
+
+    pub fn current_clip(&self) -> Option<usize> {
+        self.scene_skin.as_ref().and_then(SceneSkin::current_clip)
+    }
+
+    pub fn clip_label(&self, index: usize) -> Option<String> {
+        self.scene_skin.as_ref()?.clip_label(index)
+    }
+
+    pub fn transition_to_clip(&mut self, index: usize) -> Result<(), String> {
+        self.scene_skin.as_mut().ok_or("No project animation is active")?.transition_to_clip(index)
+    }
+
     pub fn needs_preparation(&self, playing: bool, root: Option<&Path>) -> bool {
         playing && (!self.prepared || self.prepared_root.as_deref() != root)
     }

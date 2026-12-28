@@ -90,6 +90,8 @@ pub fn terrain_surface_instances(
 pub struct SceneSkin {
     skin: gv_render_wgpu::asset_skinning::ImportedSkinning,
     clips: Vec<gv_assets::gltf_animation::NamedClip>,
+    animation: Option<gv_animation::state_machine::AnimationMachine>,
+    pose_scratch: gv_animation::state_machine::PoseScratch,
     pub object_index: usize,
     grounding: Option<gv_animation::grounded_ik::GroundedLegs>,
     grounding_scratch: gv_animation::grounded_ik::GroundedScratch,
@@ -108,6 +110,61 @@ impl SceneSkin {
     pub fn has_grounded_ik(&self) -> bool {
         self.grounding.is_some()
     }
+
+    pub fn clip_count(&self) -> usize {
+        self.clips.len()
+    }
+
+    pub fn clip_name(&self, index: usize) -> Option<&str> {
+        self.clips.get(index).map(|clip| clip.name.as_deref().unwrap_or("Animation"))
+    }
+
+    pub fn clip_label(&self, index: usize) -> Option<String> {
+        self.clips.get(index).map(|clip| {
+            clip.name
+                .clone()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| format!("Animation {}", index + 1))
+        })
+    }
+
+    pub fn current_clip(&self) -> Option<usize> {
+        self.animation.as_ref().map(gv_animation::state_machine::AnimationMachine::current)
+    }
+
+    /// Start a fixed-step crossfade to an imported clip, keeping loop phase aligned.
+    pub fn transition_to_clip(&mut self, index: usize) -> Result<(), String> {
+        let animation = self.animation.as_mut().ok_or("Skinned project has no animation clips")?;
+        let blend_seconds = animation_transition_seconds()?;
+        animation.transition_synced_to(index, blend_seconds, self.skin.skeleton()).map_err(|error| error.to_string())
+    }
+}
+
+fn animation_transition_seconds() -> Result<f32, String> {
+    let seconds = include_str!("../data/animation_transition.txt").trim().parse::<f32>().map_err(|e| e.to_string())?;
+    if seconds.is_finite() && (0.0..=2.0).contains(&seconds) {
+        Ok(seconds)
+    } else {
+        Err("Animation transition duration must be between zero and two seconds".into())
+    }
+}
+
+fn build_project_animation(
+    clips: &[gv_assets::gltf_animation::NamedClip],
+    skeleton: &gv_animation::Skeleton,
+) -> Result<Option<gv_animation::state_machine::AnimationMachine>, String> {
+    if clips.is_empty() {
+        return Ok(None);
+    }
+    let states = clips
+        .iter()
+        .map(|clip| gv_animation::state_machine::AnimationState {
+            clip: clip.clip.clone(),
+            playback: gv_animation::Playback::Loop,
+            speed: 1.0,
+        })
+        .collect();
+    gv_animation::state_machine::AnimationMachine::new(states, 0, skeleton).map(Some).map_err(|error| error.to_string())
 }
 
 fn sample_project_ground(
@@ -830,9 +887,13 @@ impl GpuViewport {
             )
         };
         let pose = skeleton.rest_pose();
+        let clips = animated.clips;
+        let animation = build_project_animation(&clips, skin.skeleton())?;
         Ok(SceneSkin {
             skin,
-            clips: animated.clips,
+            clips,
+            animation,
+            pose_scratch: gv_animation::state_machine::PoseScratch::default(),
             object_index,
             grounding,
             grounding_scratch: gv_animation::grounded_ik::GroundedScratch::default(),
@@ -857,17 +918,22 @@ impl GpuViewport {
         const FIXED_SECONDS: f32 = 0.0078125;
         let elapsed_ticks = scene_skin.last_tick.map_or(1, |previous| tick.saturating_sub(previous).max(1));
         let seconds = elapsed_ticks as f32 * FIXED_SECONDS;
-        let time = tick as f32 * FIXED_SECONDS;
         let root = gv_animation::Transform {
             translation: transform.position,
             rotation: transform.rotation,
             scale: transform.scale,
         };
         let skeleton = scene_skin.skin.skeleton();
-        if let Some(clip) = scene_skin.clips.first() {
-            clip.clip
-                .sample_into(skeleton, time, gv_animation::Playback::Loop, &mut scene_skin.pose)
-                .map_err(|error| error.to_string())?;
+        if let Some(animation) = &mut scene_skin.animation {
+            if scene_skin.last_tick.is_some() {
+                animation
+                    .advance_into(seconds, skeleton, &mut scene_skin.pose, &mut scene_skin.pose_scratch)
+                    .map_err(|error| error.to_string())?;
+            } else {
+                animation
+                    .pose_into(skeleton, &mut scene_skin.pose, &mut scene_skin.pose_scratch)
+                    .map_err(|error| error.to_string())?;
+            }
         } else {
             scene_skin.pose.clone_from(&skeleton.rest_pose());
         }
@@ -1447,6 +1513,38 @@ fn upload_material_texture(renderer: &ForwardRenderer, texture: &MaterialTexture
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_animation_clip_switch_crossfades_phase_synchronized_poses() {
+        use gv_animation::{AnimationClip, Joint, Keyframe, Transform};
+        use gv_assets::gltf_animation::NamedClip;
+        let skeleton =
+            gv_animation::Skeleton::new(vec![Joint { name: "root".into(), parent: None, rest: Transform::IDENTITY }])
+                .unwrap();
+        let clip = |name: &str, x: f32| NamedClip {
+            source_index: 0,
+            name: Some(name.into()),
+            clip: AnimationClip::new(
+                1.0,
+                vec![vec![Keyframe {
+                    time: 0.0,
+                    local: Transform { translation: Vec3::new(x, 0.0, 0.0), ..Transform::IDENTITY },
+                }]],
+            )
+            .unwrap(),
+        };
+        let clips = vec![clip("Idle", 0.0), clip("Walk", 10.0)];
+        let mut machine = build_project_animation(&clips, &skeleton).unwrap().unwrap();
+        let duration = animation_transition_seconds().unwrap();
+        assert_eq!(duration, 0.2);
+        machine.transition_synced_to(1, duration, &skeleton).unwrap();
+        let mut pose = Vec::new();
+        let mut scratch = gv_animation::state_machine::PoseScratch::default();
+        machine.advance_into(0.1, &skeleton, &mut pose, &mut scratch).unwrap();
+        assert!((pose[0].translation.x - 5.0).abs() < 0.01);
+        machine.advance_into(0.1, &skeleton, &mut pose, &mut scratch).unwrap();
+        assert!((pose[0].translation.x - 10.0).abs() < 0.01);
+    }
 
     fn scene_object(id: u128, parent: Option<uuid::Uuid>, mesh: Option<&str>) -> SceneObject {
         SceneObject {

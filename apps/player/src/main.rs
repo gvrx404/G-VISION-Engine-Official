@@ -308,6 +308,28 @@ impl eframe::App for Player {
                     };
                 }
             }
+            if let Some(skin) = &mut self.scene_skin {
+                if skin.clip_count() > 1 {
+                    let current = skin.current_clip().unwrap_or(0);
+                    let mut selected = current;
+                    egui::ComboBox::from_id_salt("player-animation-clip")
+                        .selected_text(skin.clip_label(current).unwrap_or_else(|| "Animation".into()))
+                        .show_ui(ui, |ui| {
+                            for index in 0..skin.clip_count() {
+                                ui.selectable_value(
+                                    &mut selected,
+                                    index,
+                                    skin.clip_label(index).unwrap_or_else(|| "Animation".into()),
+                                );
+                            }
+                        });
+                    if selected != current {
+                        if let Err(error) = skin.transition_to_clip(selected) {
+                            self.simulation_error = Some(format!("Could not transition animation: {error}"));
+                        }
+                    }
+                }
+            }
         });
         ui.separator();
         if let Some(error) = &self.simulation_error {
