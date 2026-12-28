@@ -3,6 +3,7 @@ use crate::{
     character_controller::{step_characters_with_controller, CharacterController, CharacterControllerInput},
     step_characters_with_resolver, MovementInput,
 };
+use glam::Vec3;
 use gv_jolt::{
     character_motion::{CapsuleMotion, PlatformAnchor},
     Physics, RigidBody,
@@ -81,6 +82,7 @@ pub fn step_characters_jolt_with_supports(
 
 /// Step controller-driven ECS characters through walkable capsule sweeps.
 /// Controller data supplies the slope threshold and maximum step height.
+#[allow(clippy::too_many_arguments)]
 pub fn step_characters_jolt_with_controller(
     world: &mut gv_ecs::World,
     physics: &Physics,
@@ -368,6 +370,40 @@ mod tests {
         ));
         let motor = world.get::<CharacterMotor>(entity).unwrap();
         assert!(motor.position.x > 1.95 && motor.position.y > 0.7 && motor.grounded, "{motor:?}");
+    }
+
+    #[test]
+    fn controller_adapter_uses_data_step_height_and_slope_limit() {
+        let mut physics = Physics::new().unwrap();
+        physics.add_box(Vec3::new(0.0, -1.0, 0.0), Vec3::new(10.0, 0.5, 10.0), false).unwrap();
+        physics.add_box(Vec3::new(2.0, -0.35, 0.0), Vec3::new(0.6, 0.15, 2.0), false).unwrap();
+        let motion = CapsuleMotion { radius: 0.3, half_height: 0.6, skin: 0.02, min_ground_normal_y: 0.95 };
+        let controller = CharacterController::defaults().unwrap();
+        let mut world = gv_ecs::World::new();
+        let entity = world.spawn();
+        world.insert(
+            entity,
+            CharacterMotor {
+                position: Vec3::new(0.0, 0.42, 0.0),
+                velocity: Vec3::ZERO,
+                speed: 0.0,
+                jump_speed: 0.0,
+                grounded: true,
+            },
+        );
+        world.insert(entity, gv_ecs::Transform::default());
+        assert!(step_characters_jolt_with_controller(
+            &mut world,
+            &physics,
+            &motion,
+            controller,
+            0.5,
+            1.0,
+            |_| CharacterControllerInput { wish_direction: Vec3::X, run: false, crouch: false, jump: false },
+            |_| None,
+        ));
+        let motor = world.get::<CharacterMotor>(entity).unwrap();
+        assert!(motor.position.x > 1.4 && motor.position.y > 0.7 && motor.grounded, "{motor:?}");
     }
 
     #[test]
