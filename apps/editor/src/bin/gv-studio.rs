@@ -1427,14 +1427,15 @@ impl Studio {
                     PointSettings::default(),
                     SpotSettings::default(),
                 );
-                studio_project::create(path, &scene)
+                studio_project::create(path, &scene).and_then(|root| {
+                    let startup = load_scene_at(&studio_project::scene_path(&root)).map_err(|error| error.to_string())?;
+                    Ok((root, startup))
+                })
             } else {
-                studio_project::open(path)
-            }
-            .and_then(|root| {
-                let scene = load_scene_at(&studio_project::scene_path(&root)).map_err(|error| error.to_string())?;
-                Ok((root, scene))
-            });
+                studio_project::open_validated(path, |scene_path| {
+                    load_scene_at(scene_path).map_err(|error| error.to_string())
+                })
+            };
             match result {
                 Ok((root, scene)) => {
                     if let Err(error) = self.activate_project(root, scene) {
@@ -4328,8 +4329,9 @@ fn main() -> eframe::Result {
     while let Some(arg) = args.next() {
         if arg == "--project" {
             let result = args.next().ok_or_else(|| "Missing project folder".to_owned()).and_then(|path| {
-                let root = studio_project::open(std::path::Path::new(&path))?;
-                let scene = load_scene_at(&studio_project::scene_path(&root)).map_err(|error| error.to_string())?;
+                let (root, scene) = studio_project::open_validated(std::path::Path::new(&path), |scene_path| {
+                    load_scene_at(scene_path).map_err(|error| error.to_string())
+                })?;
                 app.activate_project(root, scene)
             });
             if let Err(error) = result {
@@ -4387,8 +4389,9 @@ fn main() -> eframe::Result {
 }
 
 fn check_project_startup(path: &std::path::Path) -> Result<String, String> {
-    let root = studio_project::open(path)?;
-    let scene = load_scene_at(&studio_project::scene_path(&root)).map_err(|error| error.to_string())?;
+    let (root, scene) = studio_project::open_validated(path, |scene_path| {
+        load_scene_at(scene_path).map_err(|error| error.to_string())
+    })?;
     let mut app = initial_studio();
     app.activate_project(root.clone(), scene)?;
     let asset_issues = app.asset_index.export_asset_preflight(&app.objects);

@@ -73,6 +73,13 @@ pub fn create(path: &Path, scene: &str) -> Result<PathBuf, String> {
 }
 
 pub fn open(path: &Path) -> Result<PathBuf, String> {
+    open_validated(path, |_| Ok(())).map(|(root, ())| root)
+}
+
+pub fn open_validated<T>(
+    path: &Path,
+    load_scene: impl FnOnce(&Path) -> Result<T, String>,
+) -> Result<(PathBuf, T), String> {
     let root = absolute_path(path)?;
     let descriptor_path = root.join(DESCRIPTOR);
     let mut bytes = Vec::new();
@@ -95,10 +102,12 @@ pub fn open(path: &Path) -> Result<PathBuf, String> {
         return Err("Project scene exceeds the 1 MB size limit".into());
     }
 
+    let loaded_scene = load_scene(&scene)?;
+
     if needs_migration {
         migrate_descriptor(&descriptor_path, &bytes, &descriptor.encode())?;
     }
-    Ok(root)
+    Ok((root, loaded_scene))
 }
 
 pub fn scene_path(root: &Path) -> PathBuf {
