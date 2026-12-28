@@ -71,6 +71,14 @@ impl Player {
         match GpuViewport::new(state) {
             Ok(mut viewport) => {
                 viewport.play_fov = Some(self.camera.fov);
+                let terrain_surfaces =
+                    match gv_viewport::terrain_surface_instances(&self.render_data, &self.scene.objects) {
+                        Ok(surfaces) => surfaces,
+                        Err(error) => {
+                            self.viewport_error = Some(error);
+                            return;
+                        }
+                    };
                 let skinned = std::mem::take(&mut self.render_data.skinned_primitives);
                 let result = match skinned.len() {
                     0 => viewport
@@ -92,9 +100,10 @@ impl Player {
                                 &self.render_data.mesh_sections,
                                 object_index,
                                 animated,
+                                terrain_surfaces,
                             )
-                            .and_then(|skin| {
-                                viewport.update_project_skin(&skin, 0.0, transform)?;
+                            .and_then(|mut skin| {
+                                viewport.update_project_skin(&mut skin, 0, transform)?;
                                 Ok(Some(skin))
                             })
                     }
@@ -275,15 +284,17 @@ impl eframe::App for Player {
         let lights = self.lights();
         let transform = self.scene_skin.as_ref().and_then(|skin| {
             let objects = self.simulation_objects.as_deref().unwrap_or(&self.scene.objects);
-            gv_core::scene::scene_world_transforms(objects)?.get(skin.object_index).copied()
-        });
-        if let (Some(scene_skin), Some(transform)) = (&self.scene_skin, transform) {
-            let seconds = self.simulation.as_ref().map_or(0.0, |session| session.ticks() as f32 * 0.0078125);
-            if let Err(error) = self
-                .viewport
+            let index = self
+                .simulation
                 .as_ref()
-                .expect("viewport initialized")
-                .update_project_skin(scene_skin, seconds, transform)
+                .and_then(gv_runtime::PlaySession::controlled_body_index)
+                .unwrap_or(skin.object_index);
+            gv_core::scene::scene_world_transforms(objects)?.get(index).copied()
+        });
+        if let (Some(scene_skin), Some(transform)) = (&mut self.scene_skin, transform) {
+            let tick = self.simulation.as_ref().map_or(0, gv_runtime::PlaySession::ticks);
+            if let Err(error) =
+                self.viewport.as_ref().expect("viewport initialized").update_project_skin(scene_skin, tick, transform)
             {
                 self.viewport_error = Some(error);
                 return;

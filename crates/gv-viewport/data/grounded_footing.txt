@@ -1,0 +1,2 @@
+# enter height m, exit height m, enter speed m/s, exit speed m/s, enter time s, exit time s
+0.06 0.12 0.15 0.40 0.04 0.08

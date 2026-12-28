@@ -215,6 +215,10 @@ impl PlaySession {
         self.ticks
     }
 
+    pub fn controlled_body_index(&self) -> Option<usize> {
+        self.controlled_body
+    }
+
     /// Advance scripts and physics together; excess suspended-frame time is bounded by the clock.
     pub fn advance(&mut self, objects: &mut [SceneObject], frame_delta: Duration) -> Result<FrameTime, String> {
         let mut timing = self.clock.advance(frame_delta);

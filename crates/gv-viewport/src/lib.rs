@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 const PROJECT_PREPARATION_MESH_CACHE_ENTRIES: usize = 256;
 const PROJECT_PREPARATION_MESH_CACHE_BUDGET: usize = 128 * 1024 * 1024;
+const GROUNDED_FOOTING: &str = include_str!("../data/grounded_footing.txt");
 pub const DEFAULT_LIGHTS: ViewportLights = ViewportLights {
     sun: [-0.55, 0.83, 0.42, 1.],
     ambient: 1.,
@@ -70,17 +71,127 @@ pub struct SceneRenderData {
     pub skinned_primitives: Vec<(usize, SceneTransform, gv_assets::gltf_animation::ImportedAnimatedPrimitive)>,
 }
 
+pub fn terrain_surface_instances(
+    data: &SceneRenderData,
+    objects: &[SceneObject],
+) -> Result<Vec<(gv_terrain::TerrainRegion, SceneTransform)>, String> {
+    let transforms =
+        scene_world_transforms(objects).ok_or_else(|| "Scene hierarchy or transforms are invalid".to_owned())?;
+    let mut surfaces = Vec::new();
+    surfaces.try_reserve_exact(data.terrain_surfaces.len()).map_err(|error| error.to_string())?;
+    for (index, region) in &data.terrain_surfaces {
+        let transform = transforms.get(*index).copied().ok_or("Terrain region object index is invalid")?;
+        surfaces.push((region.clone(), transform));
+    }
+    Ok(surfaces)
+}
+
 /// One prepared project skin with its clips and scene-object attachment.
 pub struct SceneSkin {
     skin: gv_render_wgpu::asset_skinning::ImportedSkinning,
     clips: Vec<gv_assets::gltf_animation::NamedClip>,
     pub object_index: usize,
+    grounding: Option<gv_animation::grounded_ik::GroundedLegs>,
+    grounding_scratch: gv_animation::grounded_ik::GroundedScratch,
+    surfaces: Vec<Option<gv_animation::grounded_ik::GroundSample>>,
+    pose: Vec<gv_animation::Transform>,
+    grounded_pose: Vec<gv_animation::Transform>,
+    last_tick: Option<u64>,
+    terrain_surfaces: Vec<(gv_terrain::TerrainRegion, SceneTransform)>,
 }
 
 impl SceneSkin {
     pub fn skin(&self) -> &gv_render_wgpu::asset_skinning::ImportedSkinning {
         &self.skin
     }
+
+    pub fn has_grounded_ik(&self) -> bool {
+        self.grounding.is_some()
+    }
+}
+
+fn sample_project_ground(
+    position: Vec3,
+    terrain_surfaces: &[(gv_terrain::TerrainRegion, SceneTransform)],
+) -> Option<gv_animation::grounded_ik::GroundSample> {
+    for (region, transform) in terrain_surfaces {
+        let local = transform.rotation.conjugate() * (position - transform.position) / transform.scale;
+        let Some(sample) = gv_terrain::surface::sample(region, f64::from(local.x), f64::from(local.z)) else {
+            continue;
+        };
+        let local_normal = Vec3::new(-(sample.dx as f32), 1.0, -(sample.dz as f32)).normalize_or_zero();
+        let normal = (transform.rotation * (local_normal / transform.scale)).normalize_or_zero();
+        let world_height = (transform.position
+            + transform.rotation * (Vec3::new(local.x, sample.height as f32, local.z) * transform.scale))
+            .y;
+        if world_height.is_finite() && normal.is_finite() && normal.length_squared() > 0.5 {
+            return Some(gv_animation::grounded_ik::GroundSample {
+                height: world_height,
+                normal,
+                velocity: Vec3::ZERO,
+            });
+        }
+    }
+    None
+}
+
+fn named_leg_chains(skeleton: &gv_animation::Skeleton) -> Vec<gv_animation::grounded_ik::Leg> {
+    let joints = skeleton.joints();
+    let find = |side: &str, roles: &[&str], excluded: Option<usize>| {
+        joints.iter().enumerate().position(|(index, joint)| {
+            if excluded == Some(index) {
+                return false;
+            }
+            let name = joint.name.to_ascii_lowercase();
+            let side_matches = name.contains(side)
+                || (side == "left" && (name.starts_with("l_") || name.starts_with("l ")))
+                || (side == "right" && (name.starts_with("r_") || name.starts_with("r ")));
+            side_matches && roles.iter().any(|role| name.contains(role))
+        })
+    };
+    let mut legs = Vec::new();
+    for (side, pole) in [("left", Vec3::Z), ("right", -Vec3::Z)] {
+        let Some(root) = find(side, &["upleg", "upperleg", "thigh"], None) else { continue };
+        let Some(middle) = find(side, &["leg", "knee", "calf", "lowerleg", "leglower"], Some(root)) else {
+            continue;
+        };
+        let Some(tip) = find(side, &["foot", "ankle"], Some(middle)) else { continue };
+        if joints.get(middle).and_then(|joint| joint.parent) == Some(root)
+            && joints.get(tip).and_then(|joint| joint.parent) == Some(middle)
+        {
+            legs.push(gv_animation::grounded_ik::Leg {
+                chain: [root, middle, tip],
+                pole_model: pole,
+                local_up: Vec3::Y,
+            });
+        }
+    }
+    legs
+}
+
+fn grounded_contact_settings() -> Result<(gv_animation::foot_plant::ContactSettings, f32, f32), String> {
+    let values = GROUNDED_FOOTING
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .flat_map(str::split_whitespace)
+        .map(str::parse::<f32>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("Invalid grounded footing settings: {error}"))?;
+    if values.len() != 6 || values.iter().any(|value| !value.is_finite()) {
+        return Err("Grounded footing settings need six finite values".into());
+    }
+    Ok((
+        gv_animation::foot_plant::ContactSettings {
+            enter_height: values[0],
+            exit_height: values[1],
+            enter_speed: values[2],
+            exit_speed: values[3],
+            enter_seconds: values[4],
+            exit_seconds: values[5],
+        },
+        values[4],
+        values[5],
+    ))
 }
 
 /// Resolve project-root mesh references, decode them through `gv-assets`, and assemble one
@@ -701,49 +812,100 @@ impl GpuViewport {
         sections: &[MeshSection],
         object_index: usize,
         animated: gv_assets::gltf_animation::ImportedAnimatedPrimitive,
+        terrain_surfaces: Vec<(gv_terrain::TerrainRegion, SceneTransform)>,
     ) -> Result<SceneSkin, String> {
         let skin = self.prepare_skin(animated.geometry)?;
         self.upload_mesh_with_skin(vertices, indices, sections, &skin)?;
-        Ok(SceneSkin { skin, clips: animated.clips, object_index })
+        let skeleton = skin.skeleton();
+        let legs = named_leg_chains(skeleton);
+        let grounding = if legs.is_empty() {
+            None
+        } else {
+            let (settings, enter_seconds, exit_seconds) = grounded_contact_settings()?;
+            Some(
+                gv_animation::grounded_ik::GroundedLegs::new(skeleton, legs, settings, enter_seconds, exit_seconds)
+                    .map_err(|error| format!("Could not configure grounded leg IK: {error}"))?,
+            )
+        };
+        let pose = skeleton.rest_pose();
+        Ok(SceneSkin {
+            skin,
+            clips: animated.clips,
+            object_index,
+            grounding,
+            grounding_scratch: gv_animation::grounded_ik::GroundedScratch::default(),
+            surfaces: Vec::new(),
+            grounded_pose: Vec::new(),
+            pose,
+            last_tick: None,
+            terrain_surfaces,
+        })
     }
 
     /// Upload a fixed-step animation pose and the authored object transform.
     pub fn update_project_skin(
         &self,
-        scene_skin: &SceneSkin,
-        time: f32,
+        scene_skin: &mut SceneSkin,
+        tick: u64,
         transform: SceneTransform,
     ) -> Result<(), String> {
+        if scene_skin.last_tick == Some(tick) {
+            return Ok(());
+        }
+        const FIXED_SECONDS: f32 = 0.0078125;
+        let elapsed_ticks = scene_skin.last_tick.map_or(1, |previous| tick.saturating_sub(previous).max(1));
+        let seconds = elapsed_ticks as f32 * FIXED_SECONDS;
+        let time = tick as f32 * FIXED_SECONDS;
         let root = gv_animation::Transform {
             translation: transform.position,
             rotation: transform.rotation,
             scale: transform.scale,
         };
+        let skeleton = scene_skin.skin.skeleton();
         if let Some(clip) = scene_skin.clips.first() {
-            scene_skin
-                .skin
-                .update_clip_with_root_transform(
-                    &self.renderer.gpu.queue,
-                    &clip.clip,
-                    time,
-                    gv_animation::Playback::Loop,
-                    root,
-                )
-                .map_err(|error| error.to_string())
-        } else {
-            let mut models = scene_skin
-                .skin
-                .skeleton()
-                .model_matrices(&scene_skin.skin.skeleton().rest_pose())
+            clip.clip
+                .sample_into(skeleton, time, gv_animation::Playback::Loop, &mut scene_skin.pose)
                 .map_err(|error| error.to_string())?;
-            for model in &mut models {
-                *model = root.matrix() * *model;
-            }
-            scene_skin
-                .skin
-                .update_model_matrices(&self.renderer.gpu.queue, scene_skin.skin.skeleton(), &models)
-                .map_err(|error| error.to_string())
+        } else {
+            scene_skin.pose.clone_from(&skeleton.rest_pose());
         }
+        if let Some(grounding) = &mut scene_skin.grounding {
+            grounding
+                .sample_surfaces_into(
+                    skeleton,
+                    &scene_skin.pose,
+                    root.matrix(),
+                    &mut scene_skin.surfaces,
+                    &mut scene_skin.grounding_scratch,
+                    |_, position| sample_project_ground(position, &scene_skin.terrain_surfaces),
+                )
+                .map_err(|error| error.to_string())?;
+            grounding
+                .solve_into(
+                    gv_animation::grounded_ik::GroundedFrame {
+                        skeleton,
+                        pose: &scene_skin.pose,
+                        model_to_world: root.matrix(),
+                        surfaces: &scene_skin.surfaces,
+                        seconds,
+                        weight: 1.0,
+                    },
+                    &mut scene_skin.grounded_pose,
+                    &mut scene_skin.grounding_scratch,
+                )
+                .map_err(|error| error.to_string())?;
+            scene_skin.pose.clone_from(&scene_skin.grounded_pose);
+        }
+        let mut models = skeleton.model_matrices(&scene_skin.pose).map_err(|error| error.to_string())?;
+        for model in &mut models {
+            *model = root.matrix() * *model;
+        }
+        scene_skin
+            .skin
+            .update_model_matrices(&self.renderer.gpu.queue, skeleton, &models)
+            .map_err(|error| error.to_string())?;
+        scene_skin.last_tick = Some(tick);
+        Ok(())
     }
 
     pub fn update_skin_clip(
@@ -1334,6 +1496,46 @@ mod tests {
     }
 
     #[test]
+    fn grounded_skin_detects_conventional_left_and_right_leg_chains() {
+        let joint = |name: &str, parent| gv_animation::Joint {
+            name: name.into(),
+            parent,
+            rest: gv_animation::Transform::IDENTITY,
+        };
+        let skeleton = gv_animation::Skeleton::new(vec![
+            joint("Hips", None),
+            joint("LeftUpLeg", Some(0)),
+            joint("LeftLeg", Some(1)),
+            joint("LeftFoot", Some(2)),
+            joint("RightUpLeg", Some(0)),
+            joint("RightLeg", Some(4)),
+            joint("RightFoot", Some(5)),
+        ])
+        .unwrap();
+        assert_eq!(named_leg_chains(&skeleton).len(), 2);
+    }
+
+    #[test]
+    fn grounded_foot_contact_tuning_loads_from_data() {
+        let (settings, enter, exit) = grounded_contact_settings().unwrap();
+        assert_eq!((settings.enter_height, settings.exit_height), (0.06, 0.12));
+        assert_eq!((enter, exit), (0.04, 0.08));
+    }
+
+    #[test]
+    fn project_ground_sampling_returns_height_and_slope_normal() {
+        let mut region = gv_terrain::TerrainRegion::new(
+            gv_terrain::RegionId(gv_terrain::IVec2Compat { x: 0, y: 0 }),
+            glam::UVec2::splat(2),
+        );
+        region.heights = vec![0.0, 0.0, 1.0, 1.0];
+        let transform = SceneTransform { position: Vec3::ZERO, rotation: glam::Quat::IDENTITY, scale: Vec3::ONE };
+        let sample = sample_project_ground(Vec3::new(0.5, 2.0, 0.5), &[(region, transform)]).unwrap();
+        assert!((sample.height - 0.5).abs() < 1e-6);
+        assert!(sample.normal.y > 0.7 && sample.normal.z < -0.3);
+    }
+
+    #[test]
     fn mesh_instances_share_world_transform_material_and_index_offsets() {
         let mesh = gv_assets::mesh::import_obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
         let transform =
@@ -1514,11 +1716,12 @@ mod tests {
             &mut sections,
         )
         .unwrap();
-        let scene_skin = viewport.upload_project_skin(&vertices, &indices, &sections, 0, animated).unwrap();
+        let mut scene_skin =
+            viewport.upload_project_skin(&vertices, &indices, &sections, 0, animated, Vec::new()).unwrap();
         viewport
             .update_project_skin(
-                &scene_skin,
-                0.,
+                &mut scene_skin,
+                0,
                 SceneTransform { position: Vec3::ZERO, rotation: glam::Quat::IDENTITY, scale: Vec3::ONE },
             )
             .unwrap();
