@@ -205,13 +205,22 @@ fn voxel_terrain(camera: DVec3) -> Result<VoxelBatch, Box<dyn std::error::Error>
 fn landscape_height(x: f32, z: f32) -> f32 {
     let radius = x.hypot(z);
     let edge_fade = ((40.0 - radius) / 12.0).clamp(0.0, 1.0);
-    let ridge_profile = (-((z + 23.0) / 10.0).powi(2)).exp();
-    let mountain_peaks = 8.0 + 1.4 * (x * 0.12).sin() + 0.9 * (x * 0.27 + z * 0.04).cos();
+    let peak = |cx: f32, cz: f32, rx: f32, rz: f32, height: f32| {
+        height * (-((x - cx) / rx).powi(2) - ((z - cz) / rz).powi(2)).exp()
+    };
+    let mountain_range =
+        peak(-15.0, -23.0, 10.0, 8.0, 7.5) + peak(-1.0, -28.0, 9.0, 7.0, 10.0) + peak(14.0, -22.0, 10.0, 9.0, 8.0);
+    let mountain_roughness = 1.4 * (x * 0.12).sin() + 0.9 * (x * 0.27 + z * 0.04).cos();
     let lower_ridge_profile = (-((z + 10.0 + 2.0 * (x * 0.11).sin()) / 8.0).powi(2)).exp();
     let lower_ridge = 3.4 + 0.8 * (x * 0.21 + 0.5).cos();
-    let rolling_hills = 1.1 * (x * 0.11 + z * 0.04).sin() * (z * 0.09).cos();
+    let rolling_hills = 1.4 * (x * 0.11 + z * 0.04).sin() * (z * 0.09).cos()
+        + 0.45 * (x * 0.31 - z * 0.13).sin() * (z * 0.22 + 0.6).cos();
     island::height(x, z)
-        + edge_fade * (ridge_profile * mountain_peaks + lower_ridge_profile * lower_ridge + rolling_hills)
+        + edge_fade
+            * (mountain_range
+                + mountain_roughness * mountain_range / 10.0
+                + lower_ridge_profile * lower_ridge
+                + rolling_hills)
 }
 
 fn terrain_mesh(scale: f32) -> (Vec<MeshVertex>, Vec<u32>, Vec<u32>) {
@@ -452,7 +461,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let mut grass_instances = Vec::new();
     let mut grass_random = 0xd13a_24ef_u32;
-    for _ in 0..15000 {
+    for _ in 0..30000 {
         grass_random ^= grass_random << 13;
         grass_random ^= grass_random >> 17;
         grass_random ^= grass_random << 5;
