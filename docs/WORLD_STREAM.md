@@ -171,6 +171,14 @@ was 5.923 ms. Elapsed traversal time was about 17.7 minutes after generation.
 This covers one lap with prefetch. Integrated rendering, physics and total
 process memory still require production validation.
 
+A second one-lap release soak completed locally on Windows 11 on 2026-12-29.
+It traversed the same 16 km route in 62,500 paced frames with prefetch, zero
+missing centers, zero hitches and 16 peak resident regions. P95 update work was
+0.082 ms, maximum work was 2.429 ms, and elapsed traversal time was 17.624
+minutes after generation. Its raw report is at
+`target/soak/20261229-143932/report.json`. This remains a CPU streaming result;
+it does not cover GPU, collision, or repeated Studio project-switch stability.
+
 ### Integrated streaming smoke benchmark
 
 Run `cargo run --locked --release -q -p gv-render-wgpu --features world-physics --example integrated_world_benchmark`.
