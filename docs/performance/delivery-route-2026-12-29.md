@@ -31,12 +31,12 @@ The dedicated GPU workflow compares fixed-tick, CPU submission and GPU-pass p95/
 
 ## Follow-up sample
 
-A separate fifth run was recorded after renderer payload accounting began including the skin transfer offset buffer. It completed delivery with the same route, resolution, adapter and sample count. It is stored in [the follow-up JSON](../../benchmarks/results/delivery-route-rtx3050-followup-2026-12-29.json) and is not part of the four-run regression baseline.
+A separate four-run follow-up batch was recorded after renderer payload accounting began including the skin transfer offset buffer. All runs completed delivery with the same route, resolution, adapter and sample count. Per-run timings and memory are stored in [the follow-up JSON](../../benchmarks/results/delivery-route-rtx3050-followups-2026-12-29.json). These samples are not part of the four-run regression baseline.
 
-| Measurement | p50 | p95 | Maximum |
+| Measurement | p50 range | p95 range | Maximum range |
 | --- | ---: | ---: | ---: |
-| Fixed simulation tick | 0.0085 ms | 0.0122 ms | 0.1097 ms |
-| CPU render submission | 0.0896 ms | 0.1270 ms | 0.1996 ms |
-| GPU render pass | 0.5652 ms | 0.8243 ms | 0.9492 ms |
+| Fixed simulation tick | 0.0085–0.0087 ms | 0.0122–0.0127 ms | 0.1097–0.1892 ms |
+| CPU render submission | 0.0876–0.0905 ms | 0.1242–0.1301 ms | 0.1862–0.2833 ms |
+| GPU render pass | 0.5622–0.5663 ms | 0.7946–0.8243 ms | 0.9492–0.9544 ms |
 
-Peak process working set was 204,660,736 bytes, peak sampled private bytes were 412,942,336 bytes, renderer tracked GPU payload was 95,051,264 bytes, and renderer tracked CPU payload was 262,629 bytes.
+Across the four follow-ups, peak process working set ranged from 204,660,736–204,996,608 bytes and peak sampled private bytes ranged from 412,073,984–413,687,808 bytes. Renderer tracked GPU payload stayed at 95,051,264 bytes and renderer tracked CPU payload stayed at 262,629 bytes.

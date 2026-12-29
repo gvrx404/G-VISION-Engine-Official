@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "workload": "delivery-slice-native-v1",
+  "adapter": "NVIDIA GeForce RTX 3050",
+  "resolution": "1920x1080",
+  "route_samples": 247,
+  "warmup_samples": 15,
+  "ticks": 31595,
+  "measurement": "tools/bench/measure_delivery_route.ps1",
+  "runs": [
+    {
+      "timing_ms": {
+        "fixed_tick": { "p50": 0.0085, "p95": 0.0122, "max": 0.1097 },
+        "cpu_submit": { "p50": 0.0896, "p95": 0.1270, "max": 0.1996 },
+        "gpu_pass": { "p50": 0.5652, "p95": 0.8243, "max": 0.9492 }
+      },
+      "memory_bytes": {
+        "peak_working_set": 204660736,
+        "peak_sampled_private": 412942336,
+        "renderer_tracked_gpu_payload": 95051264,
+        "offscreen_color_target": 8294400,
+        "renderer_tracked_cpu_payload": 262629
+      }
+    },
+    {
+      "timing_ms": {
+        "fixed_tick": { "p50": 0.0086, "p95": 0.0124, "max": 0.1288 },
+        "cpu_submit": { "p50": 0.0903, "p95": 0.1267, "max": 0.2833 },
+        "gpu_pass": { "p50": 0.5663, "p95": 0.8100, "max": 0.9544 }
+      },
+      "memory_bytes": {
+        "peak_working_set": 204738560,
+        "peak_sampled_private": 412512256,
+        "renderer_tracked_gpu_payload": 95051264,
+        "offscreen_color_target": 8294400,
+        "renderer_tracked_cpu_payload": 262629
+      }
+    },
+    {
+      "timing_ms": {
+        "fixed_tick": { "p50": 0.0087, "p95": 0.0127, "max": 0.1273 },
+        "cpu_submit": { "p50": 0.0876, "p95": 0.1242, "max": 0.2177 },
+        "gpu_pass": { "p50": 0.5663, "p95": 0.8223, "max": 0.9492 }
+      },
+      "memory_bytes": {
+        "peak_working_set": 204906496,
+        "peak_sampled_private": 413687808,
+        "renderer_tracked_gpu_payload": 95051264,
+        "offscreen_color_target": 8294400,
+        "renderer_tracked_cpu_payload": 262629
+      }
+    },
+    {
+      "timing_ms": {
+        "fixed_tick": { "p50": 0.0086, "p95": 0.0123, "max": 0.1892 },
+        "cpu_submit": { "p50": 0.0905, "p95": 0.1301, "max": 0.1862 },
+        "gpu_pass": { "p50": 0.5622, "p95": 0.7946, "max": 0.9503 }
+      },
+      "memory_bytes": {
+        "peak_working_set": 204996608,
+        "peak_sampled_private": 412073984,
+        "renderer_tracked_gpu_payload": 95051264,
+        "offscreen_color_target": 8294400,
+        "renderer_tracked_cpu_payload": 262629
+      }
+    }
+  ],
+  "notes": "Four follow-up runs; all delivered. Separate from the four-run regression baseline. Process memory sampled every 50 ms."
+}
