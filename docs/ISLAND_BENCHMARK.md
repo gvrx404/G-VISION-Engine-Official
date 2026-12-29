@@ -20,7 +20,8 @@ asset browser that relies on its live API.
 ```powershell
 python tools/assets/fetch_polyhaven.py --validate-only
 python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k
-python tools/assets/fetch_polyhaven.py --asset pine_tree_01 --resolution 2k
+python tools/assets/fetch_polyhaven.py --asset pine_tree_01 --resolution 1k
+python tools/assets/fetch_polyhaven.py --asset island_tree_01 --resolution 1k
 ```
 
 The initial 4K grass-ground fetch downloaded six maps (AO, ARM, diffuse,
@@ -42,7 +43,8 @@ It reuses the current island and analytic water meshes.
 ```powershell
 python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k
 python tools/assets/fetch_polyhaven.py --asset kloofendal_48d_partly_cloudy_puresky --resolution 4k
-cargo run --locked --release -p gv-render-wgpu --features visual-jolt --example island_benchmark
+python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_1k.gltf assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_lod0.gltf --mesh 0 --triangles-per-primitive 500 --leaf-triangles-per-primitive 15000 --branch-triangles-per-primitive 1000
+cargo run --locked --release -p gv-render-wgpu --features voxel-surfaces --example island_benchmark
 ```
 
 The local capture runs on an NVIDIA GeForce RTX 3050 at 1280 × 720 and contains
@@ -53,23 +55,25 @@ isosurface extraction and `VoxelBatch`; for this 80 m test shape it emits
 diagnostic only: its coarse output is not used in the captured frame, and this
 count does not establish equal visual detail or a frame-time improvement.
 Keep the heightfield path for this prototype unless a measured camera route
-shows the voxel representation is a better fit. The renderer now scales the
-prototype to a 1 km terrain footprint and draws 1,535 deterministic low-poly
-conifer instances at 120 triangles each through the existing instanced foliage
-path. Fog density is tuned for the larger world because the original prototype
+shows the voxel representation is a better fit. The renderer now scales the prototype to a 1 km terrain footprint and draws
+1,535 instances of the real Poly Haven `pine_tree_01` model through the existing
+instanced foliage path. Its source mesh has 6,951,524 triangles; the checked
+local LOD recipe reduces it to 17,500 triangles per tree. One real
+`island_tree_01` model is also drawn from its imported material sections. Fog density is tuned for the larger world because the original prototype
 setting fogged the ground into the sky. The generated 1 km heightfield has two
 back ridges and coastal tint; PBR ground maps, ocean and HDR panorama are
 enabled. The outer terrain ring uses the separate Poly Haven coast-sand PBR
-maps. The rocky edge uses 205 instanced 36-triangle rock proxies, with dense
-low-poly grass clumps added to the foreground. The source boulder mesh is
+maps. The rocky edge still uses 205 instanced 36-triangle rock proxies, with
+procedural grass clumps in the foreground. The source boulder mesh is
 about 66k triangles and is not scattered directly. It remains an early
 blockout: shoreline, tree shapes and sky
 composition remain far from the reference. No visual-equivalence or frame-time
 claim is made. The generated PNG and raw Poly Haven files stay under ignored
 `target/` and `assets/source/` directories.
 
-This is source acquisition, not yet G-VISION import or a completed island
-scene. Existing engine pieces include deterministic terrain scatter and
+The capture now exercises the real tree models, but its alpha cutout and
+decimated pine silhouette still need visual tuning against the reference. Rocks
+and grass remain proxies. This is not yet a completed island scene. Existing engine pieces include deterministic terrain scatter and
 streaming, GPU-instanced vegetation with wind, water surfaces, atmosphere
 reference code and a small procedural island example. A 4 km island renderer,
 game-ready vegetation LODs, full PBR terrain material hookup, matching coastal

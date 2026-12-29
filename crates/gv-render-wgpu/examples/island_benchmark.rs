@@ -5,12 +5,15 @@ mod island;
 mod water;
 use glam::{DVec3, I64Vec3};
 use glam::{Mat4, Vec3};
-use gv_assets::{material_texture::decode_material_texture, mesh::Wrap};
+use gv_assets::{
+    material_texture::decode_material_texture,
+    mesh::{MaterialTexture, Vertex as ImportedVertex, Wrap},
+};
 use gv_render::{Camera, RenderBackend, RenderGraph};
 use gv_render_wgpu::{
     instanced_mesh::{FoliageWind, InstanceVertex, InstancedMesh, MeshInstance},
     voxel_surface::{VoxelBatch, VoxelMaterial},
-    ForwardRenderer, GpuContext, MeshDraw, MeshVertex,
+    ForwardRenderer, GpuContext, GpuError, MeshDraw, MeshTexture, MeshVertex,
 };
 use gv_voxel::surface::{mesh_stitched_indexed, select_lod, stitch_plan, LodChunk};
 use std::{io::BufWriter, path::Path, time::Duration};
@@ -20,6 +23,104 @@ fn texture(path: &Path, srgb: bool) -> Result<gv_assets::mesh::MaterialTexture, 
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     decode_material_texture(&bytes, srgb, [Wrap::Repeat; 2])
         .map_err(|error| format!("{}: {error}", path.display()).into())
+}
+
+fn upload_material_texture(renderer: &ForwardRenderer, source: &MaterialTexture) -> Result<MeshTexture, GpuError> {
+    let [address_mode_u, address_mode_v] = source.wrap.map(|mode| match mode {
+        Wrap::Repeat => AddressMode::Repeat,
+        Wrap::Mirror => AddressMode::MirrorRepeat,
+        Wrap::Clamp => AddressMode::ClampToEdge,
+    });
+    let filter = |linear| if linear { FilterMode::Linear } else { FilterMode::Nearest };
+    let sampler = SamplerDescriptor {
+        address_mode_u,
+        address_mode_v,
+        min_filter: filter(source.linear_min),
+        mag_filter: filter(source.linear_mag),
+        mipmap_filter: if source.linear_mip == Some(true) {
+            MipmapFilterMode::Linear
+        } else {
+            MipmapFilterMode::Nearest
+        },
+        lod_max_clamp: if source.linear_mip.is_some() { 32.0 } else { 0.0 },
+        ..Default::default()
+    };
+    if source.srgb {
+        renderer.create_mesh_texture(source.size, &source.rgba, &sampler)
+    } else {
+        renderer.create_material_data_texture(source.size, &source.rgba, &sampler)
+    }
+}
+
+fn transform_imported_tree_vertex(
+    vertex: &ImportedVertex,
+    origin: Vec3,
+    rotation: glam::Quat,
+    scale: f32,
+) -> MeshVertex {
+    MeshVertex {
+        position: (origin + rotation * (vertex.position * scale)).to_array(),
+        normal: (rotation * vertex.normal).normalize_or_zero().to_array(),
+        material: [vertex.color.x, vertex.color.y, vertex.color.z, 1.0],
+        uv: vertex.uv.to_array(),
+        alpha: vertex.alpha,
+        double_sided: u32::from(vertex.double_sided),
+        emissive: vertex.emissive.to_array(),
+        pbr: vertex.pbr,
+        uv_mr: vertex.uv_mr.to_array(),
+        uv_emissive: vertex.uv_emissive.to_array(),
+        uv_normal: vertex.uv_normal.to_array(),
+        uv_occlusion: vertex.uv_occlusion.to_array(),
+        map_factors: vertex.map_factors,
+    }
+}
+
+fn instanced_model_sections(
+    gpu: &GpuContext,
+    mesh: &gv_assets::mesh::Mesh,
+    instances: &[MeshInstance],
+    wind: FoliageWind,
+) -> Result<Vec<InstancedMesh>, Box<dyn std::error::Error>> {
+    let vertices: Vec<InstanceVertex> = mesh
+        .vertices
+        .iter()
+        .map(|vertex| InstanceVertex {
+            position: vertex.position.to_array(),
+            normal: vertex.normal.normalize_or_zero().to_array(),
+            color: [vertex.color.x, vertex.color.y, vertex.color.z, 1.0],
+            uv: vertex.uv.to_array(),
+        })
+        .collect();
+    let mut sections = Vec::with_capacity(mesh.sections.len());
+    for section in &mesh.sections {
+        let section_indices = &mesh.indices[section.indices.start as usize..section.indices.end as usize];
+        let mut foliage = InstancedMesh::new(
+            gpu,
+            &vertices,
+            section_indices,
+            instances.len().max(1) as u32,
+            TextureFormat::Rgba16Float,
+            TextureFormat::Depth32Float,
+        )?;
+        foliage.upload(&gpu.queue, instances)?;
+        if let Some(base_color) = &section.base_color {
+            foliage.set_texture(
+                gpu,
+                base_color.size[0],
+                base_color.size[1],
+                &base_color.rgba,
+                if section.alpha_mode == gv_assets::mesh::AlphaMode::Blend { 0.35 } else { 0.0 },
+            )?;
+        }
+        if let (Some(normal), Some(orm)) = (&section.normal_map, &section.metallic_roughness) {
+            if normal.size == orm.size {
+                foliage.set_pbr_maps(gpu, normal.size[0], normal.size[1], &normal.rgba, &orm.rgba)?;
+            }
+        }
+        foliage.set_wind(&gpu.queue, wind)?;
+        sections.push(foliage);
+    }
+    Ok(sections)
 }
 
 fn voxel_terrain(camera: DVec3) -> Result<VoxelBatch, Box<dyn std::error::Error>> {
@@ -46,51 +147,6 @@ fn voxel_terrain(camera: DVec3) -> Result<VoxelBatch, Box<dyn std::error::Error>
         VoxelMaterial { color: [1.0; 3], metallic: 0.0, roughness: 0.85, uv_meters: 4.0 },
     )
     .ok_or_else(|| "voxel terrain batch conversion failed".into())
-}
-
-fn conifer_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
-    let mut vertices = Vec::new();
-    let mut indices = Vec::new();
-    let sides = 10;
-    let mut triangle = |points: [[f32; 3]; 3], color: [f32; 4]| {
-        let a = Vec3::from_array(points[0]);
-        let b = Vec3::from_array(points[1]);
-        let c = Vec3::from_array(points[2]);
-        let normal = (b - a).cross(c - a).normalize_or_zero().to_array();
-        for position in points {
-            indices.push(vertices.len() as u32);
-            vertices.push(InstanceVertex { position, normal, color, uv: [position[0] * 0.12, position[2] * 0.12] });
-        }
-    };
-    let trunk_color = [0.20, 0.12, 0.055, 1.0];
-    for side in 0..sides {
-        let a0 = std::f32::consts::TAU * side as f32 / sides as f32;
-        let a1 = std::f32::consts::TAU * (side + 1) as f32 / sides as f32;
-        let p0 = [a0.cos() * 0.24, 0.0, a0.sin() * 0.24];
-        let p1 = [a1.cos() * 0.24, 0.0, a1.sin() * 0.24];
-        let p2 = [p0[0], 5.4, p0[2]];
-        let p3 = [p1[0], 5.4, p1[2]];
-        triangle([p0, p1, p2], trunk_color);
-        triangle([p1, p3, p2], trunk_color);
-    }
-    for tier in 0..5 {
-        let base_y = 1.2 + tier as f32 * 2.2;
-        let top_y = base_y + 4.0;
-        let radius = 3.9 - tier as f32 * 0.55;
-        let top_radius = 0.18;
-        let green = [0.12 + tier as f32 * 0.009, 0.29 + tier as f32 * 0.014, 0.105, 1.0];
-        for side in 0..sides {
-            let a0 = std::f32::consts::TAU * side as f32 / sides as f32;
-            let a1 = std::f32::consts::TAU * (side + 1) as f32 / sides as f32;
-            let p0 = [a0.cos() * radius, base_y, a0.sin() * radius];
-            let p1 = [a1.cos() * radius, base_y, a1.sin() * radius];
-            let p2 = [a0.cos() * top_radius, top_y, a0.sin() * top_radius];
-            let p3 = [a1.cos() * top_radius, top_y, a1.sin() * top_radius];
-            triangle([p0, p1, p2], green);
-            triangle([p1, p3, p2], green);
-        }
-    }
-    (vertices, indices)
 }
 
 fn coastal_rock_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
@@ -152,100 +208,6 @@ fn grass_clump_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
         let color = [0.34 + (blade % 2) as f32 * 0.08, 0.55 + (blade % 3) as f32 * 0.04, 0.18, 1.0];
         triangle([left.to_array(), right.to_array(), tip.to_array()], color);
         triangle([tip.to_array(), right.to_array(), left.to_array()], color);
-    }
-    (vertices, indices)
-}
-
-fn broadleaf_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
-    let mut vertices = Vec::new();
-    let mut indices = Vec::new();
-    let mut triangle = |points: [[f32; 3]; 3], color: [f32; 4]| {
-        let points = [points[0], points[2], points[1]];
-        let a = Vec3::from_array(points[0]);
-        let b = Vec3::from_array(points[1]);
-        let c = Vec3::from_array(points[2]);
-        let normal = (b - a).cross(c - a).normalize_or_zero().to_array();
-        for position in points {
-            indices.push(vertices.len() as u32);
-            vertices.push(InstanceVertex { position, normal, color, uv: [position[0] * 0.04, position[2] * 0.04] });
-        }
-    };
-    let sides = 10;
-    for side in 0..sides {
-        let a0 = std::f32::consts::TAU * side as f32 / sides as f32;
-        let a1 = std::f32::consts::TAU * (side + 1) as f32 / sides as f32;
-        let p0 = [a0.cos() * 0.7, 0.0, a0.sin() * 0.7];
-        let p1 = [a1.cos() * 0.7, 0.0, a1.sin() * 0.7];
-        let p2 = [p0[0] * 0.7, 17.0, p0[2] * 0.7];
-        let p3 = [p1[0] * 0.7, 17.0, p1[2] * 0.7];
-        triangle([p0, p1, p2], [0.25, 0.17, 0.09, 1.0]);
-        triangle([p1, p3, p2], [0.25, 0.17, 0.09, 1.0]);
-    }
-    let clusters = [
-        ([-8.0, 17.0, -1.0], 6.0),
-        ([-4.0, 18.0, -7.0], 5.5),
-        ([3.0, 17.0, -7.0], 6.0),
-        ([8.0, 17.0, -1.0], 5.8),
-        ([7.0, 18.0, 6.0], 5.5),
-        ([0.0, 18.0, 8.0], 6.0),
-        ([-7.0, 19.0, 6.0], 5.5),
-        ([-3.0, 23.0, -4.0], 6.5),
-        ([4.0, 23.0, 4.0], 6.2),
-        ([-3.0, 28.0, 1.0], 5.0),
-        ([2.0, 29.0, -2.0], 4.8),
-        ([-0.5, 33.0, 0.0], 3.8),
-    ];
-    let phi = (1.0 + 5.0_f32.sqrt()) * 0.5;
-    let ico_vertices = [
-        [-1.0, phi, 0.0],
-        [1.0, phi, 0.0],
-        [-1.0, -phi, 0.0],
-        [1.0, -phi, 0.0],
-        [0.0, -1.0, phi],
-        [0.0, 1.0, phi],
-        [0.0, -1.0, -phi],
-        [0.0, 1.0, -phi],
-        [phi, 0.0, -1.0],
-        [phi, 0.0, 1.0],
-        [-phi, 0.0, -1.0],
-        [-phi, 0.0, 1.0],
-    ];
-    let ico_faces = [
-        [0, 11, 5],
-        [0, 5, 1],
-        [0, 1, 7],
-        [0, 7, 10],
-        [0, 10, 11],
-        [1, 5, 9],
-        [5, 11, 4],
-        [11, 10, 2],
-        [10, 7, 6],
-        [7, 1, 8],
-        [3, 9, 4],
-        [3, 4, 2],
-        [3, 2, 6],
-        [3, 6, 8],
-        [3, 8, 9],
-        [4, 9, 5],
-        [2, 4, 11],
-        [6, 2, 10],
-        [8, 6, 7],
-        [9, 8, 1],
-    ];
-    for (cluster_index, (center, radius)) in clusters.into_iter().enumerate() {
-        let color = [
-            0.13 + (cluster_index % 3) as f32 * 0.018,
-            0.31 + (cluster_index % 4) as f32 * 0.022,
-            0.095 + (cluster_index % 2) as f32 * 0.014,
-            1.0,
-        ];
-        for face in ico_faces {
-            let points = face.map(|index| {
-                let point = Vec3::from_array(ico_vertices[index]).normalize_or_zero().to_array();
-                [center[0] + point[0] * radius, center[1] + point[1] * radius * 0.68, center[2] + point[2] * radius]
-            });
-            triangle(points, color);
-        }
     }
     (vertices, indices)
 }
@@ -443,19 +405,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             rotation: glam::Quat::from_rotation_y(yaw).to_array(),
         });
     }
-    let (tree_vertices, tree_indices) = conifer_mesh();
-    let foliage_triangles = tree_indices.len() / 3;
-    let mut forest = InstancedMesh::new(
+    let pine_path = asset_root.join("trees/pine_tree_01/pine_tree_01_lod0.gltf");
+    let pine_source = gv_assets::gltf_file::read_gltf_file(&pine_path).map_err(|error| {
+        format!("{}: {error}; run tools/assets/fetch_polyhaven.py and optimize_gltf_mesh.py", pine_path.display())
+    })?;
+    let pine_mesh =
+        gv_assets::gltf_mesh::import_gltf(&pine_source).map_err(|error| format!("{}: {error}", pine_path.display()))?;
+    let pine_triangles_each = pine_mesh.indices.len() / 3;
+    let pine_forest = instanced_model_sections(
         &renderer.gpu,
-        &tree_vertices,
-        &tree_indices,
-        instances.len().max(1) as u32,
-        TextureFormat::Rgba16Float,
-        TextureFormat::Depth32Float,
+        &pine_mesh,
+        &instances,
+        FoliageWind { direction_xz: [0.8, 0.6], strength: 0.22, time_seconds: 1.2 },
     )?;
-    forest.upload(&renderer.gpu.queue, &instances)?;
-    forest
-        .set_wind(&renderer.gpu.queue, FoliageWind { direction_xz: [0.8, 0.6], strength: 0.22, time_seconds: 1.2 })?;
     let mut rock_instances = Vec::new();
     let mut rock_random = 0xa317_45c9_u32;
     for _ in 0..700 {
@@ -530,30 +492,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     grass.upload(&renderer.gpu.queue, &grass_instances)?;
     grass.set_wind(&renderer.gpu.queue, FoliageWind { direction_xz: [0.6, 0.8], strength: 0.18, time_seconds: 1.2 })?;
-    let (broadleaf_vertices, broadleaf_indices) = broadleaf_mesh();
-    let broadleaf_triangles = broadleaf_indices.len() / 3;
-    let broadleaf_x = -250.0;
-    let broadleaf_z = 0.0;
-    let broadleaf_instances = [MeshInstance {
-        position: [
-            broadleaf_x,
-            landscape_height(broadleaf_x / WORLD_SCALE, broadleaf_z / WORLD_SCALE) * WORLD_SCALE,
-            broadleaf_z,
-        ],
-        scale: 2.5,
-        rotation: glam::Quat::from_rotation_y(-0.35).to_array(),
-    }];
-    let mut broadleaf = InstancedMesh::new(
-        &renderer.gpu,
-        &broadleaf_vertices,
-        &broadleaf_indices,
-        1,
-        TextureFormat::Rgba16Float,
-        TextureFormat::Depth32Float,
-    )?;
-    broadleaf.upload(&renderer.gpu.queue, &broadleaf_instances)?;
-    broadleaf
-        .set_wind(&renderer.gpu.queue, FoliageWind { direction_xz: [0.7, 0.3], strength: 0.08, time_seconds: 1.2 })?;
+    let optimized_tree_path = asset_root.join("trees/island_tree_01/island_tree_01_lod0.gltf");
+    let optimized_tree_source = gv_assets::gltf_file::read_gltf_file(&optimized_tree_path).map_err(|error| {
+        format!(
+            "{}: {error}; run tools/assets/optimize_gltf_mesh.py after fetching island_tree_01",
+            optimized_tree_path.display()
+        )
+    })?;
+    let tree_mesh = gv_assets::gltf_mesh::import_gltf(&optimized_tree_source)
+        .map_err(|error| format!("{}: {error}", optimized_tree_path.display()))?;
+    let tree_triangles = tree_mesh.indices.len() / 3;
+    let tree_origin = Vec3::new(-250.0, landscape_height(-250.0 / WORLD_SCALE, 0.0) * WORLD_SCALE, 0.0);
+    let tree_rotation = glam::Quat::from_rotation_y(-0.35);
+    let tree_scale = 30.0;
+    let imported_tree_vertices: Vec<MeshVertex> = tree_mesh
+        .vertices
+        .iter()
+        .map(|vertex| transform_imported_tree_vertex(vertex, tree_origin, tree_rotation, tree_scale))
+        .collect();
     let ocean_source = {
         let mut ocean = water::IslandWater::new().ok_or("island ocean mesh generation failed")?;
         ocean.update(4.0).ok_or("island ocean update failed")?;
@@ -571,44 +527,89 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vertex.pbr = [0.02, 0.24];
         vertex
     }));
+    let tree_vertex_offset = vertices.len() as u32;
+    vertices.extend(imported_tree_vertices);
     let mut indices = terrain_indices;
     let terrain_end = indices.len() as u32;
     indices.extend(beach_indices);
     let beach_end = indices.len() as u32;
     indices.extend(ocean_source.indices.iter().map(|&index| index + water_offset as u32));
-    renderer.upload_mesh_draws(
-        &vertices,
-        &indices,
-        vec![
-            MeshDraw {
-                indices: 0..terrain_end,
-                alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
-                base_color: Some(base_color),
-                normal_map: Some(normal),
-                metallic_roughness: Some(metallic_roughness),
-                emissive: None,
-                ambient_occlusion: Some(ambient_occlusion),
-            },
-            MeshDraw {
-                indices: terrain_end..beach_end,
-                alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
-                base_color: Some(beach_color),
-                normal_map: Some(beach_normal),
-                metallic_roughness: Some(beach_mr),
-                emissive: None,
-                ambient_occlusion: Some(beach_ao),
-            },
-            MeshDraw {
-                indices: beach_end..indices.len() as u32,
-                alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
-                base_color: None,
-                normal_map: None,
-                metallic_roughness: None,
-                emissive: None,
-                ambient_occlusion: None,
-            },
-        ],
-    )?;
+    let ocean_end = indices.len() as u32;
+    let tree_index_offset = ocean_end;
+    indices.extend(tree_mesh.indices.iter().map(|index| index + tree_vertex_offset));
+    let tree_index_end = indices.len() as u32;
+    let mut draws = vec![
+        MeshDraw {
+            indices: 0..terrain_end,
+            alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
+            base_color: Some(base_color),
+            normal_map: Some(normal),
+            metallic_roughness: Some(metallic_roughness),
+            emissive: None,
+            ambient_occlusion: Some(ambient_occlusion),
+        },
+        MeshDraw {
+            indices: terrain_end..beach_end,
+            alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
+            base_color: Some(beach_color),
+            normal_map: Some(beach_normal),
+            metallic_roughness: Some(beach_mr),
+            emissive: None,
+            ambient_occlusion: Some(beach_ao),
+        },
+        MeshDraw {
+            indices: beach_end..ocean_end,
+            alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
+            base_color: None,
+            normal_map: None,
+            metallic_roughness: None,
+            emissive: None,
+            ambient_occlusion: None,
+        },
+    ];
+    for section in &tree_mesh.sections {
+        draws.push(MeshDraw {
+            indices: tree_index_offset + section.indices.start..tree_index_offset + section.indices.end,
+            alpha_mode: section.alpha_mode,
+            base_color: section
+                .base_color
+                .as_deref()
+                .map(|texture| upload_material_texture(&renderer, texture))
+                .transpose()?,
+            metallic_roughness: section
+                .metallic_roughness
+                .as_deref()
+                .map(|texture| upload_material_texture(&renderer, texture))
+                .transpose()?,
+            emissive: section
+                .emissive
+                .as_deref()
+                .map(|texture| upload_material_texture(&renderer, texture))
+                .transpose()?,
+            normal_map: section
+                .normal_map
+                .as_deref()
+                .map(|texture| upload_material_texture(&renderer, texture))
+                .transpose()?,
+            ambient_occlusion: section
+                .ambient_occlusion
+                .as_deref()
+                .map(|texture| upload_material_texture(&renderer, texture))
+                .transpose()?,
+        });
+    }
+    if tree_mesh.sections.is_empty() && tree_index_offset < tree_index_end {
+        draws.push(MeshDraw {
+            indices: tree_index_offset..tree_index_end,
+            alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
+            base_color: None,
+            normal_map: None,
+            metallic_roughness: None,
+            emissive: None,
+            ambient_occlusion: None,
+        });
+    }
+    renderer.upload_mesh_draws(&vertices, &indices, draws)?;
 
     let eye = camera_eye;
     let target = Vec3::new(125.0, -25.0, -100.0);
@@ -618,7 +619,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         position: eye,
     };
     let mut frame = renderer.frame(&view);
-    frame.set_foliage([&forest, &rocks, &grass, &broadleaf])?;
+    let mut foliage: Vec<&InstancedMesh> = vec![&rocks, &grass];
+    foliage.extend(pine_forest.iter());
+    frame.set_foliage(foliage)?;
     frame.begin_frame(camera)?;
     frame.execute(&RenderGraph::forward())?;
     frame.end_frame()?;
@@ -662,6 +665,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     png.write_header()?.write_image_data(&pixels)?;
     drop(pixels);
     readback.unmap();
-    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"conifers\":{},\"conifer_triangles_each\":{foliage_triangles},\"coastal_rocks\":{},\"rock_triangles_each\":{},\"grass_clumps\":{},\"grass_triangles_each\":{},\"broadleaf_trees\":1,\"broadleaf_triangles\":{broadleaf_triangles},\"fog_density\":0.00000025,\"asset\":\"Poly Haven grass + coast sand + HDR sky; procedural conifer, broadleaf, rock and grass proxies\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), beach_end as usize / 3, reference_island.indices.len() / 3, voxel.chunks.len(), instances.len(), rock_instances.len(), rock_indices.len() / 3, grass_instances.len(), grass_indices.len() / 3, output_path.display());
+    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_pine_instances\":{},\"polyhaven_pine_triangles_each\":{pine_triangles_each},\"coastal_rocks\":{},\"rock_triangles_each\":{},\"grass_clumps\":{},\"grass_triangles_each\":{},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"fog_density\":0.00000025,\"asset\":\"Poly Haven pine_tree_01 and island_tree_01; grass + coast sand + HDR sky; procedural rock and grass proxies\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), beach_end as usize / 3, reference_island.indices.len() / 3, voxel.chunks.len(), instances.len(), rock_instances.len(), rock_indices.len() / 3, grass_instances.len(), grass_indices.len() / 3, output_path.display());
     Ok(())
 }

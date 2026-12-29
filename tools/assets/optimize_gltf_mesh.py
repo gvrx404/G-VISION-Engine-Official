@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Build a deterministic triangle-sampled glTF LOD while preserving materials."""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import mmap
+import struct
+from pathlib import Path
+from typing import Any
+
+
+COMPONENTS = {5123: ("H", 2), 5125: ("I", 4), 5126: ("f", 4)}
+SHAPES = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
+
+
+class AccessorReader:
+    def __init__(self, document: dict[str, Any], binary: mmap.mmap, accessor_index: int):
+        accessor = document["accessors"][accessor_index]
+        view = document["bufferViews"][accessor["bufferView"]]
+        self.component_type = accessor["componentType"]
+        if self.component_type not in COMPONENTS or accessor["type"] not in SHAPES:
+            raise ValueError(f"unsupported accessor {accessor_index}")
+        code, component_size = COMPONENTS[self.component_type]
+        self.width = SHAPES[accessor["type"]]
+        self.count = accessor["count"]
+        self.stride = view.get("byteStride", component_size * self.width)
+        self.start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+        self.component_size = component_size
+        self.unpacker = struct.Struct("<" + code * self.width)
+        self.binary = binary
+
+    def read(self, index: int) -> tuple[Any, ...]:
+        if index < 0 or index >= self.count:
+            raise ValueError("accessor index is outside its declared count")
+        offset = self.start + index * self.stride
+        if offset + self.component_size * self.width > len(self.binary):
+            raise ValueError("accessor exceeds its source buffer")
+        return self.unpacker.unpack_from(self.binary, offset)
+
+
+def append_accessor(
+    document: dict[str, Any], output: bytearray, values: list[tuple[Any, ...]], component_type: int, kind: str, target: int
+) -> int:
+    code, _ = COMPONENTS[component_type]
+    width = SHAPES[kind]
+    while len(output) % 4:
+        output.append(0)
+    offset = len(output)
+    packer = struct.Struct("<" + code * width)
+    for value in values:
+        output.extend(packer.pack(*value))
+    view_index = len(document["bufferViews"])
+    document["bufferViews"].append({"buffer": 0, "byteOffset": offset, "byteLength": len(output) - offset, "target": target})
+    accessor: dict[str, Any] = {
+        "bufferView": view_index,
+        "componentType": component_type,
+        "count": len(values),
+        "type": kind,
+    }
+    if component_type == 5126 and kind in ("VEC2", "VEC3", "VEC4") and values:
+        accessor["min"] = [min(value[i] for value in values) for i in range(width)]
+        accessor["max"] = [max(value[i] for value in values) for i in range(width)]
+    index = len(document["accessors"])
+    document["accessors"].append(accessor)
+    return index
+
+
+def optimize(
+    source_path: Path,
+    output_path: Path,
+    mesh_index: int,
+    triangle_cap: int,
+    leaf_triangle_cap: int,
+    branch_triangle_cap: int,
+) -> dict[str, int]:
+    source = json.loads(source_path.read_text(encoding="utf-8"))
+    if len(source.get("buffers", [])) != 1 or source["buffers"][0].get("uri", "").startswith("data:"):
+        raise ValueError("expected one external binary glTF buffer")
+    binary_path = source_path.parent / source["buffers"][0]["uri"]
+    binary_size = binary_path.stat().st_size
+    if binary_size > 2 * 1024 * 1024 * 1024:
+        raise ValueError("source buffer exceeds 2 GiB limit")
+    with binary_path.open("rb") as binary_file:
+        binary = mmap.mmap(binary_file.fileno(), 0, access=mmap.ACCESS_READ)
+    if binary_size != source["buffers"][0]["byteLength"]:
+        raise ValueError("source binary length does not match glTF")
+    if mesh_index < 0 or mesh_index >= len(source.get("meshes", [])):
+        raise ValueError("mesh index is outside the source document")
+    output: dict[str, Any] = {
+        "asset": source["asset"],
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": f"{source['meshes'][mesh_index].get('name', 'tree')}_optimized", "mesh": 0}],
+        "meshes": [{"name": f"{source['meshes'][mesh_index].get('name', 'tree')}_optimized", "primitives": []}],
+        "buffers": [{"uri": output_path.with_suffix(".bin").name, "byteLength": 0}],
+        "bufferViews": [],
+        "accessors": [],
+    }
+    for key in ("extensionsUsed", "extensionsRequired", "samplers", "images", "textures", "materials"):
+        if key in source:
+            output[key] = copy.deepcopy(source[key])
+    for material in output.get("materials", []):
+        material.get("pbrMetallicRoughness", {}).pop("metallicRoughnessTexture", None)
+        texture_info = material.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+        if texture_info is None:
+            continue
+        texture = output.get("textures", [])[texture_info["index"]]
+        image_index = texture["source"]
+        image_uri = output.get("images", [])[image_index].get("uri", "")
+        image_path = source_path.parent / image_uri
+        alpha_png = image_path.with_suffix(".png")
+        if image_path.suffix.lower() in (".jpg", ".jpeg") and alpha_png.is_file():
+            output["images"][image_index]["uri"] = alpha_png.relative_to(source_path.parent).as_posix()
+            output["images"][image_index]["mimeType"] = "image/png"
+
+    packed = bytearray()
+    original_triangles = 0
+    output_triangles = 0
+    for primitive in source["meshes"][mesh_index]["primitives"]:
+        if primitive.get("mode", 4) != 4:
+            raise ValueError("only triangle-list primitives are supported")
+        position_id = primitive.get("attributes", {}).get("POSITION")
+        normal_id = primitive.get("attributes", {}).get("NORMAL")
+        uv_id = primitive.get("attributes", {}).get("TEXCOORD_0")
+        index_id = primitive.get("indices")
+        if None in (position_id, normal_id, uv_id, index_id):
+            raise ValueError("primitive must have indexed POSITION, NORMAL and TEXCOORD_0")
+        positions = AccessorReader(source, binary, position_id)
+        normals = AccessorReader(source, binary, normal_id)
+        uvs = AccessorReader(source, binary, uv_id)
+        indices = AccessorReader(source, binary, index_id)
+        if (
+            positions.component_type != 5126
+            or normals.component_type != 5126
+            or uvs.component_type != 5126
+            or indices.width != 1
+        ):
+            raise ValueError("primitive uses unsupported attribute component types")
+        if indices.count % 3:
+            raise ValueError("triangle index count is not divisible by three")
+        triangle_count = indices.count // 3
+        original_triangles += triangle_count
+        material_name = source.get("materials", [{}])[primitive.get("material", 0)].get("name", "").lower()
+        primitive_cap = (
+            leaf_triangle_cap
+            if any(name in material_name for name in ("leaf", "leav", "twig"))
+            else branch_triangle_cap
+            if any(name in material_name for name in ("branch", "bark"))
+            else triangle_cap
+        )
+        keep_count = min(triangle_count, primitive_cap)
+        selected = [min(triangle_count - 1, int((item + 0.5) * triangle_count / keep_count)) for item in range(keep_count)]
+        remap: dict[int, int] = {}
+        used: list[int] = []
+        reduced_indices: list[tuple[int]] = []
+        for triangle in selected:
+            for corner in range(3):
+                source_index = int(indices.read(triangle * 3 + corner)[0])
+                if source_index >= positions.count or source_index >= normals.count or source_index >= uvs.count:
+                    raise ValueError("primitive index exceeds an attribute accessor")
+                target_index = remap.get(source_index)
+                if target_index is None:
+                    target_index = len(used)
+                    remap[source_index] = target_index
+                    used.append(source_index)
+                reduced_indices.append((target_index,))
+        reduced_positions = [positions.read(index) for index in used]
+        reduced_normals = [normals.read(index) for index in used]
+        reduced_uvs = [uvs.read(index) for index in used]
+        new_index_type = 5123 if len(used) <= 65535 else 5125
+        attributes = {
+            "POSITION": append_accessor(output, packed, reduced_positions, 5126, "VEC3", 34962),
+            "NORMAL": append_accessor(output, packed, reduced_normals, 5126, "VEC3", 34962),
+            "TEXCOORD_0": append_accessor(output, packed, reduced_uvs, 5126, "VEC2", 34962),
+        }
+        new_indices = append_accessor(output, packed, reduced_indices, new_index_type, "SCALAR", 34963)
+        optimized_primitive: dict[str, Any] = {"attributes": attributes, "indices": new_indices, "mode": 4}
+        if "material" in primitive:
+            optimized_primitive["material"] = primitive["material"]
+        output["meshes"][0]["primitives"].append(optimized_primitive)
+        output_triangles += keep_count
+
+    output["buffers"][0]["byteLength"] = len(packed)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.with_suffix(".bin").write_bytes(packed)
+    output_path.write_text(json.dumps(output, separators=(",", ":")) + "\n", encoding="utf-8")
+    binary.close()
+    return {"source_triangles": original_triangles, "lod_triangles": output_triangles, "binary_bytes": len(packed)}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--mesh", type=int, default=0, help="source mesh variant index")
+    parser.add_argument("--triangles-per-primitive", type=int, default=100_000)
+    parser.add_argument("--leaf-triangles-per-primitive", type=int, default=150_000)
+    parser.add_argument("--branch-triangles-per-primitive", type=int, default=25_000)
+    args = parser.parse_args()
+    caps = (args.triangles_per_primitive, args.leaf_triangles_per_primitive, args.branch_triangles_per_primitive)
+    if any(cap < 1 or cap > 2_000_000 for cap in caps):
+        parser.error("triangle caps must be between 1 and 2,000,000")
+    try:
+        report = optimize(args.source, args.output, args.mesh, *caps)
+    except (OSError, ValueError, KeyError, IndexError, json.JSONDecodeError, struct.error) as error:
+        parser.exit(1, f"mesh optimization failed: {error}\n")
+    print(json.dumps({"output": str(args.output), **report}, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
