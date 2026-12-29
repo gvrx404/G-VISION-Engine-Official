@@ -611,7 +611,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         grass_random ^= grass_random >> 17;
         grass_random ^= grass_random << 5;
         let yaw = (grass_random & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
-        let scale = 20.0 + ((grass_random >> 16) & 0xffff) as f32 / 65535.0 * 10.0;
+        let scale = 4.0 + ((grass_random >> 16) & 0xffff) as f32 / 65535.0 * 3.0;
         grass_instances.push(MeshInstance {
             position: [x * WORLD_SCALE, landscape_height(x, z) * WORLD_SCALE, z * WORLD_SCALE],
             scale,
@@ -653,7 +653,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .enumerate()
         .map(|(index, instance)| MeshInstance {
             position: instance.position,
-            scale: 8.0 + (index % 4) as f32 * 1.2,
+            scale: 2.5 + (index % 4) as f32 * 0.4,
             rotation: instance.rotation,
         })
         .collect();
@@ -683,7 +683,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .enumerate()
         .map(|(index, instance)| MeshInstance {
             position: instance.position,
-            scale: 3.5 + (index % 5) as f32 * 0.7,
+            scale: 1.8 + (index % 5) as f32 * 0.35,
             rotation: instance.rotation,
         })
         .collect();
@@ -713,7 +713,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .enumerate()
         .map(|(index, instance)| MeshInstance {
             position: instance.position,
-            scale: 1.4 + (index % 4) as f32 * 0.3,
+            scale: 0.55 + (index % 4) as f32 * 0.15,
             rotation: instance.rotation,
         })
         .collect();
@@ -742,7 +742,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         grass02_random ^= grass02_random >> 17;
         grass02_random ^= grass02_random << 5;
         let yaw = (grass02_random & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
-        let scale = 15.0 + ((grass02_random >> 16) & 0xffff) as f32 / 65535.0 * 7.0;
+        let scale = 4.0 + ((grass02_random >> 16) & 0xffff) as f32 / 65535.0 * 2.0;
         grass02_instances.push(MeshInstance {
             position: [x * WORLD_SCALE, landscape_height(x, z) * WORLD_SCALE, z * WORLD_SCALE],
             scale,

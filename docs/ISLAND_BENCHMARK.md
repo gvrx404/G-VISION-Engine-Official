@@ -70,9 +70,10 @@ visible trees
 use a separate 28,810-triangle cook within the importer's 32 MiB geometry
 limit. One real
 `island_tree_01` model is also drawn from its imported material sections. The
-foreground scatters 3,164 instances of real `grass_medium_01` (833 triangles
-each); its separate Poly Haven alpha map is merged into the decoded diffuse
-texture before upload. Fog density is tuned for the larger world because the original prototype
+foreground scatters 9,393 instances of real `grass_medium_01` (833 triangles
+each), scaled to roughly 0.6–1.0 m from its 14 cm source mesh; its separate
+Poly Haven alpha map is merged into the decoded diffuse texture before upload.
+Fog density is tuned for the larger world because the original prototype
 setting fogged the ground into the sky. The generated 1 km heightfield has two
 back ridges and coastal tint; PBR ground maps, ocean and HDR panorama are
 enabled. The outer terrain ring uses the separate Poly Haven coast-sand PBR
