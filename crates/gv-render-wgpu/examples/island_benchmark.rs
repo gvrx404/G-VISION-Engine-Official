@@ -93,6 +93,40 @@ fn conifer_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
     (vertices, indices)
 }
 
+fn coastal_rock_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let sides = 9;
+    let mut triangle = |points: [[f32; 3]; 3], tint: f32| {
+        let a = Vec3::from_array(points[0]);
+        let b = Vec3::from_array(points[1]);
+        let c = Vec3::from_array(points[2]);
+        let normal = (b - a).cross(c - a).normalize_or_zero().to_array();
+        let color = [0.42 * tint, 0.39 * tint, 0.33 * tint, 1.0];
+        for position in points {
+            indices.push(vertices.len() as u32);
+            vertices.push(InstanceVertex { position, normal, color, uv: [position[0], position[2]] });
+        }
+    };
+    let mut rings = [[[0.0; 3]; 9]; 3];
+    for (ring, (height, radius)) in [(0.0, 0.68), (0.34, 1.0), (0.82, 0.56)].into_iter().enumerate() {
+        for (side, point) in rings[ring].iter_mut().enumerate() {
+            let angle = std::f32::consts::TAU * side as f32 / sides as f32;
+            let jitter = 0.82 + ((side * 37 % 11) as f32 / 30.0);
+            *point = [angle.cos() * radius * jitter, height, angle.sin() * radius * jitter];
+        }
+    }
+    for side in 0..sides {
+        let next = (side + 1) % sides;
+        let tint = 0.82 + (side % 4) as f32 * 0.07;
+        triangle([rings[0][side], rings[1][side], rings[0][next]], tint);
+        triangle([rings[0][next], rings[1][side], rings[1][next]], tint);
+        triangle([rings[1][side], rings[2][side], rings[1][next]], tint + 0.04);
+        triangle([rings[1][next], rings[2][side], rings[2][next]], tint + 0.04);
+    }
+    (vertices, indices)
+}
+
 fn landscape_height(x: f32, z: f32) -> f32 {
     let radius = x.hypot(z);
     let edge_fade = ((40.0 - radius) / 12.0).clamp(0.0, 1.0);
@@ -236,7 +270,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let reference_terrain_vertex_count = reference_island.vertices.len();
     let reference_terrain_position_count = reference_island.positions.len();
     let (terrain_vertices, terrain_indices) = terrain_mesh(WORLD_SCALE);
-    let camera_eye = Vec3::new(350.0, 150.0, 350.0);
+    let camera_eye = Vec3::new(400.0, 145.0, 160.0);
     let voxel = voxel_terrain(DVec3::new(28.0, 5.0, 28.0))?;
     let voxel_triangles = voxel.indices.len() / 3;
     let mut instances = Vec::new();
@@ -281,6 +315,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     forest.upload(&renderer.gpu.queue, &instances)?;
     forest
         .set_wind(&renderer.gpu.queue, FoliageWind { direction_xz: [0.8, 0.6], strength: 0.22, time_seconds: 1.2 })?;
+    let mut rock_instances = Vec::new();
+    let mut rock_random = 0xa317_45c9_u32;
+    for _ in 0..700 {
+        rock_random ^= rock_random << 13;
+        rock_random ^= rock_random >> 17;
+        rock_random ^= rock_random << 5;
+        let angle = (rock_random & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
+        rock_random ^= rock_random << 13;
+        rock_random ^= rock_random >> 17;
+        rock_random ^= rock_random << 5;
+        let radius = 29.0 + ((rock_random & 0xffff) as f32 / 65535.0) * 9.0;
+        let x = angle.cos() * radius;
+        let z = angle.sin() * radius;
+        let surface = island::surface(f64::from(x), f64::from(z));
+        if surface.mask == 0.0 || surface.height < -5.8 {
+            continue;
+        }
+        rock_random ^= rock_random << 13;
+        rock_random ^= rock_random >> 17;
+        rock_random ^= rock_random << 5;
+        let scale = 1.8 + ((rock_random & 0xffff) as f32 / 65535.0) * 3.8;
+        rock_instances.push(MeshInstance {
+            position: [x * WORLD_SCALE, landscape_height(x, z) * WORLD_SCALE, z * WORLD_SCALE],
+            scale,
+            rotation: glam::Quat::from_rotation_y(angle * 1.7).to_array(),
+        });
+    }
+    let (rock_vertices, rock_indices) = coastal_rock_mesh();
+    let mut rocks = InstancedMesh::new(
+        &renderer.gpu,
+        &rock_vertices,
+        &rock_indices,
+        rock_instances.len().max(1) as u32,
+        TextureFormat::Rgba16Float,
+        TextureFormat::Depth32Float,
+    )?;
+    rocks.upload(&renderer.gpu.queue, &rock_instances)?;
     let ocean_source = {
         let mut ocean = water::IslandWater::new().ok_or("island ocean mesh generation failed")?;
         ocean.update(4.0).ok_or("island ocean update failed")?;
@@ -333,7 +404,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         position: eye,
     };
     let mut frame = renderer.frame(&view);
-    frame.set_foliage([&forest])?;
+    frame.set_foliage([&forest, &rocks])?;
     frame.begin_frame(camera)?;
     frame.execute(&RenderGraph::forward())?;
     frame.end_frame()?;
@@ -377,6 +448,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     png.write_header()?.write_image_data(&pixels)?;
     drop(pixels);
     readback.unmap();
-    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"foliage_instances\":{},\"foliage_triangles_per_instance\":{foliage_triangles},\"fog_density\":0.00000025,\"asset\":\"Poly Haven grass_ground 4k + Kloofendal HDRI 4k + procedural low-poly conifers\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), terrain_end as usize / 3, reference_island.indices.len() / 3, voxel.chunks.len(), instances.len(), output_path.display());
+    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"foliage_instances\":{},\"foliage_triangles_per_instance\":{foliage_triangles},\"coastal_rocks\":{},\"rock_triangles_each\":{},\"fog_density\":0.00000025,\"asset\":\"Poly Haven ground + HDR sky; procedural conifer and rock LOD proxies\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), terrain_end as usize / 3, reference_island.indices.len() / 3, voxel.chunks.len(), instances.len(), rock_instances.len(), rock_indices.len() / 3, output_path.display());
     Ok(())
 }
