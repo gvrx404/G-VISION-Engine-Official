@@ -52,6 +52,12 @@ fn run() -> Result<(), String> {
         &delivery_surfaces_gvc(),
         16 * 1024,
     )?;
+    gv_project::write_asset(
+        &project,
+        std::path::Path::new("assets/meshes/delivery-character.gltf"),
+        include_bytes!("../../../Game-engine/Delivery-Slice/assets/meshes/delivery-character.gltf"),
+        128 * 1024,
+    )?;
     println!("Created 1 km delivery project at {}", project.display());
     Ok(())
 }
@@ -136,6 +142,15 @@ fn scene() -> SceneDocument {
         [0.95, 0.62, 0.12, 0.0],
         false,
     ));
+    let mut character = box_object(
+        "Delivery character · rigged visual",
+        Vec3::new(25.0, 0.95, 500.0),
+        Vec3::ONE,
+        [1.0, 1.0, 1.0, 0.0],
+        false,
+    );
+    character.mesh = Some("delivery-character.gltf".into());
+    objects.push(character);
     SceneDocument {
         objects,
         sun: SunSettings::default(),

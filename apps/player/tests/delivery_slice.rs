@@ -50,6 +50,26 @@ fn checked_in_delivery_slice_samples_soil_and_mud_across_route() {
     let project = gv_project::open_document(&project_path).expect("sample project should open");
     let render = gv_viewport::prepare_project_scene(&project_path, &project.scene).expect("terrain cell should load");
     assert_eq!(render.terrain_surfaces.len(), 1, "route should contain its authored terrain surface");
+    assert_eq!(render.skinned_primitives.len(), 1, "route should load one skinned player visual");
+    let (_, _, character) = &render.skinned_primitives[0];
+    assert_eq!(character.clips.len(), 1, "player visual should have its walk cycle");
+    let joints = character.geometry.skin.skeleton.skeleton.joints();
+    for side in ["left", "right"] {
+        let upper = joints
+            .iter()
+            .position(|joint| joint.name.to_ascii_lowercase().contains(&format!("{side}upperleg")))
+            .expect("upper leg joint should import");
+        let lower = joints
+            .iter()
+            .position(|joint| joint.name.to_ascii_lowercase().contains(&format!("{side}lowerleg")))
+            .expect("lower leg joint should import");
+        let foot = joints
+            .iter()
+            .position(|joint| joint.name.to_ascii_lowercase().contains(&format!("{side}foot")))
+            .expect("foot joint should import");
+        assert_eq!(joints[lower].parent, Some(upper), "leg joints should form an upper/lower chain");
+        assert_eq!(joints[foot].parent, Some(lower), "foot should terminate the IK chain");
+    }
     let transforms =
         gv_core::scene::scene_world_transforms(&project.scene.objects).expect("scene transforms should load");
     let (object_index, region) = &render.terrain_surfaces[0];

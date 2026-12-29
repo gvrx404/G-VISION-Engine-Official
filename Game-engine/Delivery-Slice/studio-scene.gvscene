@@ -15,3 +15,4 @@ fc207eab-f45d-478c-b3e0-ad843a194091	-	825 1.2 475 6 2.4 4 0 0 0 1	South rock ·
 e801000e-65a3-492a-abc8-c3fa6408a9b2	-	25 2 506 2 4 2 0 0 0 1	Pickup beacon	-	0.1 0.75 0.32 0 -1 -1 0	-	-
 66b6833a-5ba6-40ba-81e4-904c10776692	-	925 2 505 2 4 2 0 0 0 1	Delivery beacon	-	0.95 0.62 0.12 0 -1 -1 0	-	-
 5c0d3585-f6a0-44b8-b84d-3e81f002b32e	-	320 0 484 1 1 1 0 0 0 1	Soil to mud crossing · terrain materials	delivery-surfaces.gvc	0.24 0.32 0.22 0 -1 -1 0	-	-
+f7b3c926-c5b8-4f75-8e53-103dbb5112ba	-	25 0.95 500 1 1 1 0 0 0 1	Delivery character · rigged visual	delivery-character.gltf	1 1 1 0 -1 -1 0	-	-
