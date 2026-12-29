@@ -23,4 +23,4 @@ In the native Player build, press **Play**, hold **W** across the route, press *
 
 To create a portable native Windows export, run `cargo run --release --locked -p gv-player --features native -- --package Game-engine/Delivery-Slice Game-engine/Delivery-Slice-Windows-M4-2`, then run `Game-engine/Delivery-Slice-Windows-M4-2/gv-player.exe --project Game-engine/Delivery-Slice-Windows-M4-2/project`.
 
-The mesh ridge is a collision surface in native builds; the default box backend cannot climb it. The river uses the shared water-region runtime. The slice does not yet include a character rig or a carved terrain mesh.
+The mesh ridge is a collision surface in native builds; the default box backend cannot climb it. A 32 m terrain cell changes from soil to mud along the route, using the shared grip and footstep surface data. The river uses the shared water-region runtime. The slice does not yet include a character rig for IK or a carved terrain mesh.

@@ -44,6 +44,28 @@ fn checked_in_delivery_slice_completes_through_shared_runtime() {
     assert!(result.cargo_integrity_percent > 0);
 }
 
+#[test]
+fn checked_in_delivery_slice_samples_soil_and_mud_across_route() {
+    let project_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Game-engine/Delivery-Slice");
+    let project = gv_project::open_document(&project_path).expect("sample project should open");
+    let render = gv_viewport::prepare_project_scene(&project_path, &project.scene).expect("terrain cell should load");
+    assert_eq!(render.terrain_surfaces.len(), 1, "route should contain its authored terrain surface");
+    let transforms =
+        gv_core::scene::scene_world_transforms(&project.scene.objects).expect("scene transforms should load");
+    let (object_index, region) = &render.terrain_surfaces[0];
+    let transform = *transforms.get(*object_index).expect("terrain object transform should exist");
+    assert_eq!(region.control[8 * 32 + 8], [255, 0, 0, 0], "west route should use soil");
+    assert_eq!(region.control[8 * 32 + 24], [0, 0, 255, 0], "east route should use mud");
+
+    let objects = project.scene.objects;
+    let physics = box_world_for_scene(&objects, &render.mesh_local_half_extents).expect("sample physics should build");
+    let step = Duration::from_nanos(7_812_500);
+    let mut session = PlaySession::new(&objects, physics, step, 8).expect("sample session should start");
+    assert!(session.register_terrain_surface(region.clone(), transform), "terrain surface should register");
+    assert!(session.set_terrain_surface(region, 8.5, 8.5), "soil surface should resolve");
+    assert!(session.set_terrain_surface(region, 24.5, 8.5), "mud surface should resolve");
+}
+
 #[cfg(feature = "native")]
 #[test]
 fn checked_in_delivery_slice_climbs_its_mesh_ridge_in_native_play() {

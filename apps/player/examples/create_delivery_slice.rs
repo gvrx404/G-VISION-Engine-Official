@@ -46,6 +46,12 @@ fn run() -> Result<(), String> {
         DELIVERY_RIDGE_OBJ.as_bytes(),
         64 * 1024,
     )?;
+    gv_project::write_asset(
+        &project,
+        std::path::Path::new("assets/meshes/delivery-surfaces.gvc"),
+        &delivery_surfaces_gvc(),
+        16 * 1024,
+    )?;
     println!("Created 1 km delivery project at {}", project.display());
     Ok(())
 }
@@ -91,6 +97,15 @@ fn scene() -> SceneDocument {
         false,
     ));
     objects[4].rotation = Quat::from_rotation_z(-0.14);
+    let mut surfaces = box_object(
+        "Soil to mud crossing · terrain materials",
+        Vec3::new(320.0, 0.0, 484.0),
+        Vec3::ONE,
+        [0.24, 0.32, 0.22, 0.0],
+        false,
+    );
+    surfaces.mesh = Some("delivery-surfaces.gvc".into());
+    objects.push(surfaces);
 
     for (name, position, size, color) in [
         ("North rock · 1", Vec3::new(350.0, 1.2, 475.0), Vec3::new(5.0, 2.4, 5.0), [0.34, 0.33, 0.31, 0.0]),
@@ -127,6 +142,19 @@ fn scene() -> SceneDocument {
         point: PointSettings::default(),
         spot: SpotSettings::default(),
     }
+}
+
+fn delivery_surfaces_gvc() -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(4 + 10 * 32 * 32);
+    bytes.extend_from_slice(b"GVC1");
+    for _z in 0..32 {
+        for x in 0..32 {
+            bytes.extend_from_slice(&0.0_f32.to_le_bytes());
+            bytes.extend_from_slice(if x < 16 { &[255, 0, 0, 0] } else { &[0, 0, 255, 0] });
+            bytes.extend_from_slice(&[0, 0]);
+        }
+    }
+    bytes
 }
 
 fn box_object(name: &str, position: Vec3, size: Vec3, material: [f32; 4], dynamic_body: bool) -> SceneObject {
