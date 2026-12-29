@@ -402,20 +402,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         random ^= random >> 17;
         random ^= random << 5;
         let yaw = (random & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
-        let scale = 0.75 + ((random >> 16) & 0xffff) as f32 / 65535.0 * 1.15;
+        let scale = 2.4 + ((random >> 16) & 0xffff) as f32 / 65535.0 * 1.3;
         instances.push(MeshInstance {
             position: [x * WORLD_SCALE, landscape_height(x, z) * WORLD_SCALE, z * WORLD_SCALE],
             scale,
             rotation: glam::Quat::from_rotation_y(yaw).to_array(),
         });
     }
-    let pine_path = asset_root.join("trees/pine_tree_01/pine_tree_01_lod0.gltf");
+    let pine_path = asset_root.join("trees/fir_sapling_medium/fir_sapling_medium_lod1.gltf");
     let pine_source = gv_assets::gltf_file::read_gltf_file(&pine_path).map_err(|error| {
         format!("{}: {error}; run tools/assets/fetch_polyhaven.py and optimize_gltf_mesh.py", pine_path.display())
     })?;
     let pine_mesh =
         gv_assets::gltf_mesh::import_gltf(&pine_source).map_err(|error| format!("{}: {error}", pine_path.display()))?;
-    let pine_triangles_each = pine_mesh.indices.len() / 3;
+    let fir_triangles_each = pine_mesh.indices.len() / 3;
     let pine_forest = instanced_model_sections(
         &renderer.gpu,
         &pine_mesh,
@@ -508,7 +508,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tree_triangles = tree_mesh.indices.len() / 3;
     let tree_origin = Vec3::new(-250.0, landscape_height(-250.0 / WORLD_SCALE, 0.0) * WORLD_SCALE, 0.0);
     let tree_rotation = glam::Quat::from_rotation_y(-0.35);
-    let tree_scale = 30.0;
+    let tree_scale = 8.0;
     let imported_tree_vertices: Vec<MeshVertex> = tree_mesh
         .vertices
         .iter()
@@ -669,6 +669,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     png.write_header()?.write_image_data(&pixels)?;
     drop(pixels);
     readback.unmap();
-    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_pine_instances\":{},\"polyhaven_pine_triangles_each\":{pine_triangles_each},\"coastal_rocks\":{},\"rock_triangles_each\":{},\"grass_clumps\":{},\"grass_triangles_each\":{},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"fog_density\":0.00000025,\"asset\":\"Poly Haven pine_tree_01 and island_tree_01; grass + coast sand + HDR sky; procedural rock and grass proxies\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), beach_end as usize / 3, reference_island.indices.len() / 3, voxel.chunks.len(), instances.len(), rock_instances.len(), rock_indices.len() / 3, grass_instances.len(), grass_indices.len() / 3, output_path.display());
+    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_fir_instances\":{},\"polyhaven_fir_triangles_each\":{fir_triangles_each},\"coastal_rocks\":{},\"rock_triangles_each\":{},\"grass_clumps\":{},\"grass_triangles_each\":{},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"fog_density\":0.00000025,\"asset\":\"Poly Haven fir_sapling_medium and island_tree_01; grass + coast sand + HDR sky; procedural rock and grass proxies\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), beach_end as usize / 3, reference_island.indices.len() / 3, voxel.chunks.len(), instances.len(), rock_instances.len(), rock_indices.len() / 3, grass_instances.len(), grass_indices.len() / 3, output_path.display());
     Ok(())
 }
