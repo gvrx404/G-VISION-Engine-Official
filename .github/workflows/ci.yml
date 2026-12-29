@@ -48,6 +48,9 @@ jobs:
       - run: cargo clippy --locked -p gv-render-wgpu --features gameplay-lod --all-targets -- -D warnings
       - run: cargo test --workspace
       - if: runner.os == 'Windows'
+        name: Lint native Windows Player
+        run: cargo clippy --locked -p gv-player --features "native audio" --all-targets -- -D warnings
+      - if: runner.os == 'Windows'
         name: Build portable Windows Player
         run: cargo build --locked --release -p gv-player --features "native audio"
       - if: runner.os == 'Windows'
