@@ -75,6 +75,17 @@ class DeliveryRouteGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete"):
             parse_profile("Adapter: NVIDIA GeForce RTX 3050\nWorkload: delivery-slice-native-v1\n")
 
+    def test_invalid_memory_measurement_is_rejected(self):
+        self.memory["peak_working_set_bytes"] = -1
+        with self.assertRaisesRegex(ValueError, "memory value"):
+            compare(self.profile, self.memory, baseline(), 1.5)
+
+    def test_invalid_baseline_timing_is_rejected(self):
+        reference = baseline()
+        reference["p95_ms"]["gpu_pass"] = float("nan")
+        with self.assertRaisesRegex(ValueError, "p95_ms timing"):
+            compare(self.profile, self.memory, reference, 1.5)
+
     def test_latest_report_selects_newest_complete_capture(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -69,6 +69,8 @@ def compare(profile, memory, baseline, max_ratio):
         for group in ("p95_ms", "max_ms"):
             actual = profile[group][metric]
             reference = baseline[group][metric]
+            if any(not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0 for value in (actual, reference)):
+                raise ValueError(f"Invalid {group} timing for {metric}")
             limit = reference * max_ratio
             ok = actual <= limit
             comparisons[f"{metric}_{group}"] = {"actual": actual, "baseline": reference, "limit": limit, "pass": ok}
@@ -76,6 +78,8 @@ def compare(profile, memory, baseline, max_ratio):
     for name in MEMORY:
         actual = memory[name]
         reference = baseline["memory_bytes"][name]
+        if any(not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 for value in (actual, reference)):
+            raise ValueError(f"Invalid memory value for {name}")
         limit = reference * max_ratio
         ok = actual <= limit
         comparisons[name] = {"actual": actual, "baseline": reference, "limit": limit, "pass": ok}
