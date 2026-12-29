@@ -45,6 +45,36 @@ fn checked_in_delivery_slice_completes_through_shared_runtime() {
 }
 
 #[test]
+fn river_depth_current_and_rain_change_the_delivery_route_motion() {
+    let project_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Game-engine/Delivery-Slice");
+    let project = gv_project::open_document(&project_path).expect("sample project should open");
+    let river = gv_runtime::water_config::WaterProjectSettings::read_file(&project_path.join("assets/water.gvwater"))
+        .expect("river and rain settings should load");
+    assert_eq!(river.bodies[0].level, 1.25, "river should reach the character's lower body");
+
+    let simulate = |water: gv_runtime::water_config::WaterProjectSettings| {
+        let mut objects = vec![project.scene.objects[0].clone()];
+        objects[0].position = Vec3::new(450.0, 0.95, 500.0);
+        let physics = box_world_for_scene(&objects, &[None]).expect("isolated route physics should build");
+        let step = Duration::from_nanos(7_812_500);
+        let mut session = PlaySession::new(&objects, physics, step, 8).expect("water test session should start");
+        session.configure_water(water).expect("water settings should configure");
+        for _ in 0..3_000 {
+            session.set_character_input(Vec3::X, true, false, false);
+            assert_eq!(session.tick_fixed(&mut objects, step), TickResult::Complete);
+        }
+        objects[0].position
+    };
+
+    let dry = simulate(gv_runtime::water_config::WaterProjectSettings { rain_intensity: 0.0, bodies: Vec::new() });
+    let wet = simulate(river);
+    assert!(dry.x > 520.0, "dry test route should pass the full river band: {dry:?}");
+    assert!(wet.x > 520.0, "wet test route should pass the full river band: {wet:?}");
+    assert!(dry.x - wet.x > 1.0, "rain should lower travel speed: dry={dry:?}, wet={wet:?}");
+    assert!(wet.z - dry.z > 0.2, "river current should push eastbound travel north: dry={dry:?}, wet={wet:?}");
+}
+
+#[test]
 fn checked_in_delivery_slice_samples_soil_and_mud_across_route() {
     let project_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Game-engine/Delivery-Slice");
     let project = gv_project::open_document(&project_path).expect("sample project should open");

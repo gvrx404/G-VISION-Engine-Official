@@ -37,7 +37,7 @@ fn run() -> Result<(), String> {
     gv_project::write_asset(
         &project,
         std::path::Path::new("assets/water.gvwater"),
-        b"GWW1 0.25\nbody 480 0 520 1000 0.8 0.0 0.35\n",
+        b"GWW1 0.25\nbody 480 0 520 1000 1.25 0.0 0.35\n",
         64 * 1024,
     )?;
     gv_project::write_asset(
