@@ -4,9 +4,13 @@ on:
   push:
     branches: [main]
     paths-ignore:
+      - README.md
+      - docs/ENGINE_INTEGRATION.md
+      - docs/performance/**
       - docs/progress-status.svg
       - docs/progress-overview.svg
       - docs/PRODUCTION_ROADMAP.md
+      - tools/progress/integration.json
       - progress.html
       - progress-data.json
       - history.html
