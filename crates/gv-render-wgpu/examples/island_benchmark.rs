@@ -127,6 +127,34 @@ fn coastal_rock_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
     (vertices, indices)
 }
 
+fn grass_clump_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let mut triangle = |points: [[f32; 3]; 3], color: [f32; 4]| {
+        let a = Vec3::from_array(points[0]);
+        let b = Vec3::from_array(points[1]);
+        let c = Vec3::from_array(points[2]);
+        let normal = (b - a).cross(c - a).normalize_or_zero().to_array();
+        for position in points {
+            indices.push(vertices.len() as u32);
+            vertices.push(InstanceVertex { position, normal, color, uv: [position[0], position[2]] });
+        }
+    };
+    for blade in 0..5 {
+        let angle = blade as f32 * std::f32::consts::PI / 5.0;
+        let direction = Vec3::new(angle.cos(), 0.0, angle.sin());
+        let side = Vec3::new(-direction.z, 0.0, direction.x) * 0.11;
+        let center = direction * (0.10 + (blade % 2) as f32 * 0.08);
+        let tip = center + direction * 0.18 + Vec3::Y * (1.45 + (blade % 3) as f32 * 0.28);
+        let left = center - side;
+        let right = center + side;
+        let color = [0.34 + (blade % 2) as f32 * 0.08, 0.55 + (blade % 3) as f32 * 0.04, 0.18, 1.0];
+        triangle([left.to_array(), right.to_array(), tip.to_array()], color);
+        triangle([tip.to_array(), right.to_array(), left.to_array()], color);
+    }
+    (vertices, indices)
+}
+
 fn landscape_height(x: f32, z: f32) -> f32 {
     let radius = x.hypot(z);
     let edge_fade = ((40.0 - radius) / 12.0).clamp(0.0, 1.0);
@@ -352,6 +380,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         TextureFormat::Depth32Float,
     )?;
     rocks.upload(&renderer.gpu.queue, &rock_instances)?;
+    let mut grass_instances = Vec::new();
+    let mut grass_random = 0xd13a_24ef_u32;
+    for _ in 0..15000 {
+        grass_random ^= grass_random << 13;
+        grass_random ^= grass_random >> 17;
+        grass_random ^= grass_random << 5;
+        let x = (grass_random & 0xffff) as f32 / 65535.0 * 64.0 - 32.0;
+        grass_random ^= grass_random << 13;
+        grass_random ^= grass_random >> 17;
+        grass_random ^= grass_random << 5;
+        let z = (grass_random & 0xffff) as f32 / 65535.0 * 64.0 - 32.0;
+        let surface = island::surface(f64::from(x), f64::from(z));
+        if x.hypot(z) < 8.0 || x.hypot(z) > 32.0 || surface.mask == 0.0 || surface.normal_y < 0.86 {
+            continue;
+        }
+        grass_random ^= grass_random << 13;
+        grass_random ^= grass_random >> 17;
+        grass_random ^= grass_random << 5;
+        let yaw = (grass_random & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
+        let scale = 2.0 + ((grass_random >> 16) & 0xffff) as f32 / 65535.0 * 2.4;
+        grass_instances.push(MeshInstance {
+            position: [x * WORLD_SCALE, landscape_height(x, z) * WORLD_SCALE, z * WORLD_SCALE],
+            scale,
+            rotation: glam::Quat::from_rotation_y(yaw).to_array(),
+        });
+    }
+    let (grass_vertices, grass_indices) = grass_clump_mesh();
+    let mut grass = InstancedMesh::new(
+        &renderer.gpu,
+        &grass_vertices,
+        &grass_indices,
+        grass_instances.len().max(1) as u32,
+        TextureFormat::Rgba16Float,
+        TextureFormat::Depth32Float,
+    )?;
+    grass.upload(&renderer.gpu.queue, &grass_instances)?;
+    grass.set_wind(&renderer.gpu.queue, FoliageWind { direction_xz: [0.6, 0.8], strength: 0.18, time_seconds: 1.2 })?;
     let ocean_source = {
         let mut ocean = water::IslandWater::new().ok_or("island ocean mesh generation failed")?;
         ocean.update(4.0).ok_or("island ocean update failed")?;
@@ -404,7 +469,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         position: eye,
     };
     let mut frame = renderer.frame(&view);
-    frame.set_foliage([&forest, &rocks])?;
+    frame.set_foliage([&forest, &rocks, &grass])?;
     frame.begin_frame(camera)?;
     frame.execute(&RenderGraph::forward())?;
     frame.end_frame()?;
@@ -448,6 +513,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     png.write_header()?.write_image_data(&pixels)?;
     drop(pixels);
     readback.unmap();
-    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"foliage_instances\":{},\"foliage_triangles_per_instance\":{foliage_triangles},\"coastal_rocks\":{},\"rock_triangles_each\":{},\"fog_density\":0.00000025,\"asset\":\"Poly Haven ground + HDR sky; procedural conifer and rock LOD proxies\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), terrain_end as usize / 3, reference_island.indices.len() / 3, voxel.chunks.len(), instances.len(), rock_instances.len(), rock_indices.len() / 3, output_path.display());
+    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"conifers\":{},\"conifer_triangles_each\":{foliage_triangles},\"coastal_rocks\":{},\"rock_triangles_each\":{},\"grass_clumps\":{},\"grass_triangles_each\":{},\"fog_density\":0.00000025,\"asset\":\"Poly Haven ground + HDR sky; procedural conifer, rock and grass proxies\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), terrain_end as usize / 3, reference_island.indices.len() / 3, voxel.chunks.len(), instances.len(), rock_instances.len(), rock_indices.len() / 3, grass_instances.len(), grass_indices.len() / 3, output_path.display());
     Ok(())
 }
