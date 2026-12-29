@@ -8,7 +8,7 @@ import re
 WORKLOAD = re.compile(
     r"^PlaySession (box-runtime baseline|traversal workload): "
     r"objects=(\d+), ticks=(\d+), elapsed=([\d.]+)ms, ns/tick=(\d+), "
-    r"worst_tick=([\d.]+)µs, ticks/s=(\d+)"
+    r"worst_tick=([\d.]+)(ns|µs|ms|s), ticks/s=(\d+)"
     r"(?:, delivery_ticks=(\d+), score=(\d+), integrity=(\d+)%)?$"
 )
 
@@ -45,7 +45,7 @@ def parse_report(source):
         match = WORKLOAD.fullmatch(line.strip())
         if match is None:
             continue
-        label, objects, ticks, elapsed_ms, ns_per_tick, worst_tick_us, ticks_per_second, *delivery = match.groups()
+        label, objects, ticks, elapsed_ms, ns_per_tick, worst_tick, unit, ticks_per_second, *delivery = match.groups()
         key = "box_runtime" if label == "box-runtime baseline" else "traversal"
         if key in workloads:
             raise ValueError(f"Duplicate PlaySession workload: {key}")
@@ -54,7 +54,7 @@ def parse_report(source):
             "ticks": int(ticks),
             "elapsed_ms": float(elapsed_ms),
             "ns_per_tick": int(ns_per_tick),
-            "worst_tick_us": float(worst_tick_us),
+            "worst_tick_us": float(worst_tick) * {"ns": 0.001, "µs": 1, "ms": 1000, "s": 1_000_000}[unit],
             "ticks_per_second": int(ticks_per_second),
         }
         if any(not math.isfinite(value) or value <= 0 for value in metrics.values()):

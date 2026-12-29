@@ -40,6 +40,12 @@ class PlaySessionReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing delivery results"):
             parse_report(missing_result)
 
+    def test_converts_duration_debug_units_to_microseconds(self):
+        milliseconds = parse_report(SAMPLE_LOG.replace("worst_tick=46.80µs", "worst_tick=3.58ms"))
+        nanoseconds = parse_report(SAMPLE_LOG.replace("worst_tick=46.80µs", "worst_tick=500ns"))
+        self.assertEqual(milliseconds["workloads"]["box_runtime"]["worst_tick_us"], 3580.0)
+        self.assertEqual(nanoseconds["workloads"]["box_runtime"]["worst_tick_us"], 0.5)
+
 
 if __name__ == "__main__":
     unittest.main()
