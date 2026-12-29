@@ -892,8 +892,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     renderer.upload_mesh_draws(&vertices, &indices, draws)?;
 
-    let eye = Vec3::new(-350.0, 10.0, 180.0);
-    let target = Vec3::new(900.0, 60.0, -180.0);
+    let eye = Vec3::new(-370.0, 180.0, 160.0);
+    let target = Vec3::new(280.0, 85.0, -160.0);
     let camera = Camera {
         view: Mat4::look_at_rh(eye, target, Vec3::Y),
         projection: Mat4::perspective_rh(0.85, width as f32 / height as f32, 1.0, 60_000.0),
