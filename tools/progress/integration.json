@@ -381,7 +381,7 @@
           "id": "performance",
           "name": "Meet recorded CPU, GPU and memory targets on an agreed hardware matrix",
           "status": "partial",
-          "verification": "Four local 1080p native delivery-route runs on an RTX 3050 each completed in 247 render samples and measured fixed-tick, CPU submission, GPU pass and process memory ranges. The dedicated GPU benchmark workflow runs the route profile, uploads raw timing and memory artifacts, and gates p95/max timing plus process/renderer memory against this four-run RTX 3050 baseline at 1.5×. Pass timing is not full interactive frame time and driver memory is not included; full-frame timing and the agreed hardware matrix remain outstanding. Six local release runs of the 128-object PlaySession box and traversal CPU workloads are recorded separately; this microbenchmark excludes rendering and presentation. The hosted Windows 2022 CPU job completed successfully at workflow run 279 and its PlaySession output was archived; this is one hosted CPU sample with no full-frame timing. The PlaySession hosted artifact now includes its raw log and a parser-validated JSON report with runner, CPU, OS and workload fields. Two hosted Windows 2022 samples (runs 282 and 285) share the identified Xeon 8370C / Server 2022 runner and are recorded separately from local results.",
+          "verification": "Four local 1080p native delivery-route runs on an RTX 3050 each completed in 247 render samples and measured fixed-tick, CPU submission, GPU pass and process memory ranges. The dedicated GPU benchmark workflow runs the route profile, uploads raw timing and memory artifacts, and gates p95/max timing plus process/renderer memory against this four-run RTX 3050 baseline at 1.5×. Pass timing is not full interactive frame time and driver memory is not included; full-frame timing and the agreed hardware matrix remain outstanding. Nine local release runs of the 128-object PlaySession box and traversal CPU workloads are recorded separately; this microbenchmark excludes rendering and presentation. The hosted Windows 2022 CPU job completed successfully at workflow run 279 and its PlaySession output was archived; this is one hosted CPU sample with no full-frame timing. The PlaySession hosted artifact now includes its raw log and a parser-validated JSON report with runner, CPU, OS and workload fields. Two hosted Windows 2022 samples (runs 282 and 285) share the identified Xeon 8370C / Server 2022 runner and are recorded separately from local results. Hosted CI is configured to aggregate three compatible PlaySession runs while retaining per-run values.",
           "paths": [
             "apps/editor/examples/delivery_route_profile.rs",
             "tools/bench/measure_delivery_route.ps1",
@@ -395,7 +395,9 @@
             "docs/performance/delivery-route-2026-12-29.md",
             "README.md",
             "tools/benchmarks/play_session_report.py",
-            "tools/benchmarks/test_play_session_report.py"
+            "tools/benchmarks/test_play_session_report.py",
+            "tools/benchmarks/aggregate_play_session_report.py",
+            "tools/benchmarks/test_aggregate_play_session_report.py"
           ]
         },
         {
