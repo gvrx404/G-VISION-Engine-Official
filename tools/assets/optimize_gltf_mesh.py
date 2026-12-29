@@ -125,15 +125,24 @@ def optimize(
             raise ValueError("only triangle-list primitives are supported")
         position_id = primitive.get("attributes", {}).get("POSITION")
         normal_id = primitive.get("attributes", {}).get("NORMAL")
-        uv_id = primitive.get("attributes", {}).get("TEXCOORD_0")
+        uv_attributes = {
+            name: accessor_id
+            for name, accessor_id in primitive.get("attributes", {}).items()
+            if name.startswith("TEXCOORD_") and name.removeprefix("TEXCOORD_").isdigit()
+        }
         index_id = primitive.get("indices")
         if None in (position_id, normal_id, index_id):
             raise ValueError("primitive must have indexed POSITION and NORMAL attributes")
         positions = AccessorReader(source, binary, position_id)
         normals = AccessorReader(source, binary, normal_id)
-        uvs = AccessorReader(source, binary, uv_id) if uv_id is not None else None
+        uvs = {name: AccessorReader(source, binary, accessor_id) for name, accessor_id in uv_attributes.items()}
         indices = AccessorReader(source, binary, index_id)
-        if positions.component_type != 5126 or normals.component_type != 5126 or (uvs and uvs.component_type != 5126) or indices.width != 1:
+        if (
+            positions.component_type != 5126
+            or normals.component_type != 5126
+            or any(uv.component_type != 5126 or uv.width != 2 for uv in uvs.values())
+            or indices.width != 1
+        ):
             raise ValueError("primitive uses unsupported attribute component types")
         if indices.count % 3:
             raise ValueError("triangle index count is not divisible by three")
@@ -155,7 +164,9 @@ def optimize(
         for triangle in selected:
             for corner in range(3):
                 source_index = int(indices.read(triangle * 3 + corner)[0])
-                if source_index >= positions.count or source_index >= normals.count or (uvs and source_index >= uvs.count):
+                if source_index >= positions.count or source_index >= normals.count or any(
+                    source_index >= uv.count for uv in uvs.values()
+                ):
                     raise ValueError("primitive index exceeds an attribute accessor")
                 target_index = remap.get(source_index)
                 if target_index is None:
@@ -165,13 +176,17 @@ def optimize(
                 reduced_indices.append((target_index,))
         reduced_positions = [positions.read(index) for index in used]
         reduced_normals = [normals.read(index) for index in used]
-        reduced_uvs = [uvs.read(index) for index in used] if uvs else [(0.0, 0.0)] * len(used)
         new_index_type = 5123 if len(used) <= 65535 else 5125
         attributes = {
             "POSITION": append_accessor(output, packed, reduced_positions, 5126, "VEC3", 34962),
             "NORMAL": append_accessor(output, packed, reduced_normals, 5126, "VEC3", 34962),
-            "TEXCOORD_0": append_accessor(output, packed, reduced_uvs, 5126, "VEC2", 34962),
         }
+        if "TEXCOORD_0" not in uvs:
+            attributes["TEXCOORD_0"] = append_accessor(output, packed, [(0.0, 0.0)] * len(used), 5126, "VEC2", 34962)
+        for name, uv in uvs.items():
+            attributes[name] = append_accessor(
+                output, packed, [uv.read(index) for index in used], 5126, "VEC2", 34962
+            )
         new_indices = append_accessor(output, packed, reduced_indices, new_index_type, "SCALAR", 34963)
         optimized_primitive: dict[str, Any] = {"attributes": attributes, "indices": new_indices, "mode": 4}
         if "material" in primitive:
