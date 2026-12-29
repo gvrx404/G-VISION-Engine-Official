@@ -632,6 +632,8 @@ pub struct ViewportStats {
     pub viewport_color_bytes: u64,
     /// Logical RGBA8 texel bytes for retained scene textures, including mips.
     pub mesh_texture_bytes: usize,
+    /// Persistent GPU buffers owned by the active imported scene skin.
+    pub skin_gpu_payload_bytes: u64,
     /// Allocated mesh vertex, previous-position, and index GPU buffers.
     pub mesh_buffer_bytes: u64,
     /// Persistent box, sprite, culling, LOD and occlusion GPU buffer capacity.
@@ -1072,6 +1074,7 @@ impl GpuViewport {
             gpu_timing_error: self.gpu_timing_error.clone(),
             viewport_color_bytes: u64::from(self.size[0]) * u64::from(self.size[1]) * 4,
             mesh_texture_bytes: self.mesh_texture_bytes,
+            skin_gpu_payload_bytes: self.skin_gpu_payload_bytes,
             mesh_buffer_bytes: self.renderer.mesh_buffer_bytes(),
             visibility_buffer_bytes: self.renderer.visibility_buffer_bytes(),
             visibility_cpu_buffer_bytes: self.renderer.visibility_cpu_buffer_bytes(),
@@ -1976,8 +1979,10 @@ mod tests {
             )
             .unwrap();
         let skin_bytes = scene_skin.skin().gpu_memory_bytes();
-        let renderer_bytes = viewport.viewport_stats().renderer_gpu_memory_bytes.unwrap();
-        let exact_payload = renderer_bytes + skin_bytes + viewport.viewport_stats().mesh_texture_bytes as u64;
+        let stats = viewport.viewport_stats();
+        assert_eq!(stats.skin_gpu_payload_bytes, skin_bytes);
+        let renderer_bytes = stats.renderer_gpu_memory_bytes.unwrap();
+        let exact_payload = renderer_bytes + stats.skin_gpu_payload_bytes + stats.mesh_texture_bytes as u64;
         viewport.set_renderer_gpu_payload_budget(Some(exact_payload)).unwrap();
         assert_eq!(viewport.viewport_stats().renderer_gpu_payload_budget_remaining_bytes, Some(0));
         assert!(viewport.set_renderer_gpu_payload_budget(Some(exact_payload - 1)).is_err());
