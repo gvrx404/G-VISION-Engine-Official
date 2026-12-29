@@ -367,10 +367,11 @@
           "id": "automation",
           "name": "Exercise create, edit, save, reopen, Play and export in CI with a disposable project",
           "status": "partial",
-          "verification": "Windows CI builds the native+audio Player, checks its PE imports, and runs tools/release/smoke_player.py to create a temporary package of the tracked Game-engine/Delivery-Slice project, verify its complete inventory, and run the packaged executable through one Play fixed tick. The full create/edit/save/reopen flow and disposable-project authoring remain unautomated.",
+          "verification": "Windows CI builds the native+audio Player, checks its PE imports, and runs tools/release/smoke_player.py to create a temporary package of the tracked Game-engine/Delivery-Slice project, verify its complete inventory, and run the packaged executable through one Play fixed tick. Smoke-helper tests verify the 90-second process bound, timeout propagation and nonzero-exit diagnostics. The full create/edit/save/reopen flow and disposable-project authoring remain unautomated.",
           "paths": [
             ".github/workflows/ci.yml",
             "tools/release/smoke_player.py",
+            "tools/release/test_smoke_player.py",
             "apps/player/src/package.rs",
             "tools/progress/integration.json"
           ]
