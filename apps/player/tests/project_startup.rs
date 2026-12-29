@@ -98,3 +98,30 @@ fn package_cli_rejects_missing_project_assets_without_publishing() {
     assert!(!output.exists());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn smoke_cli_rejects_invalid_play_setup_without_opening_a_window() {
+    let root = project_with_mesh("triangle.obj");
+    let scene_path = gv_project::scene_path(&root);
+    let source = std::fs::read_to_string(&scene_path).unwrap();
+    let mut scene = gv_core::scene::decode_document(&source).unwrap();
+    scene.objects[0].mesh = None;
+    scene.objects[0].script = SceneProgram::Links(
+        gv_core::visual_script::Script::compile(&[gv_core::visual_script::Link {
+            event: gv_core::visual_script::Event::Start,
+            condition: Default::default(),
+            action: gv_core::visual_script::Action::Impulse([0., 1., 0.]),
+        }])
+        .unwrap(),
+    );
+    std::fs::write(scene_path, encode_document(&scene)).unwrap();
+
+    let result = Command::new(env!("CARGO_BIN_EXE_gv-player"))
+        .args(["--smoke-project", root.to_str().unwrap()])
+        .output()
+        .unwrap();
+
+    assert_eq!(result.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Apply impulse needs a dynamic primitive"));
+    std::fs::remove_dir_all(root).unwrap();
+}
