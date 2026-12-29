@@ -1971,6 +1971,27 @@ mod tests {
             &mut sections,
         )
         .unwrap();
+        let material_texture = Arc::new(MaterialTexture {
+            size: [2, 2],
+            rgba: vec![180; 16],
+            srgb: true,
+            wrap: [Wrap::Repeat; 2],
+            linear_min: true,
+            linear_mag: true,
+            linear_mip: None,
+        });
+        if sections.is_empty() {
+            sections.push(MeshSection {
+                indices: 0..indices.len() as u32,
+                alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
+                base_color: None,
+                metallic_roughness: None,
+                emissive: None,
+                normal_map: None,
+                ambient_occlusion: None,
+            });
+        }
+        sections[0].base_color = Some(material_texture);
         let mut scene_skin =
             viewport.upload_project_skin(&vertices, &indices, &sections, 0, animated, Vec::new()).unwrap();
         let water = gv_terrain::water::WaterBody::new(
@@ -1991,6 +2012,7 @@ mod tests {
         let skin_bytes = scene_skin.skin().gpu_memory_bytes();
         let stats = viewport.viewport_stats();
         assert_eq!(stats.skin_gpu_payload_bytes, skin_bytes);
+        assert!(stats.mesh_texture_bytes >= 16);
         let renderer_bytes = stats.renderer_gpu_memory_bytes.unwrap();
         let exact_payload = renderer_bytes + stats.skin_gpu_payload_bytes + stats.mesh_texture_bytes as u64;
         viewport.set_renderer_gpu_payload_budget(Some(exact_payload)).unwrap();
