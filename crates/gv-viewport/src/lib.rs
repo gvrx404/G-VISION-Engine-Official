@@ -1089,12 +1089,12 @@ impl GpuViewport {
     }
 
     pub fn new(ui_renderer: &egui_wgpu::RenderState) -> Result<Self, String> {
-        let gpu = GpuContext {
-            instance: ui_renderer.instance.clone(),
-            adapter: ui_renderer.adapter.clone(),
-            device: ui_renderer.device.clone(),
-            queue: ui_renderer.queue.clone(),
-        };
+        let gpu = GpuContext::from_parts(
+            ui_renderer.instance.clone(),
+            ui_renderer.adapter.clone(),
+            ui_renderer.device.clone(),
+            ui_renderer.queue.clone(),
+        );
         let size = [640, 400];
         let renderer =
             ForwardRenderer::new(gpu, wgpu::TextureFormat::Rgba8Unorm, size[0], size[1]).map_err(|e| e.to_string())?;

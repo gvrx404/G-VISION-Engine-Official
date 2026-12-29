@@ -46,6 +46,8 @@ The [integrated engine plan](ENGINE_INTEGRATION.md) sets the release order. The 
 
 **Deliverable:** Capture device-loss state and reason, stop submitting invalid work, preserve CPU-side scene state, and provide a controlled recreate path or a clear restart-required diagnosis.
 
+**Current state:** `GpuContext` registers wgpu's device-lost callback and exposes a shared, cloneable status snapshot containing the loss reason and message. A unit test checks that cloned observers read the same recorded state; a backend-injected device-loss callback has not been exercised. Renderer submission guards, host-visible Studio diagnostics, GPU resource recreation and restart guidance remain open.
+
 **Evidence:** injected loss/recreate coverage where the backend permits it, resource recreation checks, and a manual GPU-loss recovery note. Do not claim automatic recovery before the full Studio path survives it.
 
 ## 6. Persist compatible pipeline caches

@@ -1,4 +1,7 @@
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 
 pub(crate) fn saturating_payload_sum(bytes: impl IntoIterator<Item = u64>) -> u64 {
     bytes.into_iter().fold(0, u64::saturating_add)
@@ -26,7 +29,7 @@ mod volumetric_clouds;
 pub use volumetric_clouds::CloudConfig;
 #[cfg(test)]
 mod timestamp_tests {
-    use super::gpu_timestamp_duration;
+    use super::{gpu_timestamp_duration, GpuDeviceStatus};
     use std::time::Duration;
 
     #[test]
@@ -37,6 +40,23 @@ mod timestamp_tests {
         assert_eq!(gpu_timestamp_duration(0, 4, f32::NAN), None);
         assert_eq!(gpu_timestamp_duration(0, 4, 0.), None);
         assert_eq!(gpu_timestamp_duration(0, u64::MAX, f32::MAX), None);
+    }
+
+    #[test]
+    fn device_loss_status_is_shared_with_context_clones() {
+        let status = GpuDeviceStatus::default();
+        let observer = status.clone();
+        assert_eq!(observer.device_loss(), None);
+
+        status.record_loss(wgpu::DeviceLostReason::Unknown, "adapter reset".to_owned());
+
+        assert_eq!(
+            observer.device_loss(),
+            Some(super::DeviceLossInfo {
+                reason: wgpu::DeviceLostReason::Unknown,
+                message: "adapter reset".to_owned(),
+            })
+        );
     }
 }
 
@@ -119,6 +139,28 @@ pub struct GpuContext {
     pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    pub status: GpuDeviceStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceLossInfo {
+    pub reason: wgpu::DeviceLostReason,
+    pub message: String,
+}
+
+#[derive(Clone, Default)]
+pub struct GpuDeviceStatus {
+    loss: Arc<Mutex<Option<DeviceLossInfo>>>,
+}
+
+impl GpuDeviceStatus {
+    pub fn device_loss(&self) -> Option<DeviceLossInfo> {
+        self.loss.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    fn record_loss(&self, reason: wgpu::DeviceLostReason, message: String) {
+        *self.loss.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(DeviceLossInfo { reason, message });
+    }
 }
 
 /// Adapter support and limits negotiated for one active GPU device.
@@ -131,6 +173,18 @@ pub struct GpuCapabilities {
 }
 
 impl GpuContext {
+    pub fn from_parts(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+    ) -> Self {
+        let status = GpuDeviceStatus::default();
+        let callback_status = status.clone();
+        device.set_device_lost_callback(move |reason, message| callback_status.record_loss(reason, message));
+        Self { instance, adapter, device, queue, status }
+    }
+
     pub fn headless() -> Result<Self, GpuError> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         Self::request(instance, None)
@@ -164,7 +218,7 @@ impl GpuContext {
         let descriptor = wgpu::DeviceDescriptor { required_features: features, ..Default::default() };
         let (device, queue) = pollster::block_on(adapter.request_device(&descriptor))
             .map_err(|error| GpuError::Device(error.to_string()))?;
-        Ok(Self { instance, adapter, device, queue })
+        Ok(Self::from_parts(instance, adapter, device, queue))
     }
 
     /// Convert a resolved timestamp pair using this queue's timestamp period.
