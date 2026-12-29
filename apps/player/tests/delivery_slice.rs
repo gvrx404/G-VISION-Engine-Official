@@ -45,6 +45,55 @@ fn checked_in_delivery_slice_completes_through_shared_runtime() {
 }
 
 #[test]
+fn checked_in_delivery_slice_saves_carrying_state_and_delivers_after_restore() {
+    let project_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Game-engine/Delivery-Slice");
+    let project = gv_project::open_document(&project_path).expect("sample project should open");
+    let route = DeliverySettings::read_file(&project_path.join("assets/delivery.json")).expect("route should load");
+    let water = gv_runtime::water_config::WaterProjectSettings::read_file(&project_path.join("assets/water.gvwater"))
+        .expect("river should load");
+    let mut objects = project.scene.objects.into_iter().filter(|object| object.mesh.is_none()).collect::<Vec<_>>();
+    let step = Duration::from_nanos(7_812_500);
+    let physics = box_world_for_scene(&objects, &vec![None; objects.len()]).expect("sample physics should build");
+    let mut session = PlaySession::new(&objects, physics, step, 8).expect("sample session should start");
+    session.start_delivery(route.clone()).expect("sample route should start");
+    session.configure_water(water.clone()).expect("river should configure");
+    assert!(session.interact_delivery(objects[0].position).expect("pickup should be accepted"));
+    assert!(session.report_fall_impact(5.0).is_some(), "impact should damage carried cargo");
+    assert_eq!(session.tick_fixed(&mut objects, step), TickResult::Complete);
+    let saved = session.save_delivery().expect("active route should save").expect("route save should exist");
+    let saved_integrity = session.cargo_balance().expect("carried cargo should exist").cargo_integrity();
+    assert!(saved_integrity < 100.0, "save should retain the impact damage");
+
+    let mut restored_objects = objects.clone();
+    let physics = box_world_for_scene(&restored_objects, &vec![None; restored_objects.len()])
+        .expect("restored sample physics should build");
+    let mut restored = PlaySession::new(&restored_objects, physics, step, 8).expect("restored session should start");
+    restored.configure_water(water).expect("river should configure after restore");
+    restored.load_delivery(route.clone(), &saved).expect("carrying save should load");
+    assert_eq!(restored.delivery_phase(), Some(DeliveryPhase::Carrying));
+    assert_eq!(restored.cargo_balance().expect("restored cargo should exist").cargo_integrity(), saved_integrity);
+
+    let mut delivered = false;
+    for _ in 0..route.time_limit_ticks {
+        restored.set_character_input(Vec3::X, true, false, false);
+        assert_eq!(restored.tick_fixed(&mut restored_objects, step), TickResult::Complete);
+        if restored_objects[0].position.distance(Vec3::from_array(route.delivery_position)) <= route.delivery_radius_m {
+            delivered = restored
+                .interact_delivery(restored_objects[0].position)
+                .expect("restored delivery interaction should succeed");
+            if delivered {
+                break;
+            }
+        }
+    }
+
+    assert!(delivered, "restored carrier did not reach delivery: {:?}", restored_objects[0].position);
+    let result = restored.delivery_result().expect("restored delivery should report score");
+    assert!(result.score > 0);
+    assert!(result.cargo_integrity_percent < 100, "cargo damage should survive save and delivery");
+}
+
+#[test]
 fn river_depth_current_and_rain_change_the_delivery_route_motion() {
     let project_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Game-engine/Delivery-Slice");
     let project = gv_project::open_document(&project_path).expect("sample project should open");
