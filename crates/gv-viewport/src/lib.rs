@@ -1996,6 +1996,12 @@ mod tests {
         viewport.set_renderer_gpu_payload_budget(Some(exact_payload)).unwrap();
         assert_eq!(viewport.viewport_stats().renderer_gpu_payload_budget_remaining_bytes, Some(0));
         assert!(viewport.set_renderer_gpu_payload_budget(Some(exact_payload - 1)).is_err());
+        let mesh_bytes_before_rejected_upload = viewport.viewport_stats().mesh_buffer_bytes;
+        assert!(viewport.upload_mesh(&vertices, &[u32::MAX, 0, 0], &[]).is_err());
+        let after_rejected_upload = viewport.viewport_stats();
+        assert_eq!(after_rejected_upload.mesh_buffer_bytes, mesh_bytes_before_rejected_upload);
+        assert_eq!(after_rejected_upload.skin_gpu_payload_bytes, skin_bytes);
+        assert_eq!(after_rejected_upload.renderer_gpu_payload_budget_remaining_bytes, Some(0));
         let eye = Vec3::new(2., 2., 4.);
         let view = Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y);
         let texture = viewport
