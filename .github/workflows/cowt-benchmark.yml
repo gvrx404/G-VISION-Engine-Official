@@ -53,6 +53,8 @@ jobs:
       - name: Profile native delivery route at 1080p
         shell: pwsh
         run: ./tools/bench/measure_delivery_route.ps1
+      - name: Compare delivery route against RTX 3050 baseline
+        run: python tools/benchmarks/delivery_route_gate.py --reports target/delivery-route-profile --baseline benchmarks/baselines/delivery-route-rtx3050.json --output target/delivery-route-profile-comparison.json --max-ratio 1.5
       - name: Compare directional cascade captures
         run: python tools/benchmarks/cascade_visual.py --baseline benchmarks/reference/cascades --output target/cascade-visual-report.json
       - name: Compare lighting and fixed-camera temporal captures
@@ -69,4 +71,6 @@ jobs:
         if: always()
         with:
           name: delivery-route-profile
-          path: target/delivery-route-profile/
+          path: |
+            target/delivery-route-profile/
+            target/delivery-route-profile-comparison.json
