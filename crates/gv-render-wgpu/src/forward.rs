@@ -2679,7 +2679,12 @@ impl ForwardRenderer {
     /// current-position, previous-position, and index buffers.
     pub fn mesh_buffer_bytes(&self) -> u64 {
         self.mesh_buffers.as_ref().map_or(0, |batch| {
-            batch.vertices.size().saturating_add(batch.previous_positions.size()).saturating_add(batch.indices.size())
+            batch
+                .vertices
+                .size()
+                .saturating_add(batch.previous_positions.size())
+                .saturating_add(batch.indices.size())
+                .saturating_add(batch.skin_target.as_ref().map_or(0, crate::skinning::SkinMeshTarget::gpu_memory_bytes))
         })
     }
 

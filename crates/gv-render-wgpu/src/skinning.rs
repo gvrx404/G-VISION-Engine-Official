@@ -279,6 +279,10 @@ pub(crate) struct SkinMeshTarget {
 }
 
 impl SkinMeshTarget {
+    pub(crate) fn gpu_memory_bytes(&self) -> u64 {
+        self._offset.size()
+    }
+
     pub(crate) fn new(
         gpu: &GpuContext,
         skin: &GpuSkinning,
@@ -419,6 +423,7 @@ mod tests {
             mapped_at_creation: false,
         });
         let target = SkinMeshTarget::new(&gpu, &skin, &mesh, &previous, 1, 0).unwrap();
+        assert_eq!(target.gpu_memory_bytes(), std::mem::size_of::<u32>() as u64);
         let stride = std::mem::size_of::<crate::MeshVertex>() as u64;
         let read = gpu.device.create_buffer(&BufferDescriptor {
             label: None,
