@@ -237,6 +237,17 @@ allocation or device failure; the larger run also completed effect toggling and
 budget-rejection rollback. These are single-run 256 x 256 smoke samples, not a
 1080p frame-time baseline or a substitute for the recorded route gate.
 
+The bounded-cache configuration was repeated twice on the same adapter with an
+8-region route, two water surfaces, 16 mesh variants, 512-byte decoded-mesh and
+GPU-texture cache caps, a 512-byte decode staging cap, a 500-byte mesh-upload
+cap, and zero instance-scratch retention. Both runs completed 160 frames with
+159 collision hits, 158 uploads and cache evictions, zero retained mesh-cache
+bytes, and zero retained instance scratch. Staging peaked at 776 bytes and one
+sync's upload payload at 616 bytes because each individual mesh is indivisible
+and may exceed its configured limit. P95 wall times were 0.983 and 0.934 ms;
+p95 render work was 0.499 and 0.473 ms. These are 256 x 256 bounded-resource
+smoke runs, not a production memory or 1080p performance gate.
+
 Studio's resolution menu now previews this screen-target estimate for each preset
 and marks choices above the configured screen-target cap before they are selected.
 A 512-byte cache budget evicted the 776-byte mesh after upload, leaving zero
