@@ -381,7 +381,7 @@
           "id": "performance",
           "name": "Meet recorded CPU, GPU and memory targets on an agreed hardware matrix",
           "status": "partial",
-          "verification": "Four local 1080p native delivery-route runs on an RTX 3050 each completed in 247 render samples and measured fixed-tick, CPU submission, GPU pass and process memory ranges. The dedicated GPU benchmark workflow runs the route profile, uploads raw timing and memory artifacts, and gates p95/max timing plus process/renderer memory against this four-run RTX 3050 baseline at 1.5×. Pass timing is not full interactive frame time and driver memory is not included; full-frame timing and the agreed hardware matrix remain outstanding. Four local release runs of the 128-object PlaySession box and traversal CPU workloads are recorded separately; this microbenchmark excludes rendering and presentation. The hosted Windows CPU workflow is configured to archive the PlaySession benchmark output; a hosted run has not yet been observed.",
+          "verification": "Four local 1080p native delivery-route runs on an RTX 3050 each completed in 247 render samples and measured fixed-tick, CPU submission, GPU pass and process memory ranges. The dedicated GPU benchmark workflow runs the route profile, uploads raw timing and memory artifacts, and gates p95/max timing plus process/renderer memory against this four-run RTX 3050 baseline at 1.5×. Pass timing is not full interactive frame time and driver memory is not included; full-frame timing and the agreed hardware matrix remain outstanding. Four local release runs of the 128-object PlaySession box and traversal CPU workloads are recorded separately; this microbenchmark excludes rendering and presentation. The hosted Windows 2022 CPU job completed successfully at workflow run 279 and its PlaySession output was archived; this is one hosted CPU sample with no full-frame timing.",
           "paths": [
             "apps/editor/examples/delivery_route_profile.rs",
             "tools/bench/measure_delivery_route.ps1",
@@ -390,6 +390,7 @@
             "benchmarks/baselines/delivery-route-rtx3050.json",
             ".github/workflows/cowt-benchmark.yml",
             "docs/performance/play-session-cpu-2026-12-29.md",
+            "docs/performance/play-session-cpu-github-windows-2022-2026-12-29.md",
             "docs/performance/delivery-route-2026-12-29.md",
             "README.md"
           ]
