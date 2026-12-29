@@ -43,11 +43,18 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force target | Out-Null
           $log = 'target/play-session-cpu.txt'
-          cargo bench --locked -p gv-runtime --bench play_session *> $log
+          @(
+            'Runner image: windows-2022'
+            (Get-CimInstance Win32_Processor | Select-Object -First 1 Name, NumberOfCores, NumberOfLogicalProcessors | Format-List | Out-String).Trim()
+            (Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture | Format-List | Out-String).Trim()
+          ) | Set-Content $log
+          $benchLog = 'target/play-session-cpu-bench.txt'
+          cargo bench --locked -p gv-runtime --bench play_session *> $benchLog
           $benchExit = $LASTEXITCODE
-          Get-Content $log | Select-String '^PlaySession'
+          Get-Content $benchLog | Add-Content $log
+          Get-Content $benchLog | Select-String '^PlaySession'
           if ($benchExit -ne 0) {
-            Get-Content $log -Tail 80
+            Get-Content $benchLog -Tail 80
             exit $benchExit
           }
       - uses: actions/upload-artifact@v7
