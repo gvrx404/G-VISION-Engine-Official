@@ -298,7 +298,13 @@
         {
           "id": "validate",
           "name": "Report broken scene, script and asset references together before packaging",
-          "status": "planned"
+          "status": "partial",
+          "verification": "Package creation and --verify-package both run gv-viewport::prepare_project_scene followed by the shared Player::start_play setup. This rejects projects whose scene/assets or runtime script, physics and delivery setup cannot initialize. Collecting every broken reference into one combined diagnostic remains unimplemented.",
+          "paths": [
+            "apps/player/src/package.rs",
+            "apps/player/src/main.rs",
+            "docs/ENGINE_INTEGRATION.md"
+          ]
         },
         {
           "id": "cook",
