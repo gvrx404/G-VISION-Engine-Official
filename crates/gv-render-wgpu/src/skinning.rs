@@ -84,6 +84,17 @@ pub struct GpuSkinning {
 }
 
 impl GpuSkinning {
+    /// Exact logical buffer payload for the requested vertex and joint counts.
+    pub fn estimated_gpu_memory_bytes(vertex_count: usize, joint_count: usize) -> Option<u64> {
+        let source = vertex_count.checked_mul(std::mem::size_of::<SkinVertex>())?;
+        let palette = joint_count.checked_mul(std::mem::size_of::<Joint>())?;
+        let joint_map = joint_count.checked_mul(std::mem::size_of::<u32>())?;
+        let output = vertex_count.checked_mul(std::mem::size_of::<SkinnedVertex>())?;
+        [source, palette, joint_map, output]
+            .into_iter()
+            .try_fold(0u64, |total, bytes| total.checked_add(u64::try_from(bytes).ok()?))
+    }
+
     /// Upload immutable source vertices and the initial pose palette.
     pub fn new(gpu: &GpuContext, vertices: &[SkinVertex], matrices: &[Mat4]) -> Result<Self, GpuError> {
         let limits = gpu.device.limits();

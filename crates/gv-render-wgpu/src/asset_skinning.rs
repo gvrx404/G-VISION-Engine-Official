@@ -284,6 +284,15 @@ struct SkinScratch {
 }
 
 impl ImportedSkinning {
+    /// Estimate the exact persistent GPU buffer payload before importing a skin.
+    pub fn estimated_gpu_memory_bytes(geometry: &ImportedSkinnedGeometry) -> Result<u64, GpuError> {
+        GpuSkinning::estimated_gpu_memory_bytes(
+            geometry.mesh.vertices.len(),
+            geometry.skin.skeleton.skeleton.joints().len(),
+        )
+        .ok_or(GpuError::Frame("skin GPU payload size overflow"))
+    }
+
     /// Persistent GPU buffer payload owned by this imported skin.
     pub fn gpu_memory_bytes(&self) -> u64 {
         self.gpu.gpu_memory_bytes()

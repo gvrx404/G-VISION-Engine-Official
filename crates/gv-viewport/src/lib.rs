@@ -719,6 +719,7 @@ pub struct GpuViewport {
     project_water_seconds: Option<f64>,
     mesh_textures: HashMap<usize, (Weak<MaterialTexture>, MeshTexture)>,
     mesh_texture_bytes: usize,
+    skin_gpu_payload_bytes: u64,
     last_frame: Instant,
     last_submit_time: Option<Duration>,
 }
@@ -881,7 +882,12 @@ impl GpuViewport {
         geometry: gv_assets::gltf_skeleton::ImportedSkinnedGeometry,
     ) -> Result<gv_render_wgpu::asset_skinning::ImportedSkinning, String> {
         let skin = self.prepare_skin(geometry)?;
-        self.upload_mesh(&skin.render_vertices(), &skin.mesh.indices, &skin.mesh.sections)?;
+        let previous_skin_bytes = self.skin_gpu_payload_bytes;
+        self.set_skin_gpu_payload_bytes(skin.gpu_memory_bytes())?;
+        if let Err(error) = self.upload_mesh(&skin.render_vertices(), &skin.mesh.indices, &skin.mesh.sections) {
+            let _ = self.set_skin_gpu_payload_bytes(previous_skin_bytes);
+            return Err(error);
+        }
         self.skin_first_vertex = 0;
         Ok(skin)
     }
@@ -891,8 +897,22 @@ impl GpuViewport {
         &self,
         geometry: gv_assets::gltf_skeleton::ImportedSkinnedGeometry,
     ) -> Result<gv_render_wgpu::asset_skinning::ImportedSkinning, String> {
+        let estimated = gv_render_wgpu::asset_skinning::ImportedSkinning::estimated_gpu_memory_bytes(&geometry)
+            .map_err(|error| error.to_string())?;
+        let external = u64::try_from(self.mesh_texture_bytes).unwrap_or(u64::MAX).saturating_add(estimated);
+        self.renderer.check_external_gpu_payload_bytes(external).map_err(|error| error.to_string())?;
         gv_render_wgpu::asset_skinning::ImportedSkinning::new(&self.renderer.gpu, geometry)
             .map_err(|error| error.to_string())
+    }
+
+    fn set_skin_gpu_payload_bytes(&mut self, bytes: u64) -> Result<(), String> {
+        let external = u64::try_from(self.mesh_texture_bytes)
+            .map_err(|_| "Viewport texture payload size overflow")?
+            .checked_add(bytes)
+            .ok_or("Viewport external GPU payload size overflow")?;
+        self.renderer.set_external_gpu_payload_bytes(external).map_err(|error| error.to_string())?;
+        self.skin_gpu_payload_bytes = bytes;
+        Ok(())
     }
 
     /// Append a project skin after the static scene batch and retain its clips.
@@ -906,7 +926,12 @@ impl GpuViewport {
         terrain_surfaces: Vec<(gv_terrain::TerrainRegion, SceneTransform)>,
     ) -> Result<SceneSkin, String> {
         let skin = self.prepare_skin(animated.geometry)?;
-        self.upload_mesh_with_skin(vertices, indices, sections, &skin)?;
+        let previous_skin_bytes = self.skin_gpu_payload_bytes;
+        self.set_skin_gpu_payload_bytes(skin.gpu_memory_bytes())?;
+        if let Err(error) = self.upload_mesh_with_skin(vertices, indices, sections, &skin) {
+            let _ = self.set_skin_gpu_payload_bytes(previous_skin_bytes);
+            return Err(error);
+        }
         let skeleton = skin.skeleton();
         let legs = named_leg_chains(skeleton);
         let grounding = if legs.is_empty() {
@@ -1156,6 +1181,7 @@ impl GpuViewport {
             project_water_seconds: None,
             mesh_textures: HashMap::new(),
             mesh_texture_bytes: 0,
+            skin_gpu_payload_bytes: 0,
             last_frame: Instant::now() - Duration::from_secs(1),
             last_submit_time: None,
         })
@@ -1949,6 +1975,12 @@ mod tests {
                 SceneTransform { position: Vec3::ZERO, rotation: glam::Quat::IDENTITY, scale: Vec3::ONE },
             )
             .unwrap();
+        let skin_bytes = scene_skin.skin().gpu_memory_bytes();
+        let renderer_bytes = viewport.viewport_stats().renderer_gpu_memory_bytes.unwrap();
+        let exact_payload = renderer_bytes + skin_bytes + viewport.viewport_stats().mesh_texture_bytes as u64;
+        viewport.set_renderer_gpu_payload_budget(Some(exact_payload)).unwrap();
+        assert_eq!(viewport.viewport_stats().renderer_gpu_payload_budget_remaining_bytes, Some(0));
+        assert!(viewport.set_renderer_gpu_payload_budget(Some(exact_payload - 1)).is_err());
         let eye = Vec3::new(2., 2., 4.);
         let view = Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y);
         let texture = viewport
