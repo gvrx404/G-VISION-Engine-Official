@@ -386,6 +386,28 @@ mod tests {
     }
 
     #[test]
+    fn repeated_packaging_has_a_deterministic_file_inventory() {
+        let base = std::env::temp_dir().join(format!("gv-player-package-repeat-{}", uuid::Uuid::new_v4()));
+        let project_root = base.join("source-project");
+        let first = base.join("first-package");
+        let second = base.join("second-package");
+        std::fs::create_dir_all(&base).unwrap();
+        gv_project::create(&project_root, "GVSC1\n0 0 0 1 1 1\n").unwrap();
+        std::fs::write(project_root.join("assets/meshes/stable.asset"), "same source bytes").unwrap();
+        let executable = std::env::current_exe().unwrap();
+
+        package_project(&project_root, &first, &executable).unwrap();
+        package_project(&project_root, &second, &executable).unwrap();
+
+        assert_eq!(
+            std::fs::read(first.join(PACKAGE_MANIFEST)).unwrap(),
+            std::fs::read(second.join(PACKAGE_MANIFEST)).unwrap()
+        );
+        assert_eq!(verify_package(&first).unwrap(), verify_package(&second).unwrap());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn package_verification_detects_tampering_and_unlisted_files() {
         let base = std::env::temp_dir().join(format!("gv-player-package-verify-{}", uuid::Uuid::new_v4()));
         let project_root = base.join("project-source");
