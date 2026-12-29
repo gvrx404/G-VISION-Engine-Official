@@ -155,10 +155,17 @@ fn instanced_model_sections(
                 },
             )?;
         }
-        if let (Some(normal), Some(orm)) = (&section.normal_map, &section.metallic_roughness) {
-            if normal.size == orm.size {
-                foliage.set_pbr_maps(gpu, normal.size[0], normal.size[1], &normal.rgba, &orm.rgba)?;
-            }
+        if let Some(normal) = &section.normal_map {
+            let default_orm;
+            let orm = match &section.metallic_roughness {
+                Some(orm) if normal.size == orm.size => orm.rgba.as_slice(),
+                _ => {
+                    let pixel_count = normal.size[0] as usize * normal.size[1] as usize;
+                    default_orm = [255, 230, 0, 255].repeat(pixel_count);
+                    default_orm.as_slice()
+                }
+            };
+            foliage.set_pbr_maps(gpu, normal.size[0], normal.size[1], &normal.rgba, orm)?;
         }
         foliage.set_wind(&gpu.queue, wind)?;
         sections.push(foliage);
@@ -190,40 +197,6 @@ fn voxel_terrain(camera: DVec3) -> Result<VoxelBatch, Box<dyn std::error::Error>
         VoxelMaterial { color: [1.0; 3], metallic: 0.0, roughness: 0.85, uv_meters: 4.0 },
     )
     .ok_or_else(|| "voxel terrain batch conversion failed".into())
-}
-
-fn coastal_rock_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
-    let mut vertices = Vec::new();
-    let mut indices = Vec::new();
-    let sides = 9;
-    let mut triangle = |points: [[f32; 3]; 3], tint: f32| {
-        let a = Vec3::from_array(points[0]);
-        let b = Vec3::from_array(points[1]);
-        let c = Vec3::from_array(points[2]);
-        let normal = (b - a).cross(c - a).normalize_or_zero().to_array();
-        let color = [0.42 * tint, 0.39 * tint, 0.33 * tint, 1.0];
-        for position in points {
-            indices.push(vertices.len() as u32);
-            vertices.push(InstanceVertex { position, normal, color, uv: [position[0], position[2]] });
-        }
-    };
-    let mut rings = [[[0.0; 3]; 9]; 3];
-    for (ring, (height, radius)) in [(0.0, 0.68), (0.34, 1.0), (0.82, 0.56)].into_iter().enumerate() {
-        for (side, point) in rings[ring].iter_mut().enumerate() {
-            let angle = std::f32::consts::TAU * side as f32 / sides as f32;
-            let jitter = 0.82 + ((side * 37 % 11) as f32 / 30.0);
-            *point = [angle.cos() * radius * jitter, height, angle.sin() * radius * jitter];
-        }
-    }
-    for side in 0..sides {
-        let next = (side + 1) % sides;
-        let tint = 0.82 + (side % 4) as f32 * 0.07;
-        triangle([rings[0][side], rings[1][side], rings[0][next]], tint);
-        triangle([rings[0][next], rings[1][side], rings[1][next]], tint);
-        triangle([rings[1][side], rings[2][side], rings[1][next]], tint + 0.04);
-        triangle([rings[1][next], rings[2][side], rings[2][next]], tint + 0.04);
-    }
-    (vertices, indices)
 }
 
 fn landscape_height(x: f32, z: f32) -> f32 {
@@ -458,16 +431,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             rotation: glam::Quat::from_rotation_y(angle * 1.7).to_array(),
         });
     }
-    let (rock_vertices, rock_indices) = coastal_rock_mesh();
-    let mut rocks = InstancedMesh::new(
+    let rock_path = asset_root.join("rocks/boulder_01/boulder_01_lod0.gltf");
+    let rock_source = gv_assets::gltf_file::read_gltf_file(&rock_path)
+        .map_err(|error| format!("{}: {error}; fetch boulder_01 and optimize it", rock_path.display()))?;
+    let rock_mesh =
+        gv_assets::gltf_mesh::import_gltf(&rock_source).map_err(|error| format!("{}: {error}", rock_path.display()))?;
+    let rock_triangles_each = rock_mesh.indices.len() / 3;
+    let rocks = instanced_model_sections(
         &renderer.gpu,
-        &rock_vertices,
-        &rock_indices,
-        rock_instances.len().max(1) as u32,
-        TextureFormat::Rgba16Float,
-        TextureFormat::Depth32Float,
+        &rock_mesh,
+        &rock_instances,
+        FoliageWind { direction_xz: [0.0, 1.0], strength: 0.0, time_seconds: 0.0 },
     )?;
-    rocks.upload(&renderer.gpu.queue, &rock_instances)?;
     let mut grass_instances = Vec::new();
     let mut grass_random = 0xd13a_24ef_u32;
     for _ in 0..15000 {
@@ -636,7 +611,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         position: eye,
     };
     let mut frame = renderer.frame(&view);
-    let mut foliage: Vec<&InstancedMesh> = vec![&rocks];
+    let mut foliage: Vec<&InstancedMesh> = rocks.iter().collect();
     foliage.extend(grass_forest.iter());
     foliage.extend(pine_forest.iter());
     frame.set_foliage(foliage)?;
@@ -683,6 +658,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     png.write_header()?.write_image_data(&pixels)?;
     drop(pixels);
     readback.unmap();
-    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_fir_instances\":{},\"polyhaven_fir_triangles_each\":{fir_triangles_each},\"coastal_rocks\":{},\"rock_triangles_each\":{},\"polyhaven_grass_instances\":{},\"polyhaven_grass_triangles_each\":{grass_triangles_each},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"fog_density\":0.00000025,\"asset\":\"Poly Haven fir_sapling_medium, grass_medium_01 and island_tree_01; coast sand + HDR sky; procedural rock proxies\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), beach_end as usize / 3, reference_island.indices.len() / 3, voxel.chunks.len(), instances.len(), rock_instances.len(), rock_indices.len() / 3, grass_instances.len(), output_path.display());
+    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_fir_instances\":{},\"polyhaven_fir_triangles_each\":{fir_triangles_each},\"polyhaven_rocks\":{},\"polyhaven_rock_triangles_each\":{rock_triangles_each},\"polyhaven_grass_instances\":{},\"polyhaven_grass_triangles_each\":{grass_triangles_each},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"fog_density\":0.00000025,\"asset\":\"Poly Haven fir_sapling_medium, grass_medium_01, boulder_01 and island_tree_01; coast sand + HDR sky\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), beach_end as usize / 3, reference_island.indices.len() / 3, voxel.chunks.len(), instances.len(), rock_instances.len(), grass_instances.len(), output_path.display());
     Ok(())
 }
