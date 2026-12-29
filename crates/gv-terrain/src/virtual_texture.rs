@@ -75,6 +75,15 @@ pub struct PageCache {
 }
 
 impl PageCache {
+    /// Retained payload capacity for resident, pending, and feedback collections.
+    /// Hash-table control bytes and allocator metadata are excluded.
+    pub fn retained_cpu_bytes(&self) -> usize {
+        let bytes = |capacity: usize, stride: usize| capacity.saturating_mul(stride);
+        bytes(self.resident.capacity(), std::mem::size_of::<(Page, (u32, u64))>())
+            .saturating_add(bytes(self.pending.capacity(), std::mem::size_of::<Page>()))
+            .saturating_add(bytes(self.feedback.capacity(), std::mem::size_of::<(Page, u32)>()))
+    }
+
     /// Snapshot of physical residency and outstanding requests for streaming diagnostics.
     pub fn stats(&self) -> PageCacheStats {
         PageCacheStats {
@@ -341,6 +350,18 @@ mod tests {
         cache.begin_frame();
         assert_eq!(cache.stats(), PageCacheStats { capacity: 2, resident: 2, pending: 0, requested: 0 });
     }
+
+    #[test]
+    fn retained_cpu_bytes_follow_page_cache_capacity() {
+        let mut cache = PageCache::new(3, 2).unwrap();
+        let initial = cache.retained_cpu_bytes();
+        assert!(initial >= std::mem::size_of::<(Page, (u32, u64))>());
+        for x in 0..4 {
+            assert!(cache.feedback(Page { mip: 0, x, y: 0 }, 1));
+        }
+        assert!(cache.retained_cpu_bytes() > initial);
+    }
+
     #[test]
     fn zero_feedback_does_not_request_or_keep_pages_alive() {
         let mut cache = PageCache::new(2, 2).unwrap();

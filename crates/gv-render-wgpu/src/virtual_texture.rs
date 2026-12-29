@@ -47,7 +47,10 @@ impl VirtualTexture {
 
     /// Retained CPU mirror used to update the dense GPU page table.
     pub(crate) fn cpu_memory_bytes(&self) -> usize {
-        self.entries.capacity().saturating_mul(std::mem::size_of::<[u32; 4]>())
+        self.entries
+            .capacity()
+            .saturating_mul(std::mem::size_of::<[u32; 4]>())
+            .saturating_add(self.cache.retained_cpu_bytes())
     }
     pub(crate) fn page_cache(&self) -> &PageCache {
         &self.cache
