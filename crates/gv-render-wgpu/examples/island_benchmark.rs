@@ -300,7 +300,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|error| format!("{}: {error}", sky_path.display()))?
         .into_rgba32f();
     let (sky_width, sky_height) = sky.dimensions();
-    let sky_pixels: Vec<[f32; 4]> = sky
+    let mut sky_pixels: Vec<[f32; 4]> = sky
         .pixels()
         .map(|pixel| {
             [pixel.0[0].clamp(0.0, 65_504.0), pixel.0[1].clamp(0.0, 65_504.0), pixel.0[2].clamp(0.0, 65_504.0), 1.0]
@@ -310,6 +310,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("Adapter: {}", gpu.adapter_name());
     let width = 1280;
     let height = 720;
+    let sky_rotation = sky_width as usize / 4;
+    for row in sky_pixels.chunks_exact_mut(sky_width as usize) {
+        row.rotate_left(sky_rotation);
+    }
     let output = gpu.device.create_texture(&TextureDescriptor {
         label: Some("G-VISION island benchmark color"),
         size: Extent3d { width, height, depth_or_array_layers: 1 },
@@ -637,7 +641,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     renderer.upload_mesh_draws(&vertices, &indices, draws)?;
 
     let eye = Vec3::new(-550.0, 190.0, 300.0);
-    let target = Vec3::new(200.0, 20.0, -80.0);
+    let target = Vec3::new(200.0, 100.0, -80.0);
     let camera = Camera {
         view: Mat4::look_at_rh(eye, target, Vec3::Y),
         projection: Mat4::perspective_rh(0.85, width as f32 / height as f32, 1.0, 60_000.0),
