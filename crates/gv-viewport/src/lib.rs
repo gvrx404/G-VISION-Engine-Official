@@ -256,6 +256,7 @@ fn grounded_contact_settings() -> Result<(gv_animation::foot_plant::ContactSetti
 pub fn prepare_project_scene(root: &std::path::Path, document: &SceneDocument) -> Result<SceneRenderData, String> {
     let transforms = scene_world_transforms(&document.objects)
         .ok_or_else(|| "Scene hierarchy or transforms are invalid".to_owned())?;
+    let mesh_paths = validate_project_mesh_references(root, &document.objects)?;
     let mut result = SceneRenderData::default();
     result.boxes.try_reserve(document.objects.len()).map_err(|error| error.to_string())?;
     result.mesh_local_half_extents.try_reserve(document.objects.len()).map_err(|error| error.to_string())?;
@@ -280,10 +281,8 @@ pub fn prepare_project_scene(root: &std::path::Path, document: &SceneDocument) -
             return Err(format!("{}: invalid project mesh reference {name:?}", object.name));
         }
         if name.ends_with(".glb") || name.ends_with(".gltf") {
-            let relative = std::path::Path::new("assets/meshes").join(name);
-            let path = gv_project::resolve_asset(root, &relative)
-                .map_err(|error| format!("{name}: could not resolve project mesh: {error}"))?;
-            let primitives = gv_assets::gltf_animation::list_skinned_primitives_file(&path)
+            let path = mesh_paths.get(name).ok_or_else(|| format!("Validated project mesh path is missing: {name}"))?;
+            let primitives = gv_assets::gltf_animation::list_skinned_primitives_file(path)
                 .map_err(|error| format!("{name}: could not inspect project skin: {error}"))?;
             if !primitives.is_empty() {
                 if !result.skinned_primitives.is_empty() {
@@ -291,7 +290,7 @@ pub fn prepare_project_scene(root: &std::path::Path, document: &SceneDocument) -
                 }
                 let primitive = primitives.first().ok_or_else(|| format!("{name}: skinned primitive is missing"))?;
                 let animated = gv_assets::gltf_animation::import_animated_primitive_file(
-                    &path,
+                    path,
                     primitive.mesh_index,
                     primitive.primitive_index,
                     primitive.skin_index,
@@ -305,10 +304,9 @@ pub fn prepare_project_scene(root: &std::path::Path, document: &SceneDocument) -
         }
         if let Some(mesh) = mesh_cache.get(name) {
             if name.ends_with(".gvc") {
-                let relative = std::path::Path::new("assets/meshes").join(name);
-                let path = gv_project::resolve_asset(root, &relative)
-                    .map_err(|error| format!("{name}: could not resolve project mesh: {error}"))?;
-                let bytes = gv_assets::gltf_file::read_mesh_source(&path)
+                let path =
+                    mesh_paths.get(name).ok_or_else(|| format!("Validated project mesh path is missing: {name}"))?;
+                let bytes = gv_assets::gltf_file::read_mesh_source(path)
                     .map_err(|error| format!("{name}: could not read project terrain cell: {error}"))?;
                 let (region, _) = gv_terrain::cell::decode(&bytes).ok_or_else(|| {
                     format!("{name}: project terrain cell is invalid or contains no visible geometry")
@@ -318,11 +316,9 @@ pub fn prepare_project_scene(root: &std::path::Path, document: &SceneDocument) -
             result.mesh_local_half_extents.push(Some(mesh_local_half_extents(mesh)));
             append_project_mesh(&mut result, mesh, object, transform, name)?;
         } else {
-            let relative = std::path::Path::new("assets/meshes").join(name);
-            let path = gv_project::resolve_asset(root, &relative)
-                .map_err(|error| format!("{name}: could not resolve project mesh: {error}"))?;
+            let path = mesh_paths.get(name).ok_or_else(|| format!("Validated project mesh path is missing: {name}"))?;
             let terrain_region = if name.ends_with(".gvc") {
-                let bytes = gv_assets::gltf_file::read_mesh_source(&path)
+                let bytes = gv_assets::gltf_file::read_mesh_source(path)
                     .map_err(|error| format!("{name}: could not read project terrain cell: {error}"))?;
                 let (region, blocks) = gv_terrain::cell::decode(&bytes).ok_or_else(|| {
                     format!("{name}: project terrain cell is invalid or contains no visible geometry")
@@ -337,7 +333,7 @@ pub fn prepare_project_scene(root: &std::path::Path, document: &SceneDocument) -
             };
             let mesh = match terrain_region {
                 Some(mesh) => mesh,
-                None => gv_assets::mesh_loader::load_mesh_file(&path)
+                None => gv_assets::mesh_loader::load_mesh_file(path)
                     .map_err(|error| format!("{name}: could not decode project mesh: {error}"))?,
             };
             result.mesh_local_half_extents.push(Some(mesh_local_half_extents(&mesh)));
@@ -352,6 +348,40 @@ pub fn prepare_project_scene(root: &std::path::Path, document: &SceneDocument) -
         }
     }
     Ok(result)
+}
+
+fn validate_project_mesh_references(
+    root: &std::path::Path,
+    objects: &[SceneObject],
+) -> Result<HashMap<String, std::path::PathBuf>, String> {
+    let mut paths = HashMap::new();
+    paths.try_reserve(objects.len()).map_err(|error| format!("Could not allocate project mesh path map: {error}"))?;
+    let mut errors = Vec::new();
+    errors
+        .try_reserve(objects.len())
+        .map_err(|error| format!("Could not allocate project mesh diagnostics: {error}"))?;
+    for object in objects {
+        let Some(name) = object.mesh.as_deref() else { continue };
+        if paths.contains_key(name) {
+            continue;
+        }
+        if !gv_core::scene::valid_mesh_name(name) {
+            errors.push(format!("{}: invalid project mesh reference {name:?}", object.name));
+            continue;
+        }
+        let relative = std::path::Path::new("assets/meshes").join(name);
+        match gv_project::resolve_asset(root, &relative) {
+            Ok(path) => {
+                paths.insert(name.to_owned(), path);
+            }
+            Err(error) => errors.push(format!("{}: {name}: could not resolve project mesh: {error}", object.name)),
+        }
+    }
+    if errors.is_empty() {
+        Ok(paths)
+    } else {
+        Err(format!("Project mesh reference validation failed:\n{}", errors.join("\n")))
+    }
 }
 
 fn mesh_local_half_extents(mesh: &gv_assets::mesh::Mesh) -> Vec3 {
@@ -1601,6 +1631,29 @@ mod tests {
             spot: Default::default(),
         };
         assert_eq!(document_box_instances(&document).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn project_scene_preparation_reports_all_invalid_mesh_references() {
+        let root = std::env::temp_dir().join(format!("gv-viewport-missing-meshes-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("assets/meshes")).unwrap();
+        let objects = vec![
+            scene_object(61, None, Some("missing-a.obj")),
+            scene_object(62, None, Some("missing-b.gltf")),
+            scene_object(63, None, Some("../outside.obj")),
+        ];
+        let document =
+            SceneDocument { objects, sun: Default::default(), point: Default::default(), spot: Default::default() };
+
+        let error = prepare_project_scene(&root, &document).err().unwrap();
+
+        assert!(error.contains("object-61"));
+        assert!(error.contains("missing-a.obj"));
+        assert!(error.contains("object-62"));
+        assert!(error.contains("missing-b.gltf"));
+        assert!(error.contains("object-63"));
+        assert!(error.contains("../outside.obj"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
