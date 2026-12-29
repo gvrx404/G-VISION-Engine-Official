@@ -520,15 +520,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     grass.set_wind(&renderer.gpu.queue, FoliageWind { direction_xz: [0.6, 0.8], strength: 0.18, time_seconds: 1.2 })?;
     let (broadleaf_vertices, broadleaf_indices) = broadleaf_mesh();
     let broadleaf_triangles = broadleaf_indices.len() / 3;
-    let broadleaf_x = 150.0;
-    let broadleaf_z = 125.0;
+    let broadleaf_x = 187.5;
+    let broadleaf_z = 150.0;
     let broadleaf_instances = [MeshInstance {
         position: [
             broadleaf_x,
             landscape_height(broadleaf_x / WORLD_SCALE, broadleaf_z / WORLD_SCALE) * WORLD_SCALE,
             broadleaf_z,
         ],
-        scale: 2.0,
+        scale: 2.5,
         rotation: glam::Quat::from_rotation_y(-0.35).to_array(),
     }];
     let mut broadleaf = InstancedMesh::new(
