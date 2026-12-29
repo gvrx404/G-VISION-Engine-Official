@@ -45,12 +45,20 @@ python tools/assets/fetch_polyhaven.py --asset kloofendal_48d_partly_cloudy_pure
 cargo run --locked --release -p gv-render-wgpu --features visual-jolt --example island_benchmark
 ```
 
-The first local capture ran on an NVIDIA GeForce RTX 3050 at 1280 × 720 and
-contains 6,561 terrain vertices and 12,800 terrain triangles. It proves the
-asset decode, PBR map upload and HDR sky path execute in G-VISION. The current
-80 m prototype still has a simple island silhouette and no vegetation; it is
-not visually comparable to the reference image. The generated PNG and raw
-Poly Haven files stay under ignored `target/` and `assets/source/` directories.
+The local capture runs on an NVIDIA GeForce RTX 3050 at 1280 × 720 and contains
+6,561 reference terrain vertices and 12,800 reference terrain triangles. A
+separate voxel LOD probe uses the existing `gv-voxel` selector, stitched
+isosurface extraction and `VoxelBatch`; for this 80 m test shape it emits
+5,224 triangles across four chunks (about 59% fewer triangles). The probe is
+diagnostic only: its coarse output is not used in the captured frame, and this
+count does not establish equal visual detail or a frame-time improvement.
+Keep the heightfield path for this prototype unless a measured camera route
+shows the voxel representation is a better fit. The renderer also instantiates
+six trees from the 1K pine sapling source, which has 398,144 triangles per
+instance; this is enough to exercise the foliage path, not a production tree
+LOD. The simple island silhouette and sparse foliage are not visually
+comparable to the reference image. The generated PNG and raw Poly Haven files
+stay under ignored `target/` and `assets/source/` directories.
 
 This is source acquisition, not yet G-VISION import or a completed island
 scene. Existing engine pieces include deterministic terrain scatter and

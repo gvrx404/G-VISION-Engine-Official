@@ -53,7 +53,7 @@ required-features = ["visual-jolt"]
 
 [[example]]
 name = "island_benchmark"
-required-features = ["visual-jolt"]
+required-features = ["visual-jolt", "voxel-surfaces"]
 
 [[example]]
 name = "world_view"
