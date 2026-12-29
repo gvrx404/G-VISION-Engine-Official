@@ -379,6 +379,7 @@ impl eframe::App for Player {
         self.last_frame = now;
         self.update_camera(&ctx, frame_delta, self.simulation.is_none());
         if let (Some(simulation), Some(objects)) = (&mut self.simulation, &mut self.simulation_objects) {
+            let keyboard_allowed = !ctx.egui_wants_keyboard_input();
             let (forward, backward, left, right, run, crouch, jump, brace_left, brace_right, keyboard_allowed) = ctx
                 .input(|input| {
                     (
@@ -391,7 +392,7 @@ impl eframe::App for Player {
                         input.key_pressed(egui::Key::Space),
                         input.key_down(egui::Key::Q),
                         input.key_down(egui::Key::E),
-                        !ctx.egui_wants_keyboard_input(),
+                        keyboard_allowed,
                     )
                 });
             let pressed = |value| if value { 1.0 } else { 0.0 };
@@ -516,6 +517,7 @@ impl eframe::App for Player {
 
 impl Player {
     fn update_camera(&mut self, ctx: &egui::Context, frame_delta: std::time::Duration, allow_keyboard: bool) {
+        let keyboard_allowed = allow_keyboard && !ctx.egui_wants_keyboard_input();
         let (orbit, zoom, forward, backward, left, right, down, up, keyboard_allowed) = ctx.input(|input| {
             let orbit = if input.pointer.button_down(egui::PointerButton::Secondary) {
                 input.pointer.delta()
@@ -531,7 +533,7 @@ impl Player {
                 input.key_down(egui::Key::D),
                 input.key_down(egui::Key::Q),
                 input.key_down(egui::Key::E),
-                allow_keyboard && !ctx.egui_wants_keyboard_input(),
+                keyboard_allowed,
             )
         });
         self.camera.yaw = (self.camera.yaw + orbit.x * 0.005 + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
@@ -867,12 +869,14 @@ mod tests {
         let mut player = Player::open(&root, None).unwrap();
         player.start_play();
         assert!(player.simulation.is_some(), "player should create a shared play session");
-        player
-            .simulation
-            .as_mut()
-            .unwrap()
-            .advance(player.simulation_objects.as_mut().unwrap(), std::time::Duration::from_nanos(7_812_500))
-            .unwrap();
+        for _ in 0..50 {
+            player
+                .simulation
+                .as_mut()
+                .unwrap()
+                .advance(player.simulation_objects.as_mut().unwrap(), std::time::Duration::from_nanos(7_812_500))
+                .unwrap();
+        }
         let played_position = player.simulation_objects.as_ref().unwrap()[0].position;
         assert!(played_position.x > 0.0, "project current should move the character: {played_position:?}");
         player.stop_play();
