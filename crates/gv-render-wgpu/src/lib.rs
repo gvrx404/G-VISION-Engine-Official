@@ -90,6 +90,8 @@ mod payload_accounting_tests {
 mod sky_tests;
 mod temporal_aa;
 pub use temporal_aa::TemporalConfig;
+mod texture_payload;
+pub use texture_payload::rgba8_texture_payload_bytes;
 pub mod depth_pyramid;
 mod environment;
 pub use environment::{

@@ -1539,15 +1539,13 @@ fn lookup_material_texture(
     if width == 0 || height == 0 {
         return Err("invalid material texture dimensions".into());
     }
-    let mip_bytes = if source.linear_mip.is_some() {
-        let levels = width.max(height).ilog2() + 1;
-        (1..levels).fold(0usize, |bytes, level| {
-            bytes.saturating_add((width >> level).max(1) as usize * (height >> level).max(1) as usize * 4)
-        })
-    } else {
-        0
-    };
-    *texture_bytes = texture_bytes.saturating_add(source.rgba.len()).saturating_add(mip_bytes);
+    let payload_bytes = gv_render_wgpu::rgba8_texture_payload_bytes(source.size, source.linear_mip.is_some())
+        .ok_or("Scene material texture payload size overflow")?;
+    *texture_bytes = texture_bytes
+        .checked_add(
+            usize::try_from(payload_bytes).map_err(|_| "Scene material texture payload exceeds address space")?,
+        )
+        .ok_or("Scene material texture payload size overflow")?;
     if *texture_bytes > 256 * 1024 * 1024 {
         return Err("Scene material textures exceed 256 MiB".into());
     }

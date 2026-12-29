@@ -5256,11 +5256,8 @@ fn image_texture(
     mipmaps.generate(gpu, &image, levels, srgb);
     let view = image.create_view(&Default::default());
     let sampler = gpu.device.create_sampler(sampler);
-    let payload_bytes = (0..levels).fold(0u64, |total, level| {
-        let mip_width = u64::from((width >> level).max(1));
-        let mip_height = u64::from((height >> level).max(1));
-        total.saturating_add(mip_width.saturating_mul(mip_height).saturating_mul(4))
-    });
+    let payload_bytes = crate::rgba8_texture_payload_bytes([width, height], levels > 1)
+        .ok_or(GpuError::Frame("texture size overflow"))?;
     Ok(MeshTexture { identity: std::sync::Arc::new(()), _image: image, view, sampler, payload_bytes })
 }
 
