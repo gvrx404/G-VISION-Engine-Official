@@ -8,6 +8,10 @@
 
 ## Production integration
 
+The native coastal island benchmark is under development; see
+[`docs/ISLAND_BENCHMARK.md`](docs/ISLAND_BENCHMARK.md) for current asset
+acquisition and renderer status.
+
 [![G-VISION engine status map](docs/progress-overview.svg)](https://gvrx404.github.io/G-VISION-Engine-Official/progress.html)
 
 🟩 Complete · 🟨 In progress · ⬛ Remaining
