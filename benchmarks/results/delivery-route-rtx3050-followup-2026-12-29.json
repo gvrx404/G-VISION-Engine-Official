@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "workload": "delivery-slice-native-v1",
+  "adapter": "NVIDIA GeForce RTX 3050",
+  "resolution": "1920x1080",
+  "route_samples": 247,
+  "warmup_samples": 15,
+  "ticks": 31595,
+  "delivery": "delivered",
+  "timing_ms": {
+    "fixed_tick": { "p50": 0.0085, "p95": 0.0122, "max": 0.1097 },
+    "cpu_submit": { "p50": 0.0896, "p95": 0.1270, "max": 0.1996 },
+    "gpu_pass": { "p50": 0.5652, "p95": 0.8243, "max": 0.9492 }
+  },
+  "memory_bytes": {
+    "peak_working_set": 204660736,
+    "peak_sampled_private": 412942336,
+    "renderer_tracked_gpu_payload": 95051264,
+    "offscreen_color_target": 8294400,
+    "renderer_tracked_cpu_payload": 262629
+  },
+  "measurement": "tools/bench/measure_delivery_route.ps1",
+  "notes": "Single follow-up sample, not part of the four-run regression baseline. Process memory sampled every 50 ms."
+}

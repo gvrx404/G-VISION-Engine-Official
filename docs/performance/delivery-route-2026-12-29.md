@@ -28,3 +28,15 @@ Measured with `tools/bench/measure_delivery_route.ps1` on four successful runs o
 Each reported timing is below the 16.6 ms budget, but the GPU value measures render-pass timestamps and CPU submission is measured separately. This profile does not measure complete interactive frame time or certify 60 FPS. Renderer payload excludes driver allocations. These are four local runs; other concurrent workloads may affect memory sampling.
 
 The dedicated GPU workflow compares fixed-tick, CPU submission and GPU-pass p95/max values, plus process and renderer memory, against a baseline built from these four runs. Its regression gate uses a 1.5× ratio and requires the RTX 3050 adapter and delivery workload to match.
+
+## Follow-up sample
+
+A separate fifth run was recorded after renderer payload accounting began including the skin transfer offset buffer. It completed delivery with the same route, resolution, adapter and sample count. It is stored in [the follow-up JSON](../../benchmarks/results/delivery-route-rtx3050-followup-2026-12-29.json) and is not part of the four-run regression baseline.
+
+| Measurement | p50 | p95 | Maximum |
+| --- | ---: | ---: | ---: |
+| Fixed simulation tick | 0.0085 ms | 0.0122 ms | 0.1097 ms |
+| CPU render submission | 0.0896 ms | 0.1270 ms | 0.1996 ms |
+| GPU render pass | 0.5652 ms | 0.8243 ms | 0.9492 ms |
+
+Peak process working set was 204,660,736 bytes, peak sampled private bytes were 412,942,336 bytes, renderer tracked GPU payload was 95,051,264 bytes, and renderer tracked CPU payload was 262,629 bytes.
