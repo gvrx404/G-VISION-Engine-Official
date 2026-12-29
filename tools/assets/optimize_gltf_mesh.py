@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Build a deterministic triangle-sampled glTF LOD while preserving materials."""
+"""Build a deterministic glTF LOD while preserving materials and foliage cards."""
 
 from __future__ import annotations
 
 import argparse
+import array
 import copy
 import json
 import mmap
@@ -157,7 +158,71 @@ def optimize(
             else triangle_cap
         )
         keep_count = min(triangle_count, primitive_cap)
-        selected = [min(triangle_count - 1, int((item + 0.5) * triangle_count / keep_count)) for item in range(keep_count)]
+        is_foliage = any(name in material_name for name in ("leaf", "leav", "twig"))
+        if is_foliage and keep_count < triangle_count:
+            parent = array.array("I", range(positions.count))
+            rank = bytearray(positions.count)
+
+            def find(vertex: int) -> int:
+                root = vertex
+                while parent[root] != root:
+                    root = parent[root]
+                while parent[vertex] != vertex:
+                    next_vertex = parent[vertex]
+                    parent[vertex] = root
+                    vertex = next_vertex
+                return root
+
+            def union(left: int, right: int) -> None:
+                left_root, right_root = find(left), find(right)
+                if left_root == right_root:
+                    return
+                if rank[left_root] < rank[right_root]:
+                    left_root, right_root = right_root, left_root
+                parent[right_root] = left_root
+                if rank[left_root] == rank[right_root]:
+                    rank[left_root] += 1
+
+            first_vertices = array.array("I")
+            for triangle in range(triangle_count):
+                first, second, third = (int(indices.read(triangle * 3 + corner)[0]) for corner in range(3))
+                if max(first, second, third) >= positions.count or max(first, second, third) >= normals.count:
+                    raise ValueError("primitive index exceeds an attribute accessor")
+                if any(max(first, second, third) >= uv.count for uv in uvs.values()):
+                    raise ValueError("primitive index exceeds a UV accessor")
+                first_vertices.append(first)
+                union(first, second)
+                union(first, third)
+
+            component_sizes: dict[int, int] = {}
+            for vertex in first_vertices:
+                root = find(vertex)
+                component_sizes[root] = component_sizes.get(root, 0) + 1
+            ordered_components = sorted(
+                component_sizes,
+                key=lambda root: ((root + 0x9E3779B9) * 0x85EBCA6B & 0xFFFFFFFF, root),
+            )
+            selected_components: set[int] = set()
+            selected_count = 0
+            for component in ordered_components:
+                size = component_sizes[component]
+                if selected_count >= keep_count:
+                    break
+                if size > keep_count - selected_count:
+                    continue
+                selected_components.add(component)
+                selected_count += size
+            if selected_count:
+                selected = [
+                    triangle for triangle, vertex in enumerate(first_vertices) if find(vertex) in selected_components
+                ]
+            else:
+                selected = [
+                    min(triangle_count - 1, int((item + 0.5) * triangle_count / keep_count))
+                    for item in range(keep_count)
+                ]
+        else:
+            selected = [min(triangle_count - 1, int((item + 0.5) * triangle_count / keep_count)) for item in range(keep_count)]
         remap: dict[int, int] = {}
         used: list[int] = []
         reduced_indices: list[tuple[int]] = []
