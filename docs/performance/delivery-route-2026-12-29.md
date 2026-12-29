@@ -26,3 +26,5 @@ Measured with `tools/bench/measure_delivery_route.ps1` on four successful runs o
 - Renderer tracked CPU payload: 262,629 bytes
 
 Each reported timing is below the 16.6 ms budget, but the GPU value measures render-pass timestamps and CPU submission is measured separately. This profile does not measure complete interactive frame time or certify 60 FPS. Renderer payload excludes driver allocations. These are four local runs; other concurrent workloads may affect memory sampling.
+
+The dedicated GPU workflow compares fixed-tick, CPU submission and GPU-pass p95/max values, plus process and renderer memory, against a baseline built from these four runs. Its regression gate uses a 1.5× ratio and requires the RTX 3050 adapter and delivery workload to match.

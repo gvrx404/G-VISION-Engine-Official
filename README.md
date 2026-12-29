@@ -36,4 +36,4 @@ The script writes the raw profile and a JSON memory report under `target/deliver
 
 The [latest local RTX 3050 sample](docs/performance/delivery-route-2026-12-29.md) records the measured timings and memory with the limits of this workload.
 
-When the dedicated GPU benchmark runner is enabled, CI runs this route profile and uploads its raw timing and memory report.
+When the dedicated GPU benchmark runner is enabled, CI runs this route profile, uploads its raw timing and memory report, and compares p95, maximum and memory values against the four-run RTX 3050 baseline with a 1.5× limit.
