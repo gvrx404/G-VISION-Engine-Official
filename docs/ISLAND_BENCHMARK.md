@@ -47,7 +47,7 @@ the camera view.
 ```powershell
 python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k
 python tools/assets/fetch_polyhaven.py --asset kloofendal_48d_partly_cloudy_puresky --resolution 4k
-python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_sapling_medium/fir_sapling_medium_1k.gltf assets/source/polyhaven/trees/fir_sapling_medium/fir_sapling_medium_lod1.gltf --mesh 0 --triangles-per-primitive 1000 --leaf-triangles-per-primitive 60000 --branch-triangles-per-primitive 1500
+python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_sapling_medium/fir_sapling_medium_1k.gltf assets/source/polyhaven/trees/fir_sapling_medium/fir_sapling_medium_lod1.gltf --mesh 0 --triangles-per-primitive 1000 --leaf-triangles-per-primitive 6000 --branch-triangles-per-primitive 1500
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_1k.gltf assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_lod0.gltf --mesh 0 --triangles-per-primitive 833 --leaf-triangles-per-primitive 833 --branch-triangles-per-primitive 833
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/rocks/boulder_01/boulder_01_1k.gltf assets/source/polyhaven/rocks/boulder_01/boulder_01_lod0.gltf --mesh 0 --triangles-per-primitive 6000
 cargo run --locked --release -p gv-render-wgpu --features voxel-surfaces --example island_benchmark
@@ -64,7 +64,7 @@ Keep the heightfield path for this prototype unless a measured camera route
 shows the voxel representation is a better fit. The renderer now scales the prototype to a 1 km terrain footprint and draws
 823 instances of the real Poly Haven `fir_sapling_medium` model through the existing
 instanced foliage path. Transparent texels receive alpha cutout even when the source glTF leaves `alphaMode` implicit. Its source mesh has 685,046 triangles; the checked local
-LOD recipe reduces it to 63,000 triangles per tree. One real
+LOD recipe reduces it to 9,000 triangles per tree. One real
 `island_tree_01` model is also drawn from its imported material sections. The
 foreground scatters 3,164 instances of real `grass_medium_01` (833 triangles
 each); its separate Poly Haven alpha map is merged into the decoded diffuse
