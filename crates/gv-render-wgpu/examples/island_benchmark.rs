@@ -273,7 +273,11 @@ fn terrain_mesh(scale: f32) -> (Vec<MeshVertex>, Vec<u32>, Vec<u32>) {
             let b = a + SIDE;
             let center_x = (x as f32 + 0.5 - (SIDE - 1) as f32 * 0.5) * (2.0 * EXTENT / (SIDE - 1) as f32);
             let center_z = (z as f32 + 0.5 - (SIDE - 1) as f32 * 0.5) * (2.0 * EXTENT / (SIDE - 1) as f32);
-            let indices = if center_x.hypot(center_z) >= 30.0 { &mut beach_indices } else { &mut inland_indices };
+            let radius = center_x.hypot(center_z);
+            if radius > 36.0 {
+                continue;
+            }
+            let indices = if radius >= 30.0 { &mut beach_indices } else { &mut inland_indices };
             indices.extend([a, b + 1, b, a, a + 1, b + 1]);
         }
     }
@@ -690,8 +694,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     renderer.upload_mesh_draws(&vertices, &indices, draws)?;
 
-    let eye = Vec3::new(-550.0, 190.0, 300.0);
-    let target = Vec3::new(350.0, 60.0, -100.0);
+    let eye = Vec3::new(-820.0, 220.0, 410.0);
+    let target = Vec3::new(100.0, 60.0, -80.0);
     let camera = Camera {
         view: Mat4::look_at_rh(eye, target, Vec3::Y),
         projection: Mat4::perspective_rh(0.85, width as f32 / height as f32, 1.0, 60_000.0),
