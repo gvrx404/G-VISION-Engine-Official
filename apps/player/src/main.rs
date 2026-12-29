@@ -746,6 +746,38 @@ mod tests {
     }
 
     #[test]
+    fn camera_input_sampling_does_not_reenter_the_egui_context_lock() {
+        let root = std::env::temp_dir().join(format!("gv-player-camera-input-{}", uuid::Uuid::new_v4()));
+        let scene = SceneDocument {
+            objects: vec![SceneObject {
+                id: uuid::Uuid::new_v4(),
+                parent: None,
+                name: "Camera input test".into(),
+                position: Vec3::ZERO,
+                size: Vec3::ONE,
+                rotation: Quat::IDENTITY,
+                mesh: None,
+                material: [0.3, 0.5, 0.8, 0.],
+                pbr_override: None,
+                dynamic_body: false,
+                script: SceneProgram::default(),
+                camera: None,
+            }],
+            sun: SunSettings::default(),
+            point: PointSettings::default(),
+            spot: SpotSettings::default(),
+        };
+        gv_project::create(&root, &encode_document(&scene)).unwrap();
+        let mut player = Player::open(&root, None).unwrap();
+        let context = egui::Context::default();
+        let mut output = context.run_ui(Default::default(), |ui| {
+            player.update_camera(ui.ctx(), std::time::Duration::from_millis(16), true);
+        });
+        output.textures_delta.clear();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn camera_follow_data_rejects_invalid_or_extra_values() {
         assert!(camera_follow_from_config("0.15 10.0\n").is_ok());
         assert!(camera_follow_from_config("NaN 10.0").is_err());
