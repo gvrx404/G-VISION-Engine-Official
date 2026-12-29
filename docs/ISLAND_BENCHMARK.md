@@ -60,7 +60,7 @@ diagnostic only: its coarse output is not used in the captured frame, and this
 count does not establish equal visual detail or a frame-time improvement.
 Keep the heightfield path for this prototype unless a measured camera route
 shows the voxel representation is a better fit. The renderer now scales the prototype to a 1 km terrain footprint and draws
-1,535 instances of the real Poly Haven `fir_sapling_medium` model through the existing
+823 instances of the real Poly Haven `fir_sapling_medium` model through the existing
 instanced foliage path. Transparent texels receive alpha cutout even when the source glTF leaves `alphaMode` implicit. Its source mesh has 685,046 triangles; the checked local
 LOD recipe reduces it to 63,000 triangles per tree. One real
 `island_tree_01` model is also drawn from its imported material sections. The

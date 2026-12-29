@@ -367,7 +367,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let voxel_triangles = voxel.indices.len() / 3;
     let mut instances = Vec::new();
     let mut random = 0x71c3_95a7_u32;
-    for _ in 0..5000 {
+    for _ in 0..2600 {
         random ^= random << 13;
         random ^= random >> 17;
         random ^= random << 5;
@@ -387,7 +387,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         random ^= random >> 17;
         random ^= random << 5;
         let yaw = (random & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
-        let scale = 3.5 + ((random >> 16) & 0xffff) as f32 / 65535.0 * 1.5;
+        let scale = 4.0 + ((random >> 16) & 0xffff) as f32 / 65535.0 * 2.0;
         instances.push(MeshInstance {
             position: [x * WORLD_SCALE, landscape_height(x, z) * WORLD_SCALE, z * WORLD_SCALE],
             scale,
@@ -465,7 +465,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         grass_random ^= grass_random >> 17;
         grass_random ^= grass_random << 5;
         let yaw = (grass_random & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
-        let scale = 10.0 + ((grass_random >> 16) & 0xffff) as f32 / 65535.0 * 6.0;
+        let scale = 20.0 + ((grass_random >> 16) & 0xffff) as f32 / 65535.0 * 10.0;
         grass_instances.push(MeshInstance {
             position: [x * WORLD_SCALE, landscape_height(x, z) * WORLD_SCALE, z * WORLD_SCALE],
             scale,
@@ -606,11 +606,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     renderer.upload_mesh_draws(&vertices, &indices, draws)?;
 
-    let eye = Vec3::new(-400.0, 145.0, 160.0);
-    let target = Vec3::new(125.0, -25.0, -100.0);
+    let eye = Vec3::new(-550.0, 190.0, 300.0);
+    let target = Vec3::new(200.0, 20.0, -80.0);
     let camera = Camera {
         view: Mat4::look_at_rh(eye, target, Vec3::Y),
-        projection: Mat4::perspective_rh(0.78, width as f32 / height as f32, 1.0, 2500.0),
+        projection: Mat4::perspective_rh(0.85, width as f32 / height as f32, 1.0, 2500.0),
         position: eye,
     };
     let mut frame = renderer.frame(&view);
