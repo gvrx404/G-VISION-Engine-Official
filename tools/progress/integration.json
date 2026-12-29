@@ -381,10 +381,11 @@
           "id": "performance",
           "name": "Meet recorded CPU, GPU and memory targets on an agreed hardware matrix",
           "status": "partial",
-          "verification": "Four local 1080p native delivery-route runs on an RTX 3050 each completed in 247 render samples and measured fixed-tick, CPU submission, GPU pass and process memory ranges. The recorded report notes that pass timing is not full interactive frame time and driver memory is not included; the agreed hardware matrix remains outstanding.",
+          "verification": "Four local 1080p native delivery-route runs on an RTX 3050 each completed in 247 render samples and measured fixed-tick, CPU submission, GPU pass and process memory ranges. The dedicated GPU benchmark workflow now runs the same route profile and uploads raw timing and memory artifacts. The recorded report notes that pass timing is not full interactive frame time and driver memory is not included; the agreed hardware matrix and baseline comparison remain outstanding.",
           "paths": [
             "apps/editor/examples/delivery_route_profile.rs",
             "tools/bench/measure_delivery_route.ps1",
+            ".github/workflows/cowt-benchmark.yml",
             "docs/performance/delivery-route-2026-12-29.md",
             "README.md"
           ]
