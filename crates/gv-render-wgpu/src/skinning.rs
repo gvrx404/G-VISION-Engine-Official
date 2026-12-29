@@ -70,6 +70,7 @@ fn pack_palette_into(matrices: &[Mat4], packed: &mut Vec<Joint>) -> Result<(), G
 }
 
 pub struct GpuSkinning {
+    source: Buffer,
     palette: Buffer,
     output: Buffer,
     bind: BindGroup,
@@ -175,6 +176,7 @@ impl GpuSkinning {
             ],
         });
         Ok(Self {
+            source,
             palette,
             output,
             bind,
@@ -195,6 +197,15 @@ impl GpuSkinning {
 
     pub fn vertex_count(&self) -> u32 {
         self.vertex_count
+    }
+
+    /// Persistent GPU buffer payload owned by this skinning instance.
+    pub fn gpu_memory_bytes(&self) -> u64 {
+        self.source
+            .size()
+            .saturating_add(self.palette.size())
+            .saturating_add(self.output.size())
+            .saturating_add(self.joint_map_buffer.size())
     }
 
     /// Upload a new pose with the same joint count before submitting the dispatch.
@@ -387,6 +398,11 @@ mod tests {
             weights: [1., 0., 0., 0.],
         };
         let skin = GpuSkinning::new(&gpu, &[vertex], &[Mat4::from_translation(Vec3::X * 2.)]).unwrap();
+        let expected_skin_bytes = std::mem::size_of::<SkinVertex>() as u64
+            + std::mem::size_of::<Joint>() as u64
+            + std::mem::size_of::<u32>() as u64
+            + std::mem::size_of::<SkinnedVertex>() as u64;
+        assert_eq!(skin.gpu_memory_bytes(), expected_skin_bytes);
         let mut original = crate::MeshVertex::zeroed();
         original.position = [5., 0., 0.];
         original.normal = [0., 1., 0.];

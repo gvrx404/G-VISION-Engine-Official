@@ -284,6 +284,11 @@ struct SkinScratch {
 }
 
 impl ImportedSkinning {
+    /// Persistent GPU buffer payload owned by this imported skin.
+    pub fn gpu_memory_bytes(&self) -> u64 {
+        self.gpu.gpu_memory_bytes()
+    }
+
     /// Consume imported geometry and upload its joint influences and rest palette.
     pub fn new(context: &GpuContext, geometry: ImportedSkinnedGeometry) -> Result<Self, GpuError> {
         let ImportedSkinnedGeometry { mesh, skin } = geometry;
