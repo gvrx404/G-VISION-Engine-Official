@@ -251,7 +251,7 @@ fn terrain_mesh(scale: f32) -> (Vec<MeshVertex>, Vec<u32>, Vec<u32>) {
                 .lerp(rock, slope)
                 .lerp(snow, ((y - 72.0) / 26.0).clamp(0.0, 1.0))
                 .lerp(Vec3::new(0.72, 0.61, 0.43), shore);
-            let uv = [x / 4.0, z / 4.0];
+            let uv = [x / 16.0, z / 16.0];
             vertices.push(MeshVertex {
                 position: [x, y, z],
                 normal: normal.to_array(),
