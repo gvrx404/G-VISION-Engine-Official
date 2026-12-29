@@ -232,7 +232,7 @@ struct TerrainMesh {
     cliff_indices: Vec<u32>,
 }
 
-fn terrain_mesh(scale: f32) -> TerrainMesh {
+fn terrain_mesh(scale: f32, cliff_displacement: &MaterialTexture) -> TerrainMesh {
     const SIDE: u32 = 257;
     const EXTENT: f32 = 40.0;
     let mut vertices = Vec::with_capacity((SIDE * SIDE) as usize);
@@ -240,7 +240,25 @@ fn terrain_mesh(scale: f32) -> TerrainMesh {
     let mut beach_indices = Vec::new();
     let mut rock_indices = Vec::new();
     let mut cliff_indices = Vec::new();
-    let world_height = |x: f32, z: f32| landscape_height(x / scale, z / scale) * scale;
+    let base_height = |x: f32, z: f32| landscape_height(x / scale, z / scale) * scale;
+    let world_height = |x: f32, z: f32| {
+        let base = base_height(x, z);
+        let normal_y = Vec3::new(
+            base_height(x - 2.0, z) - base_height(x + 2.0, z),
+            4.0,
+            base_height(x, z - 2.0) - base_height(x, z + 2.0),
+        )
+        .normalize()
+        .y;
+        let cliff_weight = ((0.88 - normal_y) / 0.3).clamp(0.0, 1.0);
+        let u = (x / 64.0).rem_euclid(1.0);
+        let v = (z / 64.0).rem_euclid(1.0);
+        let px = (u * cliff_displacement.size[0] as f32) as u32 % cliff_displacement.size[0];
+        let py = (v * cliff_displacement.size[1] as f32) as u32 % cliff_displacement.size[1];
+        let offset = ((py * cliff_displacement.size[0] + px) * 4) as usize;
+        let relief = cliff_displacement.rgba[offset] as f32 / 255.0 - 0.5;
+        base + relief * 0.9 * cliff_weight
+    };
     for z_index in 0..SIDE {
         for x_index in 0..SIDE {
             let x = (x_index as f32 / (SIDE - 1) as f32 * 2.0 - 1.0) * EXTENT * scale;
@@ -327,6 +345,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let slope_ao = texture(&slope_root.join("forest_ground_04_ao_2k.png"), false)?;
     let cliff_root = asset_root.join("rocks/rock_face_03");
     let cliff_color = texture(&cliff_root.join("rock_face_03_diff_4k.png"), true)?;
+    let cliff_displacement = texture(&cliff_root.join("rock_face_03_disp_4k.png"), false)?;
     let cliff_normal = texture(&cliff_root.join("rock_face_03_nor_gl_4k.png"), false)?;
     let cliff_mr = texture(&cliff_root.join("rock_face_03_arm_4k.png"), false)?;
     let cliff_ao = texture(&cliff_root.join("rock_face_03_ao_4k.png"), false)?;
@@ -424,7 +443,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         beach_indices,
         rock_indices,
         cliff_indices,
-    } = terrain_mesh(WORLD_SCALE);
+    } = terrain_mesh(WORLD_SCALE, &cliff_displacement);
     let voxel = voxel_terrain(DVec3::new(28.0, 5.0, 28.0))?;
     let voxel_triangles = voxel.indices.len() / 3;
     let mut instances = Vec::new();
