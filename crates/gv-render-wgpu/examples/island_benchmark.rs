@@ -164,11 +164,12 @@ fn landscape_height(x: f32, z: f32) -> f32 {
     island::height(x, z) + edge_fade * (ridge_profile * mountain_peaks + rolling_hills)
 }
 
-fn terrain_mesh(scale: f32) -> (Vec<MeshVertex>, Vec<u32>) {
+fn terrain_mesh(scale: f32) -> (Vec<MeshVertex>, Vec<u32>, Vec<u32>) {
     const SIDE: u32 = 257;
     const EXTENT: f32 = 40.0;
     let mut vertices = Vec::with_capacity((SIDE * SIDE) as usize);
-    let mut indices = Vec::with_capacity(((SIDE - 1) * (SIDE - 1) * 6) as usize);
+    let mut inland_indices = Vec::with_capacity(((SIDE - 1) * (SIDE - 1) * 6) as usize);
+    let mut beach_indices = Vec::new();
     let world_height = |x: f32, z: f32| landscape_height(x / scale, z / scale) * scale;
     for z_index in 0..SIDE {
         for x_index in 0..SIDE {
@@ -210,10 +211,13 @@ fn terrain_mesh(scale: f32) -> (Vec<MeshVertex>, Vec<u32>) {
         for x in 0..SIDE - 1 {
             let a = z * SIDE + x;
             let b = a + SIDE;
+            let center_x = (x as f32 + 0.5 - (SIDE - 1) as f32 * 0.5) * (2.0 * EXTENT / (SIDE - 1) as f32);
+            let center_z = (z as f32 + 0.5 - (SIDE - 1) as f32 * 0.5) * (2.0 * EXTENT / (SIDE - 1) as f32);
+            let indices = if center_x.hypot(center_z) >= 30.0 { &mut beach_indices } else { &mut inland_indices };
             indices.extend([a, b + 1, b, a, a + 1, b + 1]);
         }
     }
-    (vertices, indices)
+    (vertices, inland_indices, beach_indices)
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -231,6 +235,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let normal = texture(&material_root.join("grass_ground_nor_gl_4k.png"), false)?;
     let metallic_roughness = texture(&material_root.join("grass_ground_arm_4k.png"), false)?;
     let ambient_occlusion = texture(&material_root.join("grass_ground_ao_4k.png"), false)?;
+    let beach_root = asset_root.join("terrain/coast_sand_01");
+    let beach_color = texture(&beach_root.join("coast_sand_01_diff_2k.png"), true)?;
+    let beach_normal = texture(&beach_root.join("coast_sand_01_nor_gl_2k.png"), false)?;
+    let beach_mr = texture(&beach_root.join("coast_sand_01_arm_2k.png"), false)?;
+    let beach_ao = texture(&beach_root.join("coast_sand_01_ao_2k.png"), false)?;
     let sky_path =
         asset_root.join("sky/kloofendal_48d_partly_cloudy_puresky/kloofendal_48d_partly_cloudy_puresky_4k.hdr");
     let sky = image::ImageReader::open(&sky_path)
@@ -292,12 +301,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         renderer.create_material_data_texture(metallic_roughness.size, &metallic_roughness.rgba, &sampler)?;
     let ambient_occlusion =
         renderer.create_material_data_texture(ambient_occlusion.size, &ambient_occlusion.rgba, &sampler)?;
+    let beach_color = renderer.create_mesh_texture(beach_color.size, &beach_color.rgba, &sampler)?;
+    let beach_normal = renderer.create_material_data_texture(beach_normal.size, &beach_normal.rgba, &sampler)?;
+    let beach_mr = renderer.create_material_data_texture(beach_mr.size, &beach_mr.rgba, &sampler)?;
+    let beach_ao = renderer.create_material_data_texture(beach_ao.size, &beach_ao.rgba, &sampler)?;
 
     const WORLD_SCALE: f32 = 12.5;
     let reference_island = island::Island::build();
     let reference_terrain_vertex_count = reference_island.vertices.len();
     let reference_terrain_position_count = reference_island.positions.len();
-    let (terrain_vertices, terrain_indices) = terrain_mesh(WORLD_SCALE);
+    let (terrain_vertices, terrain_indices, beach_indices) = terrain_mesh(WORLD_SCALE);
     let camera_eye = Vec3::new(400.0, 145.0, 160.0);
     let voxel = voxel_terrain(DVec3::new(28.0, 5.0, 28.0))?;
     let voxel_triangles = voxel.indices.len() / 3;
@@ -435,6 +448,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }));
     let mut indices = terrain_indices;
     let terrain_end = indices.len() as u32;
+    indices.extend(beach_indices);
+    let beach_end = indices.len() as u32;
     indices.extend(ocean_source.indices.iter().map(|&index| index + water_offset as u32));
     renderer.upload_mesh_draws(
         &vertices,
@@ -450,7 +465,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ambient_occlusion: Some(ambient_occlusion),
             },
             MeshDraw {
-                indices: terrain_end..indices.len() as u32,
+                indices: terrain_end..beach_end,
+                alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
+                base_color: Some(beach_color),
+                normal_map: Some(beach_normal),
+                metallic_roughness: Some(beach_mr),
+                emissive: None,
+                ambient_occlusion: Some(beach_ao),
+            },
+            MeshDraw {
+                indices: beach_end..indices.len() as u32,
                 alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
                 base_color: None,
                 normal_map: None,
@@ -513,6 +537,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     png.write_header()?.write_image_data(&pixels)?;
     drop(pixels);
     readback.unmap();
-    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"conifers\":{},\"conifer_triangles_each\":{foliage_triangles},\"coastal_rocks\":{},\"rock_triangles_each\":{},\"grass_clumps\":{},\"grass_triangles_each\":{},\"fog_density\":0.00000025,\"asset\":\"Poly Haven ground + HDR sky; procedural conifer, rock and grass proxies\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), terrain_end as usize / 3, reference_island.indices.len() / 3, voxel.chunks.len(), instances.len(), rock_instances.len(), rock_indices.len() / 3, grass_instances.len(), grass_indices.len() / 3, output_path.display());
+    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"conifers\":{},\"conifer_triangles_each\":{foliage_triangles},\"coastal_rocks\":{},\"rock_triangles_each\":{},\"grass_clumps\":{},\"grass_triangles_each\":{},\"fog_density\":0.00000025,\"asset\":\"Poly Haven grass + coast sand + HDR sky; procedural conifer, rock and grass proxies\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), beach_end as usize / 3, reference_island.indices.len() / 3, voxel.chunks.len(), instances.len(), rock_instances.len(), rock_indices.len() / 3, grass_instances.len(), grass_indices.len() / 3, output_path.display());
     Ok(())
 }
