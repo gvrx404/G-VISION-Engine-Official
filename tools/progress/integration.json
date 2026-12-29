@@ -344,7 +344,7 @@
           "id": "portable",
           "name": "Launch on a clean Windows machine without the source workspace or toolchain",
           "status": "partial",
-          "verification": "The Windows MSVC release build statically links the Visual C++ runtime. A fresh native+audio package passed --verify-package and its bundled Player passed --check-project after copying the package into a fresh `%TEMP%` folder outside the repository and restricting `PATH` to `%SystemRoot%\\System32`; the PE import table contains no MSVC runtime DLLs and the relocated Player opened and closed its WGPU window. Windows CI builds the native+audio release and runs `tools/release/verify_windows_player.py`; a separate Windows installation remains unverified.",
+          "verification": "The Windows MSVC release build statically links the Visual C++ runtime. A fresh native+audio package passed --verify-package and its bundled Player passed --check-project after copying the package into a fresh `%TEMP%` folder outside the repository and restricting `PATH` to `%SystemRoot%\\System32`; the PE import table contains no MSVC runtime DLLs and the relocated Player opened and closed its WGPU window. Windows CI now packages and verifies the tracked delivery project and checks PE imports; a separate Windows installation remains unverified.",
           "paths": [
             ".cargo/config.toml",
             "apps/player/src/package.rs",
