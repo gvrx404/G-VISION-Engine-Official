@@ -10,7 +10,8 @@ pub struct IslandWater {
     pub indices: Vec<u32>,
 }
 
-const CELLS: [u32; 2] = [128, 128];
+const WATER_HALF_EXTENT: f64 = 100.0;
+const CELLS: [u32; 2] = [256, 256];
 
 impl IslandWater {
     pub fn new() -> Option<Self> {
@@ -22,7 +23,8 @@ impl IslandWater {
                 Wave { direction: DVec2::new(0.7, 1.), amplitude: 0.018, wavelength: 1.8, speed: 2.3, phase: 0.7 },
             ],
         )?;
-        let mesh = surface.grid(DVec2::splat(-40.), DVec2::splat(40.), CELLS, DVec3::ZERO, 0.)?;
+        let mesh =
+            surface.grid(DVec2::splat(-WATER_HALF_EXTENT), DVec2::splat(WATER_HALF_EXTENT), CELLS, DVec3::ZERO, 0.)?;
         let vertices = mesh
             .positions
             .iter()
@@ -48,8 +50,8 @@ impl IslandWater {
 
     pub fn update(&mut self, seconds: f64) -> Option<()> {
         self.surface.grid_vertices_into(
-            DVec2::splat(-40.),
-            DVec2::splat(40.),
+            DVec2::splat(-WATER_HALF_EXTENT),
+            DVec2::splat(WATER_HALF_EXTENT),
             CELLS,
             DVec3::ZERO,
             seconds,

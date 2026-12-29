@@ -40,7 +40,9 @@ images into the existing `MaterialTexture` shape. The headless
 `island_benchmark` example uploads the 4K diffuse, OpenGL normal, ARM and AO
 maps through `ForwardRenderer::upload_mesh_draws`, loads the 4K Kloofendal HDRI
 into the existing sky panorama path, and writes an actual WGPU-rendered image.
-It reuses the current island and analytic water meshes.
+It reuses the current island and analytic near-shore water mesh, with a large
+flat ocean backdrop underneath so the square water-grid boundary stays outside
+the camera view.
 
 ```powershell
 python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k

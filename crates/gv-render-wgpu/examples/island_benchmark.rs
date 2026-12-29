@@ -517,17 +517,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut vertex = *vertex;
         vertex.position.iter_mut().for_each(|position| *position *= WORLD_SCALE);
         vertex.position[1] = -6.0 * WORLD_SCALE;
-        vertex.material = [0.16, 0.42, 0.62, 0.0];
-        vertex.emissive = [0.04, 0.10, 0.18];
-        vertex.pbr = [0.02, 0.24];
+        vertex.material = [0.045, 0.20, 0.36, 0.0];
+        vertex.emissive = [0.01, 0.035, 0.08];
+        vertex.pbr = [0.02, 0.28];
         vertex
     }));
+    let ocean_backdrop_offset = vertices.len() as u32;
+    let ocean_extent = 100_000.0;
+    let ocean_depth = -6.0 * WORLD_SCALE - 0.5;
+    for position in [
+        [-ocean_extent, ocean_depth, -ocean_extent],
+        [ocean_extent, ocean_depth, -ocean_extent],
+        [ocean_extent, ocean_depth, ocean_extent],
+        [-ocean_extent, ocean_depth, ocean_extent],
+    ] {
+        vertices.push(MeshVertex {
+            position,
+            normal: Vec3::Y.to_array(),
+            material: [0.045, 0.20, 0.36, 0.0],
+            uv: [position[0] * 0.0002, position[2] * 0.0002],
+            alpha: [1.0, 0.0],
+            double_sided: 1,
+            pbr: [0.02, 0.28],
+            emissive: [0.01, 0.035, 0.08],
+            map_factors: [1.0, 0.0],
+            ..bytemuck::Zeroable::zeroed()
+        });
+    }
     let tree_vertex_offset = vertices.len() as u32;
     vertices.extend(imported_tree_vertices);
     let mut indices = terrain_indices;
     let terrain_end = indices.len() as u32;
     indices.extend(beach_indices);
     let beach_end = indices.len() as u32;
+    indices.extend([
+        ocean_backdrop_offset,
+        ocean_backdrop_offset + 2,
+        ocean_backdrop_offset + 1,
+        ocean_backdrop_offset,
+        ocean_backdrop_offset + 3,
+        ocean_backdrop_offset + 2,
+    ]);
     indices.extend(ocean_source.indices.iter().map(|&index| index + water_offset as u32));
     let ocean_end = indices.len() as u32;
     let tree_index_offset = ocean_end;
@@ -610,7 +640,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let target = Vec3::new(200.0, 20.0, -80.0);
     let camera = Camera {
         view: Mat4::look_at_rh(eye, target, Vec3::Y),
-        projection: Mat4::perspective_rh(0.85, width as f32 / height as f32, 1.0, 2500.0),
+        projection: Mat4::perspective_rh(0.85, width as f32 / height as f32, 1.0, 60_000.0),
         position: eye,
     };
     let mut frame = renderer.frame(&view);
