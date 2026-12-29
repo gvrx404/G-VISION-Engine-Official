@@ -68,8 +68,9 @@ instanced foliage path. Transparent texels receive alpha cutout even when the so
 LOD recipe reduces it to 9,000 triangles per distant tree. The 80 nearest
 visible trees
 use a separate 28,810-triangle cook within the importer's 32 MiB geometry
-limit. One real
-`island_tree_01` model is also drawn from its imported material sections. The
+limit. One larger real
+`island_tree_02` broadleaf model is placed in the camera's left foreground,
+beside the existing scattered broadleaf trees. The
 foreground scatters 9,393 instances of real `grass_medium_01` (833 triangles
 each), scaled to roughly 0.6–1.0 m from its 14 cm source mesh; its separate
 Poly Haven alpha map is merged into the decoded diffuse texture before upload.
