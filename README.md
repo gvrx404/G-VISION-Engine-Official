@@ -33,3 +33,5 @@ On Windows, collect the same report with process memory sampling:
 ```
 
 The script writes the raw profile and a JSON memory report under `target/delivery-route-profile/<timestamp>`. The example runs 128 fixed simulation ticks between render samples, discards 15 warmup samples, and stops after delivery or 360 render samples. CPU submission time is not GPU completion time, and renderer tracked payload does not include driver allocations. Treat this as a repeatable traversal workload, not a full interactive frame capture.
+
+The [latest local RTX 3050 sample](docs/performance/delivery-route-2026-12-29.md) records the measured timings and memory with the limits of this workload.

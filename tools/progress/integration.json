@@ -380,7 +380,14 @@
         {
           "id": "performance",
           "name": "Meet recorded CPU, GPU and memory targets on an agreed hardware matrix",
-          "status": "planned"
+          "status": "partial",
+          "verification": "One local 1080p native delivery-route run on an RTX 3050 completed in 247 render samples and measured fixed-tick, CPU submission, GPU pass and process memory values. The recorded report notes that pass timing is not full interactive frame time and driver memory is not included; repeat runs and the agreed hardware matrix remain outstanding.",
+          "paths": [
+            "apps/editor/examples/delivery_route_profile.rs",
+            "tools/bench/measure_delivery_route.ps1",
+            "docs/performance/delivery-route-2026-12-29.md",
+            "README.md"
+          ]
         },
         {
           "id": "soak",
