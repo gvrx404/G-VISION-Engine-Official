@@ -110,6 +110,8 @@ From the workspace root run `cargo run -p gv-editor --bin gv-studio --features n
 
 To reopen a project directly, add `-- --project C:\\path\\to\\project`. Studio also offers New project and Open project in the toolbar.
 
+For the native delivery slice, run `cargo run --locked -p gv-editor --features native --bin gv-studio -- --project Game-engine/Delivery-Slice` from the workspace root.
+
 To check project descriptor and scene loading in a fresh, headless Studio process, run `cargo run --locked -p gv-editor --bin gv-studio -- --check-project "C:\\path\\to\\project"`. The command exits nonzero and prints a diagnostic if the descriptor or scene cannot be opened; on success it reports the resolved project path and loaded scene and mesh counts.
 
 To cook a validated project payload into a new checksummed asset pack, run `cargo run --locked -p gv-editor --bin gv-studio -- --cook-project "C:\\path\\to\\project" "C:\\path\\to\\build\\game.gvpack"`. The command validates the startup scene and referenced project meshes before staging the project descriptor, startup scene and `assets/` tree. It rejects symlinks and unsupported entries, refuses to replace an existing pack, and verifies the generated pack before publishing it. This produces the content bundle only; it does not include a standalone player executable.
