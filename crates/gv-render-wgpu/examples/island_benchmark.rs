@@ -63,7 +63,7 @@ fn transform_imported_tree_vertex(
         normal: (rotation * vertex.normal).normalize_or_zero().to_array(),
         material: [vertex.color.x, vertex.color.y, vertex.color.z, 1.0],
         uv: vertex.uv.to_array(),
-        alpha: vertex.alpha,
+        alpha: [vertex.alpha[0], vertex.alpha[1].max(0.35)],
         double_sided: u32::from(vertex.double_sided),
         emissive: vertex.emissive.to_array(),
         pbr: vertex.pbr,
@@ -897,7 +897,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for section in &tree_mesh.sections {
         draws.push(MeshDraw {
             indices: tree_index_offset + section.indices.start..tree_index_offset + section.indices.end,
-            alpha_mode: section.alpha_mode,
+            alpha_mode: if section.alpha_mode == gv_assets::mesh::AlphaMode::Blend {
+                gv_assets::mesh::AlphaMode::Mask
+            } else {
+                section.alpha_mode
+            },
             base_color: section
                 .base_color
                 .as_deref()
