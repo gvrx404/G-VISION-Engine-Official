@@ -2,7 +2,8 @@
 /third_party/recastnavigation/
 /third_party/JoltPhysics/
 /third_party/Effekseer/
-/.cargo/
+/.cargo/*
+!/.cargo/config.toml
 *.pdb
 *.exe
 
