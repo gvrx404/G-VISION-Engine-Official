@@ -390,7 +390,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let view = output.create_view(&Default::default());
     let mut renderer = ForwardRenderer::new(gpu, TextureFormat::Rgba8UnormSrgb, width, height)?;
     renderer.set_sun_light(Vec3::new(0.45, 0.78, 0.42).normalize(), Vec3::new(2.2, 2.0, 1.7))?;
-    renderer.set_ambient_intensity(1.35)?;
+    renderer.set_ambient_intensity(1.8)?;
     renderer.set_exposure_ev(0.0)?;
     renderer.set_distance_fog_density(0.00000002)?;
     renderer.set_sky_panorama([sky_width, sky_height], &sky_pixels)?;
@@ -779,7 +779,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         foreground_tree_xz.z,
     );
     let tree_rotation = glam::Quat::from_rotation_y(-0.35);
-    let tree_scale = 40.0;
+    let tree_scale = 45.0;
     let imported_tree_vertices: Vec<MeshVertex> = tree_mesh
         .vertices
         .iter()
