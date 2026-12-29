@@ -908,12 +908,17 @@ impl GpuViewport {
     }
 
     fn set_skin_gpu_payload_bytes(&mut self, bytes: u64) -> Result<(), String> {
-        let external = u64::try_from(self.mesh_texture_bytes)
+        self.set_external_payload_bytes(self.mesh_texture_bytes, bytes)?;
+        self.skin_gpu_payload_bytes = bytes;
+        Ok(())
+    }
+
+    fn set_external_payload_bytes(&mut self, texture_bytes: usize, skin_bytes: u64) -> Result<(), String> {
+        let external = u64::try_from(texture_bytes)
             .map_err(|_| "Viewport texture payload size overflow")?
-            .checked_add(bytes)
+            .checked_add(skin_bytes)
             .ok_or("Viewport external GPU payload size overflow")?;
         self.renderer.set_external_gpu_payload_bytes(external).map_err(|error| error.to_string())?;
-        self.skin_gpu_payload_bytes = bytes;
         Ok(())
     }
 
@@ -1245,7 +1250,12 @@ impl GpuViewport {
                 ambient_occlusion,
             });
         }
-        self.renderer.upload_mesh_draws(vertices, indices, draws).map_err(|e| e.to_string())?;
+        let previous_texture_bytes = self.mesh_texture_bytes;
+        self.set_external_payload_bytes(texture_bytes, self.skin_gpu_payload_bytes)?;
+        if let Err(error) = self.renderer.upload_mesh_draws(vertices, indices, draws) {
+            let _ = self.set_external_payload_bytes(previous_texture_bytes, self.skin_gpu_payload_bytes);
+            return Err(error.to_string());
+        }
         self.mesh_textures = textures;
         self.mesh_texture_bytes = texture_bytes;
         self.mesh_dirty = true;
