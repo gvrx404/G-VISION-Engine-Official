@@ -21,4 +21,6 @@ cargo run --locked -p gv-player --features audio -- --project Game-engine/Delive
 
 In Player, press **Play**, hold **W** across the route, press **Space** near the green pickup beacon, then press **Space** near the amber delivery beacon. **Shift** runs and **C** crouches. Delivery progress can be saved with **Save Delivery**.
 
+The portable release export is under `Game-engine/Delivery-Slice-Windows-2`. Run `.\gv-player.exe --project .\project` from that folder.
+
 The slice uses the current box-based character and collision path. Its ramps and rocks are authored scene boxes; the river uses the shared water-region runtime. It does not yet include a character rig or a carved terrain mesh.

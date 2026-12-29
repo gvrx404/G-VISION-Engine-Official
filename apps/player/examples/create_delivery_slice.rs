@@ -61,7 +61,7 @@ fn scene() -> SceneDocument {
     ));
     objects.push(box_object(
         "East slope",
-        Vec3::new(220.0, 4.0, 500.0),
+        Vec3::new(220.0, 4.0, 440.0),
         Vec3::new(55.0, 8.0, 48.0),
         [0.42, 0.35, 0.24, 0.0],
         false,
@@ -69,7 +69,7 @@ fn scene() -> SceneDocument {
     objects[2].rotation = Quat::from_rotation_z(0.15);
     objects.push(box_object(
         "West slope",
-        Vec3::new(750.0, 4.0, 500.0),
+        Vec3::new(750.0, 4.0, 560.0),
         Vec3::new(55.0, 8.0, 48.0),
         [0.38, 0.31, 0.23, 0.0],
         false,
