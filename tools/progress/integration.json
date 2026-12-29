@@ -303,7 +303,12 @@
         {
           "id": "cook",
           "name": "Produce a reproducible asset bundle for the selected project and entry scene",
-          "status": "planned"
+          "status": "partial",
+          "verification": "For an identical project tree and executable, repeated package generation emits byte-identical PACKAGE.json inventories (`repeated_packaging_has_a_deterministic_file_inventory`). Package verification checks the copied project. Deterministic asset cooking and transformed asset bundling remain unverified.",
+          "paths": [
+            "apps/player/src/package.rs",
+            "docs/ENGINE_INTEGRATION.md"
+          ]
         },
         {
           "id": "runtime",
