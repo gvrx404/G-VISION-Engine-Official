@@ -6105,6 +6105,32 @@ impl RenderBackend for Frame<'_> {
 #[cfg(test)]
 mod frustum_tests {
     use super::*;
+    use bytemuck::Zeroable;
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn skin_transfer_buffer_is_admitted_before_linking() {
+        let mut renderer =
+            ForwardRenderer::new(GpuContext::headless().unwrap(), TextureFormat::Rgba8Unorm, 32, 32).unwrap();
+        let vertices = [
+            MeshVertex { position: [0., 0., 0.], normal: [0., 1., 0.], ..MeshVertex::zeroed() },
+            MeshVertex { position: [1., 0., 0.], normal: [0., 1., 0.], ..MeshVertex::zeroed() },
+            MeshVertex { position: [0., 0., 1.], normal: [0., 1., 0.], ..MeshVertex::zeroed() },
+        ];
+        renderer.upload_mesh(&vertices, &[0, 1, 2]).unwrap();
+        let skin_vertex = crate::skinning::SkinVertex {
+            position: [0., 0., 0., 1.],
+            normal: [0., 1., 0., 0.],
+            joints: [0; 4],
+            weights: [1., 0., 0., 0.],
+        };
+        let skin = crate::skinning::GpuSkinning::new(&renderer.gpu, &[skin_vertex], &[glam::Mat4::IDENTITY]).unwrap();
+        let current = renderer.tracked_gpu_memory_bytes().unwrap();
+        renderer.set_tracked_gpu_payload_budget(Some(current + 3)).unwrap();
+        assert!(renderer.update_skinned_mesh(&skin, (glam::Vec3::ZERO, glam::Vec3::ONE)).is_err());
+        assert!(renderer.mesh_buffers.as_ref().unwrap().skin_target.is_none());
+        assert_eq!(renderer.tracked_gpu_memory_bytes().unwrap(), current);
+    }
 
     #[test]
     fn screen_attachment_budget_checks_resize_dimensions() {
