@@ -13,6 +13,7 @@ pub mod gltf_mesh;
 pub mod gltf_reimport;
 pub mod gltf_settings;
 pub mod gltf_skeleton;
+pub mod material_texture;
 pub mod mesh;
 pub mod mesh_asset;
 pub mod mesh_loader;

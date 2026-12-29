@@ -30,6 +30,28 @@ from the manifest. Model requests choose glTF and keep its referenced binary
 and texture sidecars in their expected relative paths. No source assets are
 checked into Git.
 
+## First renderer hookup
+
+`gv-assets::material_texture::decode_material_texture` decodes bounded PNG/JPEG
+images into the existing `MaterialTexture` shape. The headless
+`island_benchmark` example uploads the 4K diffuse, OpenGL normal, ARM and AO
+maps through `ForwardRenderer::upload_mesh_draws`, loads the 4K Kloofendal HDRI
+into the existing sky panorama path, and writes an actual WGPU-rendered image.
+It reuses the current island and analytic water meshes.
+
+```powershell
+python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k
+python tools/assets/fetch_polyhaven.py --asset kloofendal_48d_partly_cloudy_puresky --resolution 4k
+cargo run --locked --release -p gv-render-wgpu --features visual-jolt --example island_benchmark
+```
+
+The first local capture ran on an NVIDIA GeForce RTX 3050 at 1280 × 720 and
+contains 6,561 terrain vertices and 12,800 terrain triangles. It proves the
+asset decode, PBR map upload and HDR sky path execute in G-VISION. The current
+80 m prototype still has a simple island silhouette and no vegetation; it is
+not visually comparable to the reference image. The generated PNG and raw
+Poly Haven files stay under ignored `target/` and `assets/source/` directories.
+
 This is source acquisition, not yet G-VISION import or a completed island
 scene. Existing engine pieces include deterministic terrain scatter and
 streaming, GPU-instanced vegetation with wind, water surfaces, atmosphere

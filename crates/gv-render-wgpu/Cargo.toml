@@ -52,6 +52,10 @@ name = "character_view"
 required-features = ["visual-jolt"]
 
 [[example]]
+name = "island_benchmark"
+required-features = ["visual-jolt"]
+
+[[example]]
 name = "world_view"
 required-features = ["world-vegetation"]
 
