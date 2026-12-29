@@ -60,11 +60,18 @@ def parse_report(source):
         if any(not math.isfinite(value) or value <= 0 for value in metrics.values()):
             raise ValueError(f"Invalid {key} workload measurement")
         if delivery[0] is not None:
+            if key != "traversal":
+                raise ValueError("Box runtime workload cannot include delivery results")
+            delivery_ticks, score, integrity = map(int, delivery)
+            if delivery_ticks > metrics["ticks"] or score < 0 or not 0 <= integrity <= 100:
+                raise ValueError("Invalid traversal delivery results")
             metrics.update({
-                "delivery_ticks": int(delivery[0]),
-                "score": int(delivery[1]),
-                "integrity_percent": int(delivery[2]),
+                "delivery_ticks": delivery_ticks,
+                "score": score,
+                "integrity_percent": integrity,
             })
+        elif key == "traversal":
+            raise ValueError("Traversal workload is missing delivery results")
         workloads[key] = metrics
     if set(workloads) != {"box_runtime", "traversal"}:
         raise ValueError("PlaySession log must contain both workload summaries")

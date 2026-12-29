@@ -44,6 +44,14 @@ class PlaySessionReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid box_runtime"):
             parse_report(invalid)
 
+    def test_rejects_impossible_delivery_results(self):
+        invalid_integrity = LOG.replace("integrity=100%", "integrity=101%")
+        with self.assertRaisesRegex(ValueError, "Invalid traversal delivery results"):
+            parse_report(invalid_integrity)
+        missing_result = LOG.replace(", delivery_ticks=1242, score=5354, integrity=100%", "")
+        with self.assertRaisesRegex(ValueError, "missing delivery results"):
+            parse_report(missing_result)
+
 
 if __name__ == "__main__":
     unittest.main()
