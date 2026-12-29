@@ -36,17 +36,21 @@ fn main() {
         PlaySession::new(&objects, physics, Duration::from_nanos(7_812_500), 8).expect("valid benchmark session");
 
     let start = Instant::now();
+    let mut worst_tick = Duration::ZERO;
     for _ in 0..TICKS {
+        let tick_start = Instant::now();
         assert_eq!(
             session.tick_fixed(&mut objects, Duration::from_nanos(7_812_500)),
             gv_core::visual_script::playback::TickResult::Complete
         );
         std::hint::black_box(&objects);
+        worst_tick = worst_tick.max(tick_start.elapsed());
     }
     let elapsed = start.elapsed();
     println!(
-        "PlaySession box-runtime baseline: objects={OBJECTS}, ticks={TICKS}, elapsed={elapsed:?}, ns/tick={:.0}, ticks/s={:.0}",
+        "PlaySession box-runtime baseline: objects={OBJECTS}, ticks={TICKS}, elapsed={elapsed:?}, ns/tick={:.0}, worst_tick={:.2?}, ticks/s={:.0}",
         elapsed.as_nanos() as f64 / TICKS as f64,
+        worst_tick,
         TICKS as f64 / elapsed.as_secs_f64(),
     );
 
@@ -88,7 +92,9 @@ fn main() {
     assert!(route.interact_delivery(route_objects[0].position).expect("pickup interaction"));
     let mut footstep_events = Vec::new();
     let route_start = Instant::now();
+    let mut route_worst_tick = Duration::ZERO;
     for _ in 0..TICKS {
+        let tick_start = Instant::now();
         route.set_character_input(Vec3::X, true, false, false);
         assert_eq!(
             route.tick_fixed(&mut route_objects, Duration::from_nanos(7_812_500)),
@@ -99,11 +105,12 @@ fn main() {
             assert!(route.interact_delivery(route_objects[0].position).expect("delivery interaction"));
         }
         std::hint::black_box((&route_objects, &footstep_events));
+        route_worst_tick = route_worst_tick.max(tick_start.elapsed());
     }
     let route_elapsed = route_start.elapsed();
     let result = route.delivery_result().expect("route completed during recorded ticks");
     println!(
-        "PlaySession traversal workload: objects={OBJECTS}, ticks={TICKS}, elapsed={route_elapsed:?}, ns/tick={:.0}, ticks/s={:.0}, delivery_ticks={}, score={}, integrity={}%",
+        "PlaySession traversal workload: objects={OBJECTS}, ticks={TICKS}, elapsed={route_elapsed:?}, ns/tick={:.0}, worst_tick={route_worst_tick:.2?}, ticks/s={:.0}, delivery_ticks={}, score={}, integrity={}%",
         route_elapsed.as_nanos() as f64 / TICKS as f64,
         TICKS as f64 / route_elapsed.as_secs_f64(),
         result.elapsed_ticks,
