@@ -54,6 +54,8 @@ jobs:
           )
           $hostInfo | Set-Content $log
           Write-Output $hostInfo
+          python -m unittest discover -s tools/benchmarks -p 'test_play_session_report.py' -q
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $benchLog = 'target/play-session-cpu-bench.txt'
           cargo bench --locked -p gv-runtime --bench play_session *> $benchLog
           $benchExit = $LASTEXITCODE
@@ -63,6 +65,8 @@ jobs:
             Get-Content $benchLog -Tail 80
             exit $benchExit
           }
+          python tools/benchmarks/play_session_report.py --input $log --output target/play-session-cpu.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -70,6 +74,7 @@ jobs:
           path: |
             target/cowt-cpu.json
             target/play-session-cpu.txt
+            target/play-session-cpu.json
   benchmark:
     # Enable only on the dedicated machine that produced the stored baseline.
     if: github.event_name != 'pull_request' && vars.COWT_BENCHMARK_RUNNER == 'enabled'
