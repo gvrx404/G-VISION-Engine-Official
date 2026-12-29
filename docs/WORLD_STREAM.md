@@ -153,6 +153,17 @@ passed with p95 0.179 ms, zero missing centers, zero hitches and 16 peak
 resident regions. This is a paced CPU streaming check over 1.536 km per side.
 It excludes rendering, physics and total process memory. The full 16 km CPU traversal result is recorded below.
 
+Two additional local Windows 11 release gates ran on 2026-12-29. The default
+24 x 24 route completed 1,152 frames over 1.536 km with p95 update work of
+0.116 ms and maximum work of 0.331 ms. The 32 x 32 route completed 2,048
+frames over 2.048 km with p95 work of 0.079 ms and maximum work of 0.193 ms.
+Both used prefetch, had zero missing centers and hitches, and peaked at 16
+resident regions against limits of 25 regions and 4 ms p95. Elapsed times were
+19.489 s and 34.664 s. These are CPU streaming measurements; they exclude
+rendering, physics and total process memory. Raw reports were written under
+`target/world-stream-gate-20261229.json` and
+`target/world-stream-gate-32x32-20261229.json`.
+
 The [16 km CPU traversal](../benchmarks/results/world-stream-16km-ryzen7600x.json)
 passed on Windows with 62,500 paced frames, zero missing centers, zero hitches,
 16 peak resident regions and p95 update work of 0.085 ms. Maximum update work
