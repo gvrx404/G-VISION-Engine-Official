@@ -328,7 +328,13 @@
         {
           "id": "portable",
           "name": "Launch on a clean Windows machine without the source workspace or toolchain",
-          "status": "planned"
+          "status": "partial",
+          "verification": "The Windows MSVC release build statically links the Visual C++ runtime. A fresh native+audio package passed --verify-package and its bundled Player passed --check-project on the development machine; its PE import table contains no MSVC runtime DLLs. Clean-machine startup remains unverified.",
+          "paths": [
+            ".cargo/config.toml",
+            "apps/player/src/package.rs",
+            "docs/ENGINE_INTEGRATION.md"
+          ]
         }
       ]
     },
