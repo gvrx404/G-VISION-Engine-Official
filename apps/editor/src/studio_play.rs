@@ -140,6 +140,29 @@ mod tests {
         assert!(objects[0].position.y > 0.4, "{:?}", objects[0].position);
     }
 
+    #[cfg(feature = "native")]
+    #[test]
+    fn native_studio_play_climbs_the_delivery_project_ridge() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Game-engine/Delivery-Slice");
+        let project = gv_project::open_document(&root).expect("delivery project should open");
+        let mut objects = project.scene.objects;
+        let transforms = super::super::world_transforms(&objects).expect("scene transforms should be valid");
+        let mut meshes = studio_mesh::MeshLibrary::default();
+        meshes.set_project_root(Some(root.clone()));
+        meshes.update(&objects, &transforms);
+        let mut session = start_session_in_project(&objects, &meshes, Some(&root)).expect("native play should start");
+        let step = std::time::Duration::from_nanos(7_812_500);
+        session.set_character_input(glam::Vec3::X, true, false, false);
+        for _ in 0..4_500 {
+            assert_eq!(session.tick_fixed(&mut objects, step), super::super::studio_script::TickResult::Complete);
+            if objects[0].position.x > 205.0 {
+                break;
+            }
+        }
+        assert!(objects[0].position.x > 205.0, "Studio Play did not cross the ridge: {:?}", objects[0].position);
+        assert!(objects[0].position.y > 4.0, "Studio Play did not climb the ridge: {:?}", objects[0].position);
+    }
+
     #[test]
     fn project_water_file_drives_river_current_in_studio_play() {
         let root = std::env::temp_dir().join(format!("gv-studio-water-{}", uuid::Uuid::new_v4()));
@@ -149,10 +172,12 @@ mod tests {
         let mut objects = vec![character()];
         let mut session =
             start_session_in_project(&objects, &studio_mesh::MeshLibrary::default(), Some(&root)).unwrap();
-        assert_eq!(
-            session.tick_fixed(&mut objects, std::time::Duration::from_millis(10)),
-            super::super::studio_script::TickResult::Complete
-        );
+        for _ in 0..50 {
+            assert_eq!(
+                session.tick_fixed(&mut objects, std::time::Duration::from_millis(10)),
+                super::super::studio_script::TickResult::Complete
+            );
+        }
         assert!(objects[0].position.x > 0.0);
         std::fs::remove_dir_all(root).unwrap();
     }

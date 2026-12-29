@@ -104,6 +104,7 @@ impl CapsuleMotion {
                 target - result.position,
                 [ignored, Some(anchor.body)],
                 padding,
+                false,
             )?;
             result.position = part.position;
             result.grounded |= part.grounded;
@@ -161,7 +162,17 @@ impl CapsuleMotion {
         displacement: Vec3,
         ignored: Option<RigidBody>,
     ) -> Result<MotionResult, SweepError> {
-        self.slide_excluding(physics, position, displacement, [ignored, None])
+        self.slide_excluding(physics, position, displacement, [ignored, None], false)
+    }
+
+    fn move_and_slide_with_slope_limit(
+        &self,
+        physics: &Physics,
+        position: Vec3,
+        displacement: Vec3,
+        ignored: Option<RigidBody>,
+    ) -> Result<MotionResult, SweepError> {
+        self.slide_excluding(physics, position, displacement, [ignored, None], true)
     }
 
     fn slide_excluding(
@@ -170,8 +181,9 @@ impl CapsuleMotion {
         position: Vec3,
         displacement: Vec3,
         ignored: [Option<RigidBody>; 2],
+        reject_steep_uphill: bool,
     ) -> Result<MotionResult, SweepError> {
-        self.slide_with_padding(physics, position, displacement, ignored, 0.)
+        self.slide_with_padding(physics, position, displacement, ignored, 0., reject_steep_uphill)
     }
 
     fn slide_with_padding(
@@ -181,6 +193,7 @@ impl CapsuleMotion {
         displacement: Vec3,
         ignored: [Option<RigidBody>; 2],
         padding: f32,
+        reject_steep_uphill: bool,
     ) -> Result<MotionResult, SweepError> {
         if !self.valid() || !crate::valid(position) || !crate::valid(displacement) {
             return Err(SweepError::InvalidInput);
@@ -211,7 +224,7 @@ impl CapsuleMotion {
                 position += remaining;
                 break;
             };
-            let normal = if hit.normal.y > 0. && hit.normal.y < self.min_ground_normal_y {
+            let normal = if reject_steep_uphill && hit.normal.y > 0. && hit.normal.y < self.min_ground_normal_y {
                 Vec3::new(hit.normal.x, 0., hit.normal.z).normalize_or_zero()
             } else {
                 hit.normal
@@ -219,7 +232,12 @@ impl CapsuleMotion {
             grounded |= hit.normal.y >= self.min_ground_normal_y && hit.normal.y > 0.;
             last_contact = Some(hit);
             if hit.fraction <= 0. {
-                break;
+                let into = remaining.dot(normal);
+                if into >= -0.00001 {
+                    break;
+                }
+                remaining -= normal * into;
+                continue;
             }
             let travel = (hit.fraction - self.skin / distance).clamp(0., 1.);
             position += remaining * travel;
@@ -251,7 +269,7 @@ impl CapsuleMotion {
         if !max_step.is_finite() || !(0.001..=2.).contains(&max_step) {
             return Err(SweepError::InvalidInput);
         }
-        let baseline = self.move_and_slide(physics, position, displacement, ignored)?;
+        let baseline = self.move_and_slide_with_slope_limit(physics, position, displacement, ignored)?;
         if displacement.y.abs() > 0.00001
             || baseline.last_contact.is_none()
             || displacement.length_squared() < 1e-8
@@ -271,7 +289,7 @@ impl CapsuleMotion {
         if !crate::valid(raised + displacement) {
             return Ok(baseline);
         }
-        let forward = self.move_and_slide(physics, raised, displacement, ignored)?;
+        let forward = self.move_and_slide_with_slope_limit(physics, raised, displacement, ignored)?;
         let down = -Vec3::Y * (max_step + self.skin * 3.);
         let Some(landing) =
             physics.sweep_capsule_contact(forward.position, down, self.radius, self.half_height, ignored)?
@@ -521,7 +539,7 @@ mod tests {
         assert!(motion.ground_probe(&physics, position, 0.8, None).unwrap().is_none());
         let initial_height = position.y;
         for _ in 0..20 {
-            position = motion.move_and_slide(&physics, position, Vec3::X * 0.1, None).unwrap().position;
+            position = motion.move_with_step(&physics, position, Vec3::X * 0.1, 0.35, None).unwrap().position;
         }
         assert!(position.y < initial_height + 0.1, "capsule climbed an unwalkable slope: {position:?}");
     }

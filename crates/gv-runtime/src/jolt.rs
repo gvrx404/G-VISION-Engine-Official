@@ -130,10 +130,33 @@ impl JoltSession {
             {
                 self.current_displacement = Vec2::ZERO;
             }
-            let Some(vertical) =
-                self.motion.move_and_slide(&self.physics, stepped.position, Vec3::Y * delta.y, Some(body)).ok()
-            else {
-                return false;
+            let vertical = if delta.y <= 0.0 {
+                let probe_distance = (-delta.y).max(self.motion.skin * 3.0);
+                if let Some(contact) =
+                    self.motion.ground_probe(&self.physics, stepped.position, probe_distance, Some(body)).ok().flatten()
+                {
+                    let travel =
+                        (contact.fraction - self.motion.skin / probe_distance).clamp(0.0, 1.0) * probe_distance;
+                    gv_jolt::character_motion::MotionResult {
+                        position: stepped.position - Vec3::Y * travel,
+                        grounded: true,
+                        last_contact: Some(contact),
+                    }
+                } else {
+                    let Some(result) =
+                        self.motion.move_and_slide(&self.physics, stepped.position, Vec3::Y * delta.y, Some(body)).ok()
+                    else {
+                        return false;
+                    };
+                    result
+                }
+            } else {
+                let Some(result) =
+                    self.motion.move_and_slide(&self.physics, stepped.position, Vec3::Y * delta.y, Some(body)).ok()
+                else {
+                    return false;
+                };
+                result
             };
             let grounded = delta.y <= 0.0
                 && self

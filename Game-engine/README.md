@@ -10,17 +10,17 @@ From `D:\G-vision`, run:
 cargo run --locked -p gv-player --example create_delivery_slice -- Game-engine/Delivery-Slice
 ```
 
-The generator refuses to replace an existing folder. It creates a 1,000 m × 1,000 m project with a 900 m delivery route, two ramp blocks, rocks, pickup and delivery beacons, and a river current region.
+The generator refuses to replace an existing folder. It creates a 1,000 m × 1,000 m project with a 900 m delivery route, a walkable mesh ridge across the route, off-route rock obstacles, pickup and delivery beacons, and a river current region.
 
 ## Validate and run
 
 ```powershell
 cargo run --locked -p gv-player -- --check-project Game-engine/Delivery-Slice
-cargo run --locked -p gv-player --features audio -- --project Game-engine/Delivery-Slice
+cargo run --locked -p gv-player --features "native audio" -- --project Game-engine/Delivery-Slice
 ```
 
-In Player, press **Play**, hold **W** across the route, press **Space** near the green pickup beacon, then press **Space** near the amber delivery beacon. **Shift** runs and **C** crouches. Delivery progress can be saved with **Save Delivery**.
+In the native Player build, press **Play**, hold **W** across the route, press **Space** near the green pickup beacon, then press **Space** near the amber delivery beacon. **Shift** runs and **C** crouches. Delivery progress can be saved with **Save Delivery**. Build Studio with `cargo run --locked -p gv-editor --features native --bin gv-studio -- --project Game-engine/Delivery-Slice` to try the same route in Studio Play.
 
-The portable release export is under `Game-engine/Delivery-Slice-Windows-2`. Run `.\gv-player.exe --project .\project` from that folder.
+To create a portable native Windows export, run `cargo run --release --locked -p gv-player --features native -- --package Game-engine/Delivery-Slice Game-engine/Delivery-Slice-Windows-M3`, then run `Game-engine/Delivery-Slice-Windows-M3/gv-player.exe --project Game-engine/Delivery-Slice-Windows-M3/project`.
 
-The slice uses the current box-based character and collision path. Its ramps and rocks are authored scene boxes; the river uses the shared water-region runtime. It does not yet include a character rig or a carved terrain mesh.
+The mesh ridge is a collision surface in native builds; the default box backend cannot climb it. The river uses the shared water-region runtime. The slice does not yet include a character rig or a carved terrain mesh.

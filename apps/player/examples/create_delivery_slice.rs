@@ -39,6 +39,12 @@ fn run() -> Result<(), String> {
         b"GWW1 0.25\nbody 480 0 520 1000 0.8 0.0 0.35\n",
         64 * 1024,
     )?;
+    gv_project::write_asset(
+        &project,
+        std::path::Path::new("assets/meshes/delivery-ridge.obj"),
+        DELIVERY_RIDGE_OBJ.as_bytes(),
+        64 * 1024,
+    )?;
     println!("Created 1 km delivery project at {}", project.display());
     Ok(())
 }
@@ -52,6 +58,15 @@ fn scene() -> SceneDocument {
         true,
     )];
     objects[0].camera = Some(PlayCamera { yaw: -std::f32::consts::FRAC_PI_2, pitch: -0.18, distance: 12.0, fov: 62.0 });
+    let mut ridge = box_object(
+        "Delivery ridge · walkable mesh slope",
+        Vec3::new(200.0, 0.0, 500.0),
+        Vec3::ONE,
+        [0.42, 0.35, 0.24, 0.0],
+        false,
+    );
+    ridge.mesh = Some("delivery-ridge.obj".into());
+    objects.push(ridge);
     objects.push(box_object(
         "Open ground · 1 km²",
         Vec3::new(500.0, -0.5, 500.0),
@@ -66,7 +81,7 @@ fn scene() -> SceneDocument {
         [0.42, 0.35, 0.24, 0.0],
         false,
     ));
-    objects[2].rotation = Quat::from_rotation_z(0.15);
+    objects[3].rotation = Quat::from_rotation_z(0.15);
     objects.push(box_object(
         "West slope",
         Vec3::new(750.0, 4.0, 560.0),
@@ -74,7 +89,7 @@ fn scene() -> SceneDocument {
         [0.38, 0.31, 0.23, 0.0],
         false,
     ));
-    objects[3].rotation = Quat::from_rotation_z(-0.14);
+    objects[4].rotation = Quat::from_rotation_z(-0.14);
 
     for (name, position, size, color) in [
         ("North rock · 1", Vec3::new(350.0, 1.2, 475.0), Vec3::new(5.0, 2.4, 5.0), [0.34, 0.33, 0.31, 0.0]),
@@ -129,3 +144,27 @@ fn box_object(name: &str, position: Vec3, size: Vec3, material: [f32; 4], dynami
         camera: None,
     }
 }
+
+const DELIVERY_RIDGE_OBJ: &str = "# low ridge across the delivery route; ends extend below ground\n\
+v -40 -2 -6\n\
+v -40 -2 6\n\
+v -20 0 -6\n\
+v -20 0 6\n\
+v -5 5 -6\n\
+v -5 5 6\n\
+v 5 5 -6\n\
+v 5 5 6\n\
+v 20 0 -6\n\
+v 20 0 6\n\
+v 40 -2 -6\n\
+v 40 -2 6\n\
+f 1 4 3\n\
+f 1 2 4\n\
+f 3 6 5\n\
+f 3 4 6\n\
+f 5 8 7\n\
+f 5 6 8\n\
+f 7 10 9\n\
+f 7 8 10\n\
+f 9 12 11\n\
+f 9 10 12\n";

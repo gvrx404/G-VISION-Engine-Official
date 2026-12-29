@@ -10,7 +10,8 @@ fn checked_in_delivery_slice_completes_through_shared_runtime() {
     let route = DeliverySettings::read_file(&project_path.join("assets/delivery.json")).expect("route should load");
     let water = gv_runtime::water_config::WaterProjectSettings::read_file(&project_path.join("assets/water.gvwater"))
         .expect("water should load");
-    let mut objects = project.scene.objects;
+    // The default box backend cannot climb the sample's imported ridge mesh.
+    let mut objects = project.scene.objects.into_iter().filter(|object| object.mesh.is_none()).collect::<Vec<_>>();
     let physics = box_world_for_scene(&objects, &vec![None; objects.len()]).expect("sample physics should build");
     let step = Duration::from_nanos(7_812_500);
     let mut session = PlaySession::new(&objects, physics, step, 8).expect("sample session should start");
@@ -41,4 +42,41 @@ fn checked_in_delivery_slice_completes_through_shared_runtime() {
     assert_eq!(session.delivery_phase(), Some(DeliveryPhase::Delivered));
     assert!(result.score > 0);
     assert!(result.cargo_integrity_percent > 0);
+}
+
+#[cfg(feature = "native")]
+#[test]
+fn checked_in_delivery_slice_climbs_its_mesh_ridge_in_native_play() {
+    let project_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Game-engine/Delivery-Slice");
+    let project = gv_project::open_document(&project_path).expect("sample project should open");
+    let render = gv_viewport::prepare_project_scene(&project_path, &project.scene).expect("project meshes should load");
+    let mut objects = project.scene.objects;
+    let physics = box_world_for_scene(&objects, &render.mesh_local_half_extents).expect("sample physics should build");
+    let vertices = render.mesh_vertices.iter().map(|vertex| Vec3::from_array(vertex.position)).collect::<Vec<_>>();
+    let native = gv_runtime::jolt::world_for_scene(&objects, &vertices, &render.mesh_indices)
+        .expect("native sample physics should build");
+    assert!(
+        native
+            .character_motion
+            .ground_probe(&native.physics, Vec3::new(185.0, 2.57, 500.0), 0.2, None)
+            .expect("ridge ground query should succeed")
+            .is_some(),
+        "prepared ridge mesh should provide a walkable contact"
+    );
+    let step = Duration::from_nanos(7_812_500);
+    let mut session = PlaySession::new(&objects, physics, step, 8)
+        .expect("sample session should start")
+        .with_jolt_backend(native.physics, native.bodies, native.character_index, native.character_motion)
+        .expect("native controller should attach");
+    session.set_character_input(Vec3::X, true, false, false);
+
+    for _ in 0..4_500 {
+        assert_eq!(session.tick_fixed(&mut objects, step), TickResult::Complete);
+        if objects[0].position.x > 205.0 {
+            break;
+        }
+    }
+
+    assert!(objects[0].position.x > 205.0, "player did not cross the ridge: {:?}", objects[0].position);
+    assert!(objects[0].position.y > 4.0, "player did not climb the ridge: {:?}", objects[0].position);
 }
