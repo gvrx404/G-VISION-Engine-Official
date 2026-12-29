@@ -1,6 +1,10 @@
+import json
+import os
+import tempfile
 import unittest
+from pathlib import Path
 
-from delivery_route_gate import compare, parse_profile
+from delivery_route_gate import compare, latest_report, parse_profile
 
 
 PROFILE = """Adapter: NVIDIA GeForce RTX 3050
@@ -70,6 +74,44 @@ class DeliveryRouteGateTests(unittest.TestCase):
     def test_incomplete_profile_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "incomplete"):
             parse_profile("Adapter: NVIDIA GeForce RTX 3050\nWorkload: delivery-slice-native-v1\n")
+
+    def test_latest_report_selects_newest_complete_capture(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reports = []
+            for name, working_set in (("older", 10), ("newer", 20)):
+                report = root / name / "memory-report.json"
+                report.parent.mkdir()
+                report.write_text(json.dumps({
+                    "route_profile": PROFILE,
+                    "peak_working_set_bytes": working_set,
+                    "peak_sampled_private_bytes": working_set * 2,
+                }), encoding="utf-8")
+                os.utime(report, (1 if name == "older" else 2, 1 if name == "older" else 2))
+                reports.append(report)
+            selected, profile, memory = latest_report(root)
+
+        self.assertEqual(selected.name, "newer")
+        self.assertEqual(profile["ticks"], 31595)
+        self.assertEqual(memory["peak_working_set_bytes"], 20)
+
+    def test_latest_incomplete_capture_fails_instead_of_using_stale_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            older = root / "older" / "memory-report.json"
+            older.parent.mkdir()
+            older.write_text(json.dumps({
+                "route_profile": PROFILE,
+                "peak_working_set_bytes": 10,
+                "peak_sampled_private_bytes": 20,
+            }), encoding="utf-8")
+            newer = root / "newer" / "memory-report.json"
+            newer.parent.mkdir()
+            newer.write_text("{}", encoding="utf-8")
+            os.utime(older, (1, 1))
+            os.utime(newer, (2, 2))
+            with self.assertRaises(KeyError):
+                latest_report(root)
 
 
 if __name__ == "__main__":
