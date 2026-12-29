@@ -1,0 +1,23 @@
+{
+  "pickup_position": [
+    25.0,
+    0.95,
+    500.0
+  ],
+  "delivery_position": [
+    925.0,
+    0.95,
+    500.0
+  ],
+  "pickup_radius_m": 5.0,
+  "delivery_radius_m": 6.0,
+  "cargo_mass_kg": 24.0,
+  "cargo_mount_position": [
+    0.0,
+    0.35,
+    -0.15
+  ],
+  "time_limit_ticks": 76800,
+  "time_score_per_tick": 1,
+  "integrity_score_per_percent": 25
+}
