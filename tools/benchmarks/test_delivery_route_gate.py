@@ -28,7 +28,7 @@ def baseline():
         "max_ms": {"fixed_tick": 0.1323, "cpu_submit": 0.2433, "gpu_pass": 0.9841},
         "memory_bytes": {
             "peak_working_set_bytes": 205279232,
-            "peak_sampled_private_bytes": 413261824,
+            "peak_sampled_private_bytes": 413204480,
             "renderer_tracked_gpu_payload_bytes": 95051260,
             "renderer_tracked_cpu_payload_bytes": 262629,
         },

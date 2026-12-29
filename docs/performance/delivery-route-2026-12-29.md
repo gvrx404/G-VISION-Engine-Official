@@ -20,7 +20,7 @@ Measured with `tools/bench/measure_delivery_route.ps1` on four successful runs o
 ## Memory
 
 - Process peak working set range: 204,398,592–205,279,232 bytes
-- Peak sampled private bytes range: 412,000,256–413,261,824 bytes, sampled every 50 ms
+- Peak sampled private bytes range: 412,000,256–413,204,480 bytes, sampled every 50 ms
 - Renderer tracked GPU payload: 95,051,260 bytes
 - Offscreen color target: 8,294,400 bytes
 - Renderer tracked CPU payload: 262,629 bytes

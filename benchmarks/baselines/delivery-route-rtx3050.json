@@ -18,7 +18,7 @@
   },
   "memory_bytes": {
     "peak_working_set_bytes": 205279232,
-    "peak_sampled_private_bytes": 413261824,
+    "peak_sampled_private_bytes": 413204480,
     "renderer_tracked_gpu_payload_bytes": 95051260,
     "renderer_tracked_cpu_payload_bytes": 262629
   },
