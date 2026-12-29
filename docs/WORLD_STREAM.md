@@ -224,6 +224,19 @@ enabled. Cloud history adds 31.6 MiB at 1080p while clouds are enabled; off, it
 uses only 16 bytes. The all-effects benchmark also verified budget rejection rollback and
 cycled effect targets off and on before rendering. The tracked GPU subtotal in
 that run was 24,262,392 bytes. Sampled process memory peaked at 135,176,192 bytes; this working-set sample excludes GPU VRAM.
+
+Two additional local RTX 3050 release samples ran on Windows 11 on 2026-12-29
+at 256 x 256. The default 4-region run measured 75 frames after warmup, with
+0.929 ms p95 wall time, 0.355 ms p95 render work, 79 collision hits, 22,165,220
+peak renderer GPU bytes, and 144,609,280 peak process RSS bytes. The larger
+8-region run used two water surfaces, four mesh variants, background decoding,
+and all screen effects. It measured 155 frames, with 1.136 ms p95 wall time,
+0.587 ms p95 render work, 159 collision hits, 24,787,944 peak renderer GPU
+bytes, and 139,870,208 peak process RSS bytes. Both completed without an
+allocation or device failure; the larger run also completed effect toggling and
+budget-rejection rollback. These are single-run 256 x 256 smoke samples, not a
+1080p frame-time baseline or a substitute for the recorded route gate.
+
 Studio's resolution menu now previews this screen-target estimate for each preset
 and marks choices above the configured screen-target cap before they are selected.
 A 512-byte cache budget evicted the 776-byte mesh after upload, leaving zero
