@@ -427,6 +427,43 @@ mod tests {
     }
 
     #[test]
+    fn package_verification_rejects_a_rehashed_project_with_an_invalid_mesh() {
+        let base = std::env::temp_dir().join(format!("gv-player-package-invalid-mesh-{}", uuid::Uuid::new_v4()));
+        let project_root = base.join("project-source");
+        let output = base.join("package");
+        let scene = gv_core::scene::SceneDocument {
+            objects: vec![gv_core::scene::SceneObject {
+                id: uuid::Uuid::new_v4(),
+                parent: None,
+                name: "Referenced mesh".into(),
+                position: glam::Vec3::ZERO,
+                size: glam::Vec3::ONE,
+                rotation: glam::Quat::IDENTITY,
+                mesh: Some("triangle.obj".into()),
+                material: gv_core::scene::DEFAULT_SCENE_MATERIAL,
+                pbr_override: None,
+                dynamic_body: false,
+                script: gv_core::scene::SceneProgram::default(),
+                camera: None,
+            }],
+            sun: gv_core::scene::SunSettings::default(),
+            point: gv_core::scene::PointSettings::default(),
+            spot: gv_core::scene::SpotSettings::default(),
+        };
+        gv_project::create(&project_root, &gv_core::scene::encode_document(&scene)).unwrap();
+        std::fs::write(project_root.join("assets/meshes/triangle.obj"), "v 0 0 0\nv 1 0 0\nv 0 0 1\nf 1 2 3\n")
+            .unwrap();
+        package_project(&project_root, &output, &std::env::current_exe().unwrap()).unwrap();
+
+        std::fs::write(output.join("project/assets/meshes/triangle.obj"), "not a mesh").unwrap();
+        refresh_manifest(&output);
+        let error = verify_package(&output).unwrap_err();
+        assert!(error.contains("Packaged project render preparation failed"), "{error}");
+        assert!(error.contains("triangle.obj"), "{error}");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
     fn package_verification_rejects_traversal_in_inventory_paths() {
         let base = std::env::temp_dir().join(format!("gv-player-package-path-{}", uuid::Uuid::new_v4()));
         let project_root = base.join("project-source");
