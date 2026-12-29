@@ -242,7 +242,7 @@
           "paths": [
             "crates/gv-render-wgpu/src/forward.rs",
             "crates/gv-render-wgpu/src/volumetric_clouds.rs",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "crates/gv-render-wgpu/examples/cloud_target_budget_benchmark.rs",
             "benchmarks/results/cloud-target-budget-rtx3050.json",
@@ -256,7 +256,7 @@
             "crates/gv-render-wgpu/src/forward.rs",
             "crates/gv-render-wgpu/examples/clustered_forward.rs",
             "benchmarks/results/clustered-forward-rtx3050.json",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs"
           ]
         },
@@ -270,7 +270,7 @@
             "crates/gv-render-wgpu/examples/sky_memory_benchmark.rs",
             "benchmarks/results/sky-memory-rtx3050.json",
             "benchmarks/results/integrated-world-rtx3050.json",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/FRAME_GRAPH.md"
           ]
@@ -290,7 +290,7 @@
           "status": "done",
           "paths": [
             "crates/gv-render-wgpu/src/forward.rs",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/FRAME_GRAPH.md"
           ]
@@ -305,7 +305,7 @@
             "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
             "benchmarks/results/environment-memory-rtx3050.json",
             "benchmarks/results/integrated-world-rtx3050.json",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/FRAME_GRAPH.md"
           ]
@@ -317,7 +317,7 @@
             "crates/gv-render-wgpu/src/forward.rs",
             "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
             "benchmarks/results/integrated-world-rtx3050.json",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/FRAME_GRAPH.md",
             "docs/WORLD_STREAM.md"
@@ -348,7 +348,7 @@
             "benchmarks/results/visibility-buffer-rtx3050.json",
             "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
             "benchmarks/results/integrated-world-rtx3050.json",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/FRAME_GRAPH.md",
             "docs/WORLD_STREAM.md"
@@ -365,7 +365,7 @@
             "benchmarks/results/virtual-texture-memory-rtx3050.json",
             "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
             "benchmarks/results/integrated-world-rtx3050.json",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/FRAME_GRAPH.md",
             "docs/WORLD_STREAM.md"
@@ -381,7 +381,7 @@
             "benchmarks/results/water-target-budget-rtx3050.json",
             "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
             "benchmarks/results/integrated-world-rtx3050.json",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/FRAME_GRAPH.md"
           ]
@@ -393,7 +393,7 @@
             "crates/gv-render-wgpu/src/forward.rs",
             "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
             "benchmarks/results/integrated-world-rtx3050.json",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/FRAME_GRAPH.md",
             "docs/WORLD_STREAM.md"
@@ -408,7 +408,7 @@
             "benchmarks/results/visibility-buffer-rtx3050.json",
             "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
             "benchmarks/results/integrated-world-rtx3050.json",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/FRAME_GRAPH.md"
           ]
@@ -423,7 +423,7 @@
             "benchmarks/results/virtual-texture-memory-rtx3050.json",
             "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
             "benchmarks/results/integrated-world-rtx3050.json",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/FRAME_GRAPH.md"
           ]
@@ -439,7 +439,7 @@
             "benchmarks/results/shadow-buffer-rtx3050.json",
             "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
             "benchmarks/results/integrated-world-rtx3050.json",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/FRAME_GRAPH.md",
             "docs/WORLD_STREAM.md"
@@ -453,7 +453,7 @@
             "crates/gv-render-wgpu/src/forward/point_shadows.rs",
             "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
             "benchmarks/results/integrated-world-rtx3050.json",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/FRAME_GRAPH.md"
           ]
@@ -508,7 +508,8 @@
           "name": "GPU viewport in Studio",
           "status": "partial",
           "paths": [
-            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "crates/gv-viewport/src/lib.rs",
             "crates/gv-render-wgpu/src/scene.wgsl"
           ]
         },
@@ -560,7 +561,8 @@
             "crates/gv-render-wgpu/src/scene.wgsl",
             "crates/gv-assets/src/gltf_mesh.rs",
             "crates/gv-assets/src/mesh.rs",
-            "apps/editor/src/studio_gpu.rs"
+            "apps/editor/src/bin/gv-studio.rs",
+            "crates/gv-viewport/src/lib.rs"
           ]
         },
         {
@@ -651,7 +653,7 @@
           "paths": [
             "crates/gv-render-wgpu/src/forward.rs",
             "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/FRAME_GRAPH.md"
           ]
@@ -683,7 +685,7 @@
             "crates/gv-render-wgpu/src/forward.rs",
             "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
             "benchmarks/results/integrated-world-rtx3050.json",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/FRAME_GRAPH.md",
             "docs/WORLD_STREAM.md"
@@ -709,7 +711,7 @@
             "crates/gv-render-wgpu/src/forward.rs",
             "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
             "benchmarks/results/integrated-world-rtx3050.json",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/WORLD_STREAM.md"
           ]
@@ -741,7 +743,8 @@
             "crates/gv-render-wgpu/src/volumetric_fog.rs",
             "crates/gv-render-wgpu/src/underwater.rs",
             "crates/gv-render-wgpu/examples/integrated_world_benchmark.rs",
-            "apps/editor/src/studio_gpu.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "crates/gv-viewport/src/lib.rs",
             "docs/FRAME_GRAPH.md",
             "benchmarks/results/integrated-world-rtx3050.json"
           ]
@@ -761,7 +764,7 @@
           "status": "done",
           "paths": [
             "crates/gv-render-wgpu/src/forward.rs",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/FRAME_GRAPH.md",
             "docs/PRODUCTION_ROADMAP.md",
@@ -774,7 +777,7 @@
           "status": "done",
           "paths": [
             "apps/editor/src/bin/gv-studio.rs",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "crates/gv-render-wgpu/src/forward.rs",
             "crates/gv-render-wgpu/examples/gpu_benchmark.rs",
             "docs/FRAME_GRAPH.md"
@@ -798,7 +801,7 @@
             "crates/gv-render-wgpu/src/environment.rs",
             "crates/gv-render-wgpu/src/virtual_texture.rs",
             "crates/gv-render-wgpu/src/partition_scene.rs",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "docs/ENGINEERING_EXECUTION_QUEUE.md",
             "docs/FRAME_GRAPH.md",
@@ -1183,7 +1186,7 @@
           "paths": [
             "crates/gv-render-wgpu/src/water_surface.rs",
             "crates/gv-render-wgpu/src/forward.rs",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs"
           ]
         },
@@ -1193,7 +1196,7 @@
           "paths": [
             "crates/gv-render-wgpu/src/water_surface.rs",
             "crates/gv-render-wgpu/src/forward.rs",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "crates/gv-render-wgpu/examples/water_capacity_benchmark.rs",
             "benchmarks/results/water-capacity-rtx3050.json"
@@ -1205,7 +1208,7 @@
           "paths": [
             "crates/gv-render-wgpu/src/material_table.rs",
             "crates/gv-render-wgpu/src/forward.rs",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "crates/gv-render-wgpu/examples/indexed_forward.rs",
             "docs/INDEXED_MATERIALS.md"
@@ -1798,7 +1801,8 @@
           "status": "done",
           "paths": [
             "apps/editor/src/studio_animation.rs",
-            "apps/editor/src/studio_gpu.rs"
+            "apps/editor/src/bin/gv-studio.rs",
+            "crates/gv-viewport/src/lib.rs"
           ]
         },
         {
@@ -2062,7 +2066,7 @@
           "name": "Show Studio viewport color-target allocation estimate",
           "status": "done",
           "paths": [
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs"
           ]
         },
@@ -2070,7 +2074,7 @@
           "name": "Show retained Studio material texture allocation estimate",
           "status": "done",
           "paths": [
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs"
           ]
         },
@@ -2079,7 +2083,7 @@
           "status": "done",
           "paths": [
             "crates/gv-render-wgpu/src/forward.rs",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs"
           ]
         },
@@ -2097,7 +2101,7 @@
             "crates/gv-render-wgpu/src/forward.rs",
             "crates/gv-render-wgpu/src/shadow_atlas.rs",
             "crates/gv-render-wgpu/src/shadow_cascades.rs",
-            "apps/editor/src/studio_gpu.rs",
+            "crates/gv-viewport/src/lib.rs",
             "apps/editor/src/bin/gv-studio.rs"
           ]
         },
@@ -2208,7 +2212,8 @@
           "name": "Validate opened project scene presence and size",
           "status": "done",
           "paths": [
-            "apps/editor/src/studio_project.rs"
+            "apps/editor/src/project_check.rs",
+            "apps/editor/src/bin/gv-studio.rs"
           ]
         },
         {

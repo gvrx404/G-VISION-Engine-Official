@@ -38,6 +38,24 @@ class HistoryTests(unittest.TestCase):
     def test_empty_history_renders(self):
         self.assertIn("Daily totals", history.page([]))
 
+    @patch("history.load", return_value={"series": "fresh"})
+    @patch("history.git")
+    def test_malformed_old_snapshot_keeps_newer_history(self, git, _load):
+        def run(*args):
+            if args[0] == "log":
+                return "new 172804\nbroken 172800\nold 172799\n"
+            key = args[1].split(":")[0]
+            if key == "broken":
+                return '{"series": "fresh", invalid}'
+            return json.dumps({"series": "fresh", "groups": [
+                {"items": [{"status": "done"}]}
+            ]})
+
+        git.side_effect = run
+        points = history.collect()
+        self.assertEqual([point["date"] for point in points], ["1970-01-03"])
+        self.assertEqual(points[0]["production"]["done"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

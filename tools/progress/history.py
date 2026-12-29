@@ -1,6 +1,7 @@
 """Build daily progress history from the repository's first-parent snapshots."""
 import html
 import json
+import sys
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,7 +21,15 @@ def collect():
     days = {}
     for line in git("log", "--first-parent", "--format=%H %ct", "--", TRACKED).splitlines():
         commit, stamp = line.split()
-        snapshot = json.loads(git("show", f"{commit}:{TRACKED}"))
+        try:
+            snapshot = json.loads(git("show", f"{commit}:{TRACKED}"))
+        except json.JSONDecodeError as error:
+            # Historical snapshots predate the current publisher and may contain
+            # invalid JSON. Keep the newer points already collected and stop the
+            # backfill at the first broken commit.
+            print(f"warning: stopping history at malformed {TRACKED} in {commit}: {error}",
+                  file=sys.stderr)
+            break
         if snapshot["series"] != series:
             break
         day = datetime.fromtimestamp(int(stamp), timezone.utc).date().isoformat()

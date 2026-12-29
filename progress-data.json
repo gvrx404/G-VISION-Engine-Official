@@ -3,7 +3,7 @@
   "roadmap": {
     "total": 36,
     "done": 13,
-    "partial": 4
+    "partial": 10
   },
   "groups": [
     {
@@ -44,11 +44,14 @@
           "id": "migration",
           "name": "Upgrade and back up an older project through Studio with rollback on failure",
           "status": "partial",
-          "verification": "legacy_and_invalid_scenes; scene_lights_round_trip_and_legacy_default; conditional_script_scene_round_trips_and_legacy_script_version_stays_readable; saving_a_legacy_scene_creates_one_synced_pre_migration_backup; current_object_records_roundtrip_shared_scene_data; legacy_project_descriptor_migrates_only_after_scene_validation_and_keeps_backup; invalid_legacy_project_is_not_migrated_and_conflicting_backup_blocks_upgrade; project_open_uses_the_descriptor_selected_startup_scene; fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes. Studio retains outer scene and lighting document validation while GVSC object record encoding and decoding is shared in gv-core. GVPJ1 descriptors upgrade to GVPJ2 after startup-scene validation, preserve the original descriptor and reject unsafe startup paths. Scene-format migration and full export packaging remain.",
+          "verification": "legacy_and_invalid_scenes; scene_lights_round_trip_and_legacy_default; conditional_script_scene_round_trips_and_legacy_script_version_stays_readable; script_breakpoint_and_node_step_hold_physics_until_fixed_tick_resumes; shared_playback_runs_authored_events_and_reports_effect_failure; shared_playback_rejects_a_replaced_or_shorter_scene_without_indexing_it; decoded_document_executes_in_shared_runtime_without_editor_state; scene_hierarchy_validation_rejects_missing_parents_cycles_and_invalid_transforms; editor_world_transforms_match_shared_runtime_scene_composition; saving_a_legacy_scene_creates_one_synced_pre_migration_backup; current_object_records_roundtrip_shared_scene_data; shared_scene_document_carries_lighting_without_renderer_types; shared_document_codec_roundtrips_and_rejects_invalid_headers_and_settings; project_descriptor_and_scene_are_created_and_opened; invalid_scene_blocks_creation_and_legacy_migration; invalid_hierarchy_blocks_project_creation_and_legacy_migration; opened_project_scene_runs_in_the_shared_headless_playback; opened_project_mesh_uses_shared_asset_loader_and_viewport_batch; legacy_project_descriptor_migrates_only_after_scene_validation_and_keeps_backup; invalid_legacy_project_is_not_migrated_and_conflicting_backup_blocks_upgrade; project_open_uses_the_descriptor_selected_startup_scene; fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes; fresh_studio_process_accepts_delivery_project_with_skinned_character. gv-core owns SceneDocument, renderer-independent lighting settings, bounded GVSC document encoding/decoding, hierarchy validation, and UI-independent script playback. gv-project owns project creation, bounded descriptor parsing, safe project-contained asset resolution, startup-scene validation/loading, and guarded GVPJ1-to-GVPJ2 migration. gv-viewport::prepare_project_scene composes project mesh and primitive data with shared transforms for a CPU render batch. Studio retains backend capability checks, camera-count validation, scene-file replacement and migration backup policy. Session orchestration and full export packaging remain editor-owned.",
           "paths": [
             "apps/editor/src/bin/gv-studio.rs",
             "crates/gv-core/src/scene.rs",
-            "apps/editor/src/studio_project.rs",
+            "crates/gv-project/src/lib.rs",
+            "crates/gv-viewport/src/lib.rs",
+            "crates/gv-project/Cargo.toml",
+            "apps/editor/Cargo.toml",
             "docs/STUDIO_PHASES.md"
           ]
         }
@@ -124,7 +127,7 @@
           "id": "input",
           "name": "Bind named actions in Studio and retain them across project reloads",
           "status": "done",
-          "verification": "project_interact_binding_survives_reload_and_filters_key_repeats plus successful Studio --project --smoke launch",
+          "verification": "project_interact_binding_survives_reload_and_filters_key_repeats plus successful Studio --project --smoke launch; studio_play::tests::play_input_sampling_does_not_reenter_the_egui_context_lock",
           "paths": [
             "apps/editor/src/bin/gv-studio.rs",
             "apps/editor/src/studio_script.rs",
@@ -138,7 +141,7 @@
           "verification": "play_camera_persists_follows_and_restores_the_edit_view and renders_and_reuses_viewport_texture",
           "paths": [
             "apps/editor/src/bin/gv-studio.rs",
-            "apps/editor/src/studio_gpu.rs"
+            "crates/gv-viewport/src/lib.rs"
           ]
         },
         {
@@ -164,22 +167,25 @@
           "id": "assets",
           "name": "Import a mesh and textures, move the project and reopen it without broken references",
           "status": "partial",
-          "verification": "studio_import_repairs_missing_project_mesh_after_relocation; project_import_remains_loadable_after_moving_project_root; project_gltf_import_embeds_external_buffer_and_survives_relocation; asset_index_scans_saves_ids_and_reopens_after_project_relocation; fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes; fresh_studio_process_rejects_a_corrupted_referenced_mesh; fresh_studio_process_rejects_a_corrupted_project_scene; local_gltf_source_embeds_sidecars_on_reload. Interactive GPU-window reopen and full export remain unverified.",
+          "verification": "studio_import_repairs_missing_project_mesh_after_relocation; project_import_remains_loadable_after_moving_project_root; project_gltf_import_embeds_external_buffer_and_survives_relocation; asset_index_scans_saves_ids_and_reopens_after_project_relocation; fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes; fresh_studio_process_accepts_delivery_project_with_skinned_character; fresh_studio_process_rejects_a_corrupted_referenced_mesh; fresh_studio_process_rejects_a_corrupted_project_scene; local_gltf_source_embeds_sidecars_on_reload; mesh_loader::tests::decodes_and_validates_supported_source_mesh; mesh_loader::tests::rejects_unsupported_and_malformed_mesh_sources. Interactive GPU-window reopen and full export remain unverified. The opened_project_mesh_uses_shared_asset_loader_and_viewport_batch integration test also verifies project-resolved GVC decoding and mesh batching.",
           "paths": [
             "apps/editor/src/studio_mesh.rs",
+            "crates/gv-assets/src/mesh_loader.rs",
             "apps/editor/src/bin/gv-studio.rs",
             "apps/editor/tests/project_reopen.rs",
-            "docs/STUDIO_PHASES.md"
+            "docs/STUDIO_PHASES.md",
+            "crates/gv-terrain/src/cell.rs"
           ]
         },
         {
           "id": "material",
           "name": "Edit material parameters and confirm the same appearance during Play and after reload",
           "status": "done",
-          "verification": "project_material_override_survives_save_reload_and_play_render_data; object_pbr_override_reaches_gpu_mesh_and_can_be_cleared",
+          "verification": "project_material_override_survives_save_reload_and_play_render_data; object_pbr_override_reaches_gpu_mesh_and_can_be_cleared; mesh_instances_share_world_transform_material_and_index_offsets; mesh_section_textures_and_alpha_modes_survive_instance_batching; invalid_mesh_instance_does_not_partially_mutate_the_batch",
           "paths": [
             "apps/editor/src/bin/gv-studio.rs",
             "apps/editor/src/studio_mesh.rs",
+            "crates/gv-viewport/src/lib.rs",
             "docs/STUDIO_PHASES.md"
           ]
         },
@@ -297,22 +303,65 @@
         {
           "id": "validate",
           "name": "Report broken scene, script and asset references together before packaging",
-          "status": "planned"
+          "status": "partial",
+          "verification": "gv-viewport::prepare_project_scene reports every invalid or unresolved mesh reference in one deterministic diagnostic before decoding assets (project_scene_preparation_reports_all_invalid_mesh_references). PlaySession::new reports every incompatible impulse target together (`invalid_impulse_targets_are_rejected_before_play_starts`). Package creation and --verify-package both use scene validation, then run the shared Player::start_play setup to reject runtime script, physics and delivery setup that cannot initialize. Aggregating other script/runtime setup errors and malformed mesh contents remains unimplemented.",
+          "paths": [
+            "crates/gv-viewport/src/lib.rs",
+            "crates/gv-runtime/src/lib.rs",
+            "apps/player/src/package.rs",
+            "apps/player/src/main.rs",
+            "docs/ENGINE_INTEGRATION.md"
+          ]
         },
         {
           "id": "cook",
           "name": "Produce a reproducible asset bundle for the selected project and entry scene",
-          "status": "planned"
+          "status": "partial",
+          "verification": "For an identical project tree and executable, repeated package generation emits byte-identical PACKAGE.json inventories (`repeated_packaging_has_a_deterministic_file_inventory`). Package verification checks the copied project. Deterministic asset cooking and transformed asset bundling remain unverified.",
+          "paths": [
+            "apps/player/src/package.rs",
+            "tools/release/verify_windows_player.py",
+            "tools/release/test_windows_player.py",
+            ".github/workflows/ci.yml",
+            "docs/ENGINE_INTEGRATION.md"
+          ]
         },
         {
           "id": "runtime",
           "name": "Run the packaged scene with the same input, camera, scripts and physics outside Studio",
-          "status": "planned"
+          "status": "partial",
+          "verification": "clean_player_process_prepares_valid_project_and_rejects_missing_mesh verifies clean-process project open and render preparation. The ignored player_host_renders_a_project_frame_through_the_shared_viewport test ran successfully on the local adapter and submits a viewport frame (interactive window input remains unverified). gv-runtime PlaySession tests cover fixed-clock catch-up, Start impulse, pose sync, queued Space, breakpoint pause, node stepping, same-tick resume, invalid impulse-target rejection and identical fixed-step replay outcomes. Default Studio uses PlaySession and its graph inspector controls the same debugger state; Studio tests cover Play/Stop, Space, fixed stepping, breakpoint behavior and restoration. Player project integration opens a saved scripted scene, starts PlaySession, applies a Start impulse, advances physics, and verifies Stop leaves the authored scene intact. The packaged executable's `--smoke-project` path starts Play and advances one fixed tick without a GPU window (`package_cli_publishes_a_player_that_can_validate_the_copied_project`); `smoke_cli_rejects_invalid_play_setup_without_opening_a_window` checks nonzero exit and diagnostics for a project that cannot start Play. Player tests also cover camera axes and clean-process missing-mesh diagnostics. `player_input::tests::raw_play_keys_reach_the_character_controls` verifies movement, run, crouch, jump and both bracing inputs. Package creation rejects inventories larger than the verifier limit (`packaging_rejects_an_inventory_larger_than_the_verifier_limit`). Package verification rejects inventories missing the Player or startup project and preflights the packaged scene (`package_verification_rejects_an_inventory_missing_required_runtime_files`; `package_verification_rejects_a_rehashed_project_with_an_invalid_mesh`). Project integration verifies decoded mesh local half-extents feed the shared physics builder. Windows CI runs native+audio Clippy and `cargo test --locked -p gv-player --features \"native audio\" --test delivery_slice`, including Jolt ridge traversal and river/rain motion. Full Studio/player parity remains unverified.",
+          "paths": [
+            "apps/player/src/main.rs",
+            "apps/player/tests/project_startup.rs",
+            "apps/player/Cargo.toml",
+            "crates/gv-runtime/src/lib.rs",
+            "crates/gv-runtime/benches/play_session.rs",
+            "crates/gv-core/src/scene.rs",
+            "crates/gv-viewport/src/lib.rs",
+            "apps/editor/src/bin/gv-studio.rs",
+            "apps/editor/src/studio_script.rs",
+            "apps/editor/src/studio_script/graph_ui.rs",
+            "apps/editor/tests/project_reopen.rs",
+            "docs/ENGINE_INTEGRATION.md"
+          ]
         },
         {
           "id": "portable",
           "name": "Launch on a clean Windows machine without the source workspace or toolchain",
-          "status": "planned"
+          "status": "partial",
+          "verification": "The Windows MSVC release build statically links the Visual C++ runtime. A fresh native+audio package passed --verify-package and its bundled Player passed --smoke-project after copying the package into a fresh temporary folder and restricting `PATH` to `%SystemRoot%\\System32`; the smoke starts Play and advances one fixed tick without a GPU window. The PE import table contains no MSVC runtime DLLs and the relocated Player opened and closed its WGPU window. Windows CI runs native+audio Clippy and route tests, then tools/release/smoke_player.py to create, verify and smoke the tracked delivery project package, then checks PE imports; a separate Windows installation remains unverified.",
+          "paths": [
+            ".cargo/config.toml",
+            "apps/player/src/package.rs",
+            "apps/player/src/main.rs",
+            "apps/player/tests/project_startup.rs",
+            "tools/release/verify_windows_player.py",
+            "tools/release/test_windows_player.py",
+            "tools/release/smoke_player.py",
+            ".github/workflows/ci.yml",
+            "docs/ENGINE_INTEGRATION.md"
+          ]
         }
       ]
     },
@@ -323,12 +372,39 @@
         {
           "id": "automation",
           "name": "Exercise create, edit, save, reopen, Play and export in CI with a disposable project",
-          "status": "planned"
+          "status": "partial",
+          "verification": "Windows CI builds the native+audio Player, checks its PE imports, and runs tools/release/smoke_player.py to create a temporary package of the tracked Game-engine/Delivery-Slice project, verify its complete inventory, and run the packaged executable through one Play fixed tick. Smoke-helper tests verify the 90-second process bound, timeout propagation and nonzero-exit diagnostics. The full create/edit/save/reopen flow and disposable-project authoring remain unautomated.",
+          "paths": [
+            ".github/workflows/ci.yml",
+            "tools/release/smoke_player.py",
+            "tools/release/test_smoke_player.py",
+            "apps/player/src/package.rs",
+            "tools/progress/integration.json"
+          ]
         },
         {
           "id": "performance",
           "name": "Meet recorded CPU, GPU and memory targets on an agreed hardware matrix",
-          "status": "planned"
+          "status": "partial",
+          "verification": "Four local 1080p native delivery-route runs on an RTX 3050 each completed in 247 render samples and measured fixed-tick, CPU submission, GPU pass and process memory ranges. The dedicated GPU benchmark workflow runs the route profile, uploads raw timing and memory artifacts, and gates p95/max timing plus process/renderer memory against this four-run RTX 3050 baseline at 1.5×. Pass timing is not full interactive frame time and driver memory is not included; full-frame timing and the agreed hardware matrix remain outstanding. Nine local release runs of the 128-object PlaySession box and traversal CPU workloads are recorded separately; this microbenchmark excludes rendering and presentation. The hosted Windows 2022 CPU job completed successfully at workflow run 279 and its PlaySession output was archived; this is one hosted CPU sample with no full-frame timing. The PlaySession hosted artifact now includes its raw log and a parser-validated JSON report with runner, CPU, OS and workload fields. Two hosted Windows 2022 samples (runs 282 and 285) share the identified Xeon 8370C / Server 2022 runner and are recorded separately from local results. Hosted CI is configured to aggregate three compatible PlaySession runs while retaining per-run values. The first hosted three-sample aggregation attempt (run 287) completed the workloads but failed parsing a 3.58 ms worst-tick outlier; the parser now normalizes ns, µs, ms and s, with regression coverage, and the hosted rerun is pending. Hosted run 289 passed the three-sample aggregation on an AMD EPYC 7763 runner; its results are recorded separately from the Xeon runner samples.",
+          "paths": [
+            "apps/editor/examples/delivery_route_profile.rs",
+            "tools/bench/measure_delivery_route.ps1",
+            "tools/benchmarks/delivery_route_gate.py",
+            "tools/benchmarks/test_delivery_route_gate.py",
+            "benchmarks/baselines/delivery-route-rtx3050.json",
+            ".github/workflows/cowt-benchmark.yml",
+            "docs/performance/play-session-cpu-2026-12-29.md",
+            "docs/performance/play-session-cpu-github-windows-2022-2026-12-29.md",
+            "docs/performance/play-session-cpu-github-windows-2022-run-282-2026-12-29.md",
+            "docs/performance/delivery-route-2026-12-29.md",
+            "README.md",
+            "tools/benchmarks/play_session_report.py",
+            "tools/benchmarks/test_play_session_report.py",
+            "tools/benchmarks/aggregate_play_session_report.py",
+            "tools/benchmarks/test_aggregate_play_session_report.py",
+            "docs/performance/play-session-cpu-github-windows-2022-run-289-2026-12-29.md"
+          ]
         },
         {
           "id": "soak",
@@ -345,5 +421,5 @@
   ],
   "branch": "main",
   "dirty": false,
-  "head": "c8f0a6f"
+  "head": "8337087"
 }

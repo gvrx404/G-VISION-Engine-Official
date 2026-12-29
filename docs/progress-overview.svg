@@ -114,26 +114,26 @@
 <rect x="342.00" y="424.00" width="316.00" height="166.00" fill="#080808" stroke="#383838" stroke-width="0.7"/>
 <text x="356.00" y="451.00" font-size="17" fill="#eeeeee">Runtime export</text>
 <text x="603.00" y="451.00" font-size="14" fill="#aaaaaa">0/4</text>
-<g><title>Report broken scene, script and asset references together before packaging · planned</title>
-<rect x="356.00" y="466.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
+<g><title>Report broken scene, script and asset references together before packaging · partial</title>
+<rect x="356.00" y="466.00" width="66.00" height="66.00" fill="#e9bd42" stroke="none" stroke-width="0.7"/>
 </g>
-<g><title>Produce a reproducible asset bundle for the selected project and entry scene · planned</title>
-<rect x="428.00" y="466.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
+<g><title>Produce a reproducible asset bundle for the selected project and entry scene · partial</title>
+<rect x="428.00" y="466.00" width="66.00" height="66.00" fill="#e9bd42" stroke="none" stroke-width="0.7"/>
 </g>
-<g><title>Run the packaged scene with the same input, camera, scripts and physics outside Studio · planned</title>
-<rect x="500.00" y="466.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
+<g><title>Run the packaged scene with the same input, camera, scripts and physics outside Studio · partial</title>
+<rect x="500.00" y="466.00" width="66.00" height="66.00" fill="#e9bd42" stroke="none" stroke-width="0.7"/>
 </g>
-<g><title>Launch on a clean Windows machine without the source workspace or toolchain · planned</title>
-<rect x="572.00" y="466.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
+<g><title>Launch on a clean Windows machine without the source workspace or toolchain · partial</title>
+<rect x="572.00" y="466.00" width="66.00" height="66.00" fill="#e9bd42" stroke="none" stroke-width="0.7"/>
 </g>
 <rect x="662.00" y="424.00" width="316.00" height="166.00" fill="#080808" stroke="#383838" stroke-width="0.7"/>
 <text x="676.00" y="451.00" font-size="17" fill="#eeeeee">Release checks</text>
 <text x="923.00" y="451.00" font-size="14" fill="#aaaaaa">0/4</text>
-<g><title>Exercise create, edit, save, reopen, Play and export in CI with a disposable project · planned</title>
-<rect x="676.00" y="466.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
+<g><title>Exercise create, edit, save, reopen, Play and export in CI with a disposable project · partial</title>
+<rect x="676.00" y="466.00" width="66.00" height="66.00" fill="#e9bd42" stroke="none" stroke-width="0.7"/>
 </g>
-<g><title>Meet recorded CPU, GPU and memory targets on an agreed hardware matrix · planned</title>
-<rect x="748.00" y="466.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
+<g><title>Meet recorded CPU, GPU and memory targets on an agreed hardware matrix · partial</title>
+<rect x="748.00" y="466.00" width="66.00" height="66.00" fill="#e9bd42" stroke="none" stroke-width="0.7"/>
 </g>
 <g><title>Complete repeated project switches, Play cycles and streaming runs without resource growth · planned</title>
 <rect x="820.00" y="466.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
@@ -141,4 +141,4 @@
 <g><title>Publish a versioned build with compatibility notes and verified recovery instructions · planned</title>
 <rect x="892.00" y="466.00" width="66.00" height="66.00" fill="#555d68" stroke="#404040" stroke-width="0.7"/>
 </g>
-<text x="24.00" y="615.00" font-size="11" fill="#aaaaaa">Each square is one integration check · Source c8f0a6f</text></g></svg>
+<text x="24.00" y="615.00" font-size="11" fill="#aaaaaa">Each square is one integration check · Source 8337087</text></g></svg>
