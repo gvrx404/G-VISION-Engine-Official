@@ -50,6 +50,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: python tools/benchmarks/cowt.py --machine local-windows-cpu --output target/cowt-report.json --baseline benchmarks/baselines/cowt-local-gpu.json --gpu --visual-baseline benchmarks/reference/boxes-256-path.rgba --max-ratio 1.5
+      - name: Profile native delivery route at 1080p
+        shell: pwsh
+        run: ./tools/bench/measure_delivery_route.ps1
       - name: Compare directional cascade captures
         run: python tools/benchmarks/cascade_visual.py --baseline benchmarks/reference/cascades --output target/cascade-visual-report.json
       - name: Compare lighting and fixed-camera temporal captures
@@ -62,3 +65,8 @@ jobs:
             target/cowt-report.json
             target/cascade-visual-report.json
             target/lighting-visual-report.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: delivery-route-profile
+          path: target/delivery-route-profile/
