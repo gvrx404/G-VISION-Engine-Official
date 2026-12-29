@@ -104,7 +104,8 @@
         "scene_p95_ms": 0.497,
         "render_p95_ms": 0.293,
         "wall_max_ms": 1.149
-      }
+      },
+      "command": "cargo run --release --locked -p gv-render-wgpu --features world-physics --example integrated_world_benchmark -- --route-regions 6 --mesh-variants 4 --background-decode --decode-staging-budget 33554432 --mesh-upload-byte-budget 8388608"
     },
     {
       "water_surface_limit": 0,
@@ -194,7 +195,8 @@
         "scene_p95_ms": 0.517,
         "render_p95_ms": 0.293,
         "wall_max_ms": 1.14
-      }
+      },
+      "command": "cargo run --release --locked -p gv-render-wgpu --features world-physics --example integrated_world_benchmark -- --route-regions 6 --mesh-variants 4 --background-decode --decode-staging-budget 33554432 --mesh-upload-byte-budget 8388608"
     },
     {
       "water_surface_limit": 0,
@@ -284,7 +286,8 @@
         "scene_p95_ms": 0.529,
         "render_p95_ms": 0.32,
         "wall_max_ms": 1.147
-      }
+      },
+      "command": "cargo run --release --locked -p gv-render-wgpu --features world-physics --example integrated_world_benchmark -- --route-regions 6 --mesh-variants 4 --background-decode --decode-staging-budget 33554432 --mesh-upload-byte-budget 8388608"
     },
     {
       "water_surface_limit": 8,
@@ -374,7 +377,8 @@
         "scene_p95_ms": 0.504,
         "render_p95_ms": 0.37,
         "wall_max_ms": 1.275
-      }
+      },
+      "command": "cargo run --release --locked -p gv-render-wgpu --features world-physics --example integrated_world_benchmark -- --route-regions 6 --mesh-variants 4 --background-decode --decode-staging-budget 33554432 --mesh-upload-byte-budget 8388608 --water-surfaces 8"
     },
     {
       "water_surface_limit": 8,
@@ -464,7 +468,8 @@
         "scene_p95_ms": 0.478,
         "render_p95_ms": 0.412,
         "wall_max_ms": 1.171
-      }
+      },
+      "command": "cargo run --release --locked -p gv-render-wgpu --features world-physics --example integrated_world_benchmark -- --route-regions 6 --mesh-variants 4 --background-decode --decode-staging-budget 33554432 --mesh-upload-byte-budget 8388608 --water-surfaces 8"
     },
     {
       "water_surface_limit": 8,
@@ -554,7 +559,8 @@
         "scene_p95_ms": 0.536,
         "render_p95_ms": 0.368,
         "wall_max_ms": 1.554
-      }
+      },
+      "command": "cargo run --release --locked -p gv-render-wgpu --features world-physics --example integrated_world_benchmark -- --route-regions 6 --mesh-variants 4 --background-decode --decode-staging-budget 33554432 --mesh-upload-byte-budget 8388608 --water-surfaces 8"
     }
   ]
 }
