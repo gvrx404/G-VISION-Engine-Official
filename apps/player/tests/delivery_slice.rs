@@ -15,7 +15,7 @@ fn checked_in_delivery_slice_completes_through_shared_runtime() {
     let physics = box_world_for_scene(&objects, &vec![None; objects.len()]).expect("sample physics should build");
     let step = Duration::from_nanos(7_812_500);
     let mut session = PlaySession::new(&objects, physics, step, 8).expect("sample session should start");
-    session.start_delivery(route).expect("sample route should start");
+    session.start_delivery(route.clone()).expect("sample route should start");
     session.configure_water(water).expect("sample water should configure");
     assert!(session.interact_delivery(objects[0].position).expect("pickup should be accepted"));
     assert_eq!(session.delivery_phase(), Some(DeliveryPhase::Carrying));

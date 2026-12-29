@@ -23,6 +23,7 @@ fn run() -> Result<(), String> {
         delivery_radius_m: 6.0,
         cargo_mass_kg: 24.0,
         cargo_mount_position: [0.0, 0.35, -0.15],
+        cargo_object_name: Some("Cargo case".into()),
         time_limit_ticks: 76_800,
         time_score_per_tick: 1,
         integrity_score_per_percent: 25,

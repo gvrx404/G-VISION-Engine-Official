@@ -427,6 +427,9 @@ impl PlaySession {
                     }
                 }
             }
+            if !self.update_cargo_attachment_pose(objects) {
+                return TickResult::Failed;
+            }
             self.ticks = self.ticks.saturating_add(1);
             return TickResult::Complete;
         }
@@ -498,8 +501,42 @@ impl PlaySession {
         if !apply_scene_world_poses(objects, &positions, &rotations) {
             return TickResult::Failed;
         }
+        if !self.update_cargo_attachment_pose(objects) {
+            return TickResult::Failed;
+        }
         self.ticks = self.ticks.saturating_add(1);
         TickResult::Complete
+    }
+
+    fn update_cargo_attachment_pose(&self, objects: &mut [SceneObject]) -> bool {
+        let Some(delivery) = &self.delivery else { return true };
+        let Some(name) = delivery.cargo_object_name() else { return true };
+        if delivery.phase() == gv_gameplay::delivery_loop::DeliveryPhase::WaitingForPickup {
+            return true;
+        }
+        let mut matches = objects.iter().enumerate().filter(|(_, object)| object.name == name);
+        let Some((cargo_index, cargo_object)) = matches.next() else { return false };
+        if matches.next().is_some() || cargo_object.mesh.is_some() || cargo_object.dynamic_body {
+            return false;
+        }
+        let Some(transforms) = gv_core::scene::scene_world_transforms(objects) else { return false };
+        let Some(cargo_transform) = transforms.get(cargo_index) else { return false };
+        let (position, rotation) = match delivery.phase() {
+            gv_gameplay::delivery_loop::DeliveryPhase::WaitingForPickup => return true,
+            gv_gameplay::delivery_loop::DeliveryPhase::Carrying => {
+                let Some(character_index) = self.controlled_body else { return false };
+                let Some(character) = transforms.get(character_index) else { return false };
+                (character.position + character.rotation * delivery.cargo_load().mount_position, character.rotation)
+            }
+            gv_gameplay::delivery_loop::DeliveryPhase::Delivered => {
+                (delivery.delivery_position(), cargo_transform.rotation)
+            }
+        };
+        let mut positions = transforms.iter().map(|transform| transform.position).collect::<Vec<_>>();
+        let mut rotations = transforms.iter().map(|transform| transform.rotation).collect::<Vec<_>>();
+        positions[cargo_index] = position;
+        rotations[cargo_index] = rotation;
+        apply_scene_world_poses(objects, &positions, &rotations)
     }
 
     fn queue_footstep(&mut self, start: Vec3, end: Vec3, grounded: bool) {
@@ -671,6 +708,7 @@ mod tests {
                 delivery_radius_m: 1.0,
                 cargo_mass_kg: 20.0,
                 cargo_mount_position: [0.0, 0.0, 0.0],
+                cargo_object_name: None,
                 time_limit_ticks: 20,
                 time_score_per_tick: 1,
                 integrity_score_per_percent: 1,
@@ -696,6 +734,45 @@ mod tests {
             session.cargo_balance().map(|cargo| cargo.cargo_integrity().round() as u8)
         );
         assert_eq!(restored.save_delivery().unwrap(), Some(saved));
+    }
+
+    #[test]
+    fn delivery_cargo_prop_follows_mount_and_moves_to_delivery_point() {
+        let mut player = object("player", Vec3::new(0.0, 0.5, 0.0));
+        player.dynamic_body = true;
+        let cargo = object("cargo prop", Vec3::new(0.0, 0.5, 1.0));
+        let mut objects = vec![player, cargo];
+        let physics = box_world_for_scene(&objects, &[None, None]).unwrap();
+        let mut session = PlaySession::new(&objects, physics, Duration::from_millis(10), 4).unwrap();
+        session
+            .start_delivery(DeliverySettings {
+                pickup_position: [0.0, 0.5, 0.0],
+                delivery_position: [10.0, 0.5, 0.0],
+                pickup_radius_m: 1.0,
+                delivery_radius_m: 1.0,
+                cargo_mass_kg: 20.0,
+                cargo_mount_position: [0.0, 0.8, -0.5],
+                cargo_object_name: Some("cargo prop".to_owned()),
+                time_limit_ticks: 100,
+                time_score_per_tick: 1,
+                integrity_score_per_percent: 1,
+            })
+            .unwrap();
+        let pickup_pose = objects[1].position;
+        assert!(session.interact_delivery(objects[0].position).unwrap());
+        assert_eq!(session.tick_fixed(&mut objects, Duration::from_millis(10)), TickResult::Complete);
+        assert_ne!(objects[1].position, pickup_pose);
+        assert!((objects[1].position - (objects[0].position + Vec3::new(0.0, 0.8, -0.5))).length() < 1e-5);
+
+        session.set_character_input(Vec3::X, false, false, false);
+        for _ in 0..8 {
+            assert_eq!(session.tick_fixed(&mut objects, Duration::from_millis(10)), TickResult::Complete);
+        }
+        assert!((objects[1].position - (objects[0].position + Vec3::new(0.0, 0.8, -0.5))).length() < 1e-5);
+
+        assert!(session.interact_delivery(Vec3::new(10.0, 0.5, 0.0)).unwrap());
+        assert_eq!(session.tick_fixed(&mut objects, Duration::from_millis(10)), TickResult::Complete);
+        assert_eq!(objects[1].position, Vec3::new(10.0, 0.5, 0.0));
     }
 
     #[test]
@@ -927,6 +1004,39 @@ mod tests {
         }
         assert!(objects[0].position.x > -1.5, "capsule did not advance up slope: {:?}", objects[0].position);
         assert!(objects[0].position.y > 2.0, "capsule did not gain slope height: {:?}", objects[0].position);
+    }
+
+    #[cfg(feature = "jolt")]
+    #[test]
+    fn jolt_delivery_cargo_prop_follows_the_character_mount() {
+        let mut player = object("player", Vec3::new(0.0, 0.55, 0.0));
+        player.dynamic_body = true;
+        let cargo = object("cargo prop", Vec3::new(0.0, 0.5, 1.0));
+        let mut objects = vec![player, cargo];
+        let box_world = box_world_for_scene(&objects, &[None, None]).unwrap();
+        let native = jolt::world_for_scene(&objects, &[], &[]).unwrap();
+        let step = Duration::from_nanos(1_000_000_000 / 128);
+        let mut session = PlaySession::new(&objects, box_world, step, 4)
+            .unwrap()
+            .with_jolt_backend(native.physics, native.bodies, native.character_index, native.character_motion)
+            .unwrap();
+        session
+            .start_delivery(DeliverySettings {
+                pickup_position: [0.0, 0.55, 0.0],
+                delivery_position: [10.0, 0.55, 0.0],
+                pickup_radius_m: 1.0,
+                delivery_radius_m: 1.0,
+                cargo_mass_kg: 20.0,
+                cargo_mount_position: [0.0, 0.8, -0.5],
+                cargo_object_name: Some("cargo prop".to_owned()),
+                time_limit_ticks: 100,
+                time_score_per_tick: 1,
+                integrity_score_per_percent: 1,
+            })
+            .unwrap();
+        assert!(session.interact_delivery(objects[0].position).unwrap());
+        assert_eq!(session.tick_fixed(&mut objects, step), TickResult::Complete);
+        assert!((objects[1].position - (objects[0].position + Vec3::new(0.0, 0.8, -0.5))).length() < 1e-4);
     }
 
     #[cfg(feature = "jolt")]

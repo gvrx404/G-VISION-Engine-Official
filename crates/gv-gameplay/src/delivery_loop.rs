@@ -13,7 +13,7 @@ pub enum DeliveryPhase {
     Delivered,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeliverySettings {
     pub pickup_position: [f32; 3],
@@ -22,6 +22,8 @@ pub struct DeliverySettings {
     pub delivery_radius_m: f32,
     pub cargo_mass_kg: f32,
     pub cargo_mount_position: [f32; 3],
+    #[serde(default)]
+    pub cargo_object_name: Option<String>,
     pub time_limit_ticks: u64,
     pub time_score_per_tick: u32,
     pub integrity_score_per_percent: u32,
@@ -44,6 +46,13 @@ impl DeliverySettings {
         }
         if self.cargo_mount_position.iter().any(|v| !v.is_finite() || v.abs() > 5.0) {
             return Err("delivery cargo mount position must be finite and within 5 meters");
+        }
+        if self
+            .cargo_object_name
+            .as_ref()
+            .is_some_and(|name| name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control))
+        {
+            return Err("delivery cargo object name must be nonempty, control-free, and at most 128 bytes");
         }
         if self.time_limit_ticks == 0 {
             return Err("delivery time limit must be at least one tick");
@@ -76,11 +85,15 @@ impl DeliverySettings {
         Self::from_json(source)
     }
 
-    pub fn cargo_load(self) -> crate::cargo_balance::CargoLoad {
+    pub fn cargo_load(&self) -> crate::cargo_balance::CargoLoad {
         crate::cargo_balance::CargoLoad {
             mass_kg: self.cargo_mass_kg,
             mount_position: Vec3::from_array(self.cargo_mount_position),
         }
+    }
+
+    pub fn cargo_object_name(&self) -> Option<&str> {
+        self.cargo_object_name.as_deref()
     }
 }
 
@@ -133,6 +146,14 @@ impl DeliveryLoop {
 
     pub fn cargo_load(&self) -> crate::cargo_balance::CargoLoad {
         self.settings.cargo_load()
+    }
+
+    pub fn cargo_object_name(&self) -> Option<&str> {
+        self.settings.cargo_object_name()
+    }
+
+    pub fn delivery_position(&self) -> Vec3 {
+        Vec3::from_array(self.settings.delivery_position)
     }
 
     pub fn tick(&mut self) {
@@ -229,6 +250,7 @@ mod tests {
             delivery_radius_m: 1.0,
             cargo_mass_kg: 20.0,
             cargo_mount_position: [0.0, 0.0, 0.0],
+            cargo_object_name: None,
             time_limit_ticks: 10,
             time_score_per_tick: 2,
             integrity_score_per_percent: 3,
@@ -264,5 +286,14 @@ mod tests {
             r#"{"version":2,"phase":"carrying","elapsed_ticks":2,"cargo_integrity_percent":100}"#
         )
         .is_err());
+    }
+
+    #[test]
+    fn optional_cargo_object_reference_keeps_legacy_routes_compatible() {
+        let source = r#"{"pickup_position":[0.0,0.0,0.0],"delivery_position":[10.0,0.0,0.0],"pickup_radius_m":1.0,"delivery_radius_m":1.0,"cargo_mass_kg":20.0,"cargo_mount_position":[0.0,0.0,0.0],"time_limit_ticks":10,"time_score_per_tick":2,"integrity_score_per_percent":3}"#;
+        let legacy = DeliverySettings::from_json(source).unwrap();
+        assert_eq!(legacy.cargo_object_name(), None);
+        let invalid = DeliverySettings { cargo_object_name: Some("\n".into()), ..legacy };
+        assert!(invalid.validate().is_err());
     }
 }

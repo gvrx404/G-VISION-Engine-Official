@@ -17,6 +17,7 @@
     0.35,
     -0.15
   ],
+  "cargo_object_name": "Cargo case",
   "time_limit_ticks": 76800,
   "time_score_per_tick": 1,
   "integrity_score_per_percent": 25

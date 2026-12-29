@@ -81,6 +81,7 @@ fn main() {
             delivery_radius_m: 1.0,
             cargo_mass_kg: 24.0,
             cargo_mount_position: [0.0, 0.35, -0.15],
+            cargo_object_name: None,
             time_limit_ticks: 4096,
             time_score_per_tick: 1,
             integrity_score_per_percent: 25,
