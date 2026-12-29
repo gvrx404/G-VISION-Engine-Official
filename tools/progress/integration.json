@@ -299,9 +299,10 @@
           "id": "validate",
           "name": "Report broken scene, script and asset references together before packaging",
           "status": "partial",
-          "verification": "gv-viewport::prepare_project_scene reports every invalid or unresolved mesh reference in one deterministic diagnostic before decoding assets (project_scene_preparation_reports_all_invalid_mesh_references). Package creation and --verify-package both use this validation, then run the shared Player::start_play setup to reject runtime script, physics and delivery setup that cannot initialize. Aggregating script/runtime setup errors and malformed mesh contents remains unimplemented.",
+          "verification": "gv-viewport::prepare_project_scene reports every invalid or unresolved mesh reference in one deterministic diagnostic before decoding assets (project_scene_preparation_reports_all_invalid_mesh_references). PlaySession::new reports every incompatible impulse target together (`invalid_impulse_targets_are_rejected_before_play_starts`). Package creation and --verify-package both use scene validation, then run the shared Player::start_play setup to reject runtime script, physics and delivery setup that cannot initialize. Aggregating other script/runtime setup errors and malformed mesh contents remains unimplemented.",
           "paths": [
             "crates/gv-viewport/src/lib.rs",
+            "crates/gv-runtime/src/lib.rs",
             "apps/player/src/package.rs",
             "apps/player/src/main.rs",
             "docs/ENGINE_INTEGRATION.md"
