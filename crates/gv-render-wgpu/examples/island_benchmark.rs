@@ -217,6 +217,7 @@ fn landscape_height(x: f32, z: f32) -> f32 {
         + 0.45 * (x * 0.31 - z * 0.13).sin() * (z * 0.22 + 0.6).cos();
     island::height(x, z)
         + edge_fade
+            * 1.5
             * (mountain_range
                 + mountain_roughness * mountain_range / 10.0
                 + lower_ridge_profile * lower_ridge
