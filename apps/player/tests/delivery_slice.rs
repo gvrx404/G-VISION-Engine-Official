@@ -77,6 +77,7 @@ fn checked_in_delivery_slice_climbs_its_mesh_ridge_in_native_play() {
     let vertices = render.mesh_vertices.iter().map(|vertex| Vec3::from_array(vertex.position)).collect::<Vec<_>>();
     let native = gv_runtime::jolt::world_for_scene(&objects, &vertices, &render.mesh_indices)
         .expect("native sample physics should build");
+    let transforms = gv_core::scene::scene_world_transforms(&objects).expect("scene transforms should load");
     assert!(
         native
             .character_motion
@@ -90,10 +91,18 @@ fn checked_in_delivery_slice_climbs_its_mesh_ridge_in_native_play() {
         .expect("sample session should start")
         .with_jolt_backend(native.physics, native.bodies, native.character_index, native.character_motion)
         .expect("native controller should attach");
+    for (index, region) in &render.terrain_surfaces {
+        let transform = *transforms.get(*index).expect("terrain transform should exist");
+        assert!(session.register_terrain_surface(region.clone(), transform), "terrain surface should register");
+    }
     session.set_character_input(Vec3::X, true, false, false);
 
+    let mut footstep_events = Vec::new();
+    let mut pending_steps = Vec::new();
     for _ in 0..4_500 {
         assert_eq!(session.tick_fixed(&mut objects, step), TickResult::Complete);
+        session.take_footstep_events(&mut pending_steps);
+        footstep_events.extend(pending_steps.iter().copied());
         if objects[0].position.x > 205.0 {
             break;
         }
@@ -101,4 +110,22 @@ fn checked_in_delivery_slice_climbs_its_mesh_ridge_in_native_play() {
 
     assert!(objects[0].position.x > 205.0, "player did not cross the ridge: {:?}", objects[0].position);
     assert!(objects[0].position.y > 4.0, "player did not climb the ridge: {:?}", objects[0].position);
+
+    for _ in 0..12_000 {
+        assert_eq!(session.tick_fixed(&mut objects, step), TickResult::Complete);
+        session.take_footstep_events(&mut pending_steps);
+        footstep_events.extend(pending_steps.iter().copied());
+        if objects[0].position.x > 354.0 {
+            break;
+        }
+    }
+    assert!(objects[0].position.x > 354.0, "player did not cross the terrain patch: {:?}", objects[0].position);
+    assert!(
+        footstep_events.iter().any(|event| event.sound == gv_runtime::FootstepSoundId::SoftStep),
+        "native Play did not emit soil footsteps: {footstep_events:?}"
+    );
+    assert!(
+        footstep_events.iter().any(|event| event.sound == gv_runtime::FootstepSoundId::WetStep),
+        "native Play did not emit mud footsteps: {footstep_events:?}"
+    );
 }
