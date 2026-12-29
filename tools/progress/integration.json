@@ -344,7 +344,7 @@
           "id": "portable",
           "name": "Launch on a clean Windows machine without the source workspace or toolchain",
           "status": "partial",
-          "verification": "The Windows MSVC release build statically links the Visual C++ runtime. A fresh native+audio package passed --verify-package and its bundled Player passed --smoke-project after copying the package into a fresh `%TEMP%` folder outside the repository and restricting `PATH` to `%SystemRoot%\\System32`; the smoke starts Play and advances one fixed tick without a GPU window. The PE import table contains no MSVC runtime DLLs and the relocated Player opened and closed its WGPU window. Windows CI now packages, verifies and smokes the tracked delivery project executable and checks PE imports; a separate Windows installation remains unverified.",
+          "verification": "The Windows MSVC release build statically links the Visual C++ runtime. A fresh native+audio package passed --verify-package and its bundled Player passed --smoke-project after copying the package into a fresh temporary folder and restricting `PATH` to `%SystemRoot%\\System32`; the smoke starts Play and advances one fixed tick without a GPU window. The PE import table contains no MSVC runtime DLLs and the relocated Player opened and closed its WGPU window. Windows CI runs tools/release/smoke_player.py to create, verify and smoke the tracked delivery project package, then checks PE imports; a separate Windows installation remains unverified.",
           "paths": [
             ".cargo/config.toml",
             "apps/player/src/package.rs",
@@ -352,6 +352,7 @@
             "apps/player/tests/project_startup.rs",
             "tools/release/verify_windows_player.py",
             "tools/release/test_windows_player.py",
+            "tools/release/smoke_player.py",
             ".github/workflows/ci.yml",
             "docs/ENGINE_INTEGRATION.md"
           ]
@@ -366,9 +367,10 @@
           "id": "automation",
           "name": "Exercise create, edit, save, reopen, Play and export in CI with a disposable project",
           "status": "partial",
-          "verification": "Windows CI builds the native+audio Player, checks its PE imports, packages the tracked Game-engine/Delivery-Slice project and verifies its complete inventory. The full create/edit/save/reopen/Play flow and disposable-project setup remain unautomated.",
+          "verification": "Windows CI builds the native+audio Player, checks its PE imports, and runs tools/release/smoke_player.py to create a temporary package of the tracked Game-engine/Delivery-Slice project, verify its complete inventory, and run the packaged executable through one Play fixed tick. The full create/edit/save/reopen flow and disposable-project authoring remain unautomated.",
           "paths": [
             ".github/workflows/ci.yml",
+            "tools/release/smoke_player.py",
             "apps/player/src/package.rs",
             "tools/progress/integration.json"
           ]
