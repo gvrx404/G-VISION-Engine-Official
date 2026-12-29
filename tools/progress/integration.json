@@ -363,7 +363,13 @@
         {
           "id": "automation",
           "name": "Exercise create, edit, save, reopen, Play and export in CI with a disposable project",
-          "status": "planned"
+          "status": "partial",
+          "verification": "Windows CI builds the native+audio Player, checks its PE imports, packages the tracked Game-engine/Delivery-Slice project and verifies its complete inventory. The full create/edit/save/reopen/Play flow and disposable-project setup remain unautomated.",
+          "paths": [
+            ".github/workflows/ci.yml",
+            "apps/player/src/package.rs",
+            "tools/progress/integration.json"
+          ]
         },
         {
           "id": "performance",
