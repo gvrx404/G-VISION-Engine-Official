@@ -46,7 +46,7 @@ The [integrated engine plan](ENGINE_INTEGRATION.md) sets the release order. The 
 
 **Deliverable:** Capture device-loss state and reason, stop submitting invalid work, preserve CPU-side scene state, and provide a controlled recreate path or a clear restart-required diagnosis.
 
-**Current state:** `GpuContext` registers wgpu's device-lost callback and exposes a shared, cloneable status snapshot containing the loss reason and message. `GpuViewport` stops viewport rendering after a loss and returns a restart-required error; Studio and Player display the reason and guidance. Unit tests check shared status snapshots, and an explicitly run GPU-backed test calls `Device::destroy()` and observes wgpu's `Destroyed` callback on the local RTX 3050. Unexpected driver or OS device loss and GPU resource recreation remain unverified.
+**Current state:** `GpuContext` registers wgpu's device-lost callback and exposes a shared, cloneable status snapshot containing the loss reason and message. `GpuViewport` stops viewport rendering after a loss and returns a restart-required error; Studio and Player format the reason and guidance for their status UI. Unit tests check shared status snapshots. An explicitly run GPU-backed viewport test calls `Device::destroy()` and confirms the next render is rejected with restart guidance on the local RTX 3050. Unexpected driver or OS device loss, the complete interactive UI outcome and GPU resource recreation remain unverified.
 
 **Evidence:** injected loss/recreate coverage where the backend permits it, resource recreation checks, and a manual GPU-loss recovery note. Do not claim automatic recovery before the full Studio path survives it.
 

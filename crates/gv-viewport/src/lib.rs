@@ -2059,6 +2059,35 @@ mod tests {
         drop(viewport);
         assert!(state.renderer.read().texture(&first).is_none());
     }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn lost_device_stops_viewport_rendering_and_reports_restart_guidance() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let state = pollster::block_on(egui_wgpu::RenderState::create(
+            &egui_wgpu::WgpuConfiguration::default(),
+            &instance,
+            None,
+            egui_wgpu::RendererOptions::default(),
+        ))
+        .unwrap();
+        let mut viewport = GpuViewport::new(&state).unwrap();
+        viewport.renderer.gpu.device.destroy();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while viewport.viewport_stats().device_loss.is_none() && Instant::now() < deadline {
+            let _ = viewport.renderer.gpu.device.poll(wgpu::PollType::Poll);
+            std::thread::yield_now();
+        }
+
+        let error = viewport
+            .render(&egui::Context::default(), &[], Mat4::IDENTITY, Vec3::ZERO, [640., 400.], DEFAULT_LIGHTS)
+            .expect_err("a lost device must reject new viewport rendering");
+        assert!(error.contains("Restart this application to continue"));
+        assert_eq!(
+            viewport.viewport_stats().device_loss.map(|loss| loss.reason),
+            Some(wgpu::DeviceLostReason::Destroyed)
+        );
+    }
 }
 
 #[cfg(test)]
