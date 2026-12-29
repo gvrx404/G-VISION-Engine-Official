@@ -131,6 +131,7 @@ fn grass_clump_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
     let mut triangle = |points: [[f32; 3]; 3], color: [f32; 4]| {
+        let points = [points[0], points[2], points[1]];
         let a = Vec3::from_array(points[0]);
         let b = Vec3::from_array(points[1]);
         let c = Vec3::from_array(points[2]);
@@ -151,6 +152,52 @@ fn grass_clump_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
         let color = [0.34 + (blade % 2) as f32 * 0.08, 0.55 + (blade % 3) as f32 * 0.04, 0.18, 1.0];
         triangle([left.to_array(), right.to_array(), tip.to_array()], color);
         triangle([tip.to_array(), right.to_array(), left.to_array()], color);
+    }
+    (vertices, indices)
+}
+
+fn broadleaf_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let mut triangle = |points: [[f32; 3]; 3], color: [f32; 4]| {
+        let a = Vec3::from_array(points[0]);
+        let b = Vec3::from_array(points[1]);
+        let c = Vec3::from_array(points[2]);
+        let normal = (b - a).cross(c - a).normalize_or_zero().to_array();
+        for position in points {
+            indices.push(vertices.len() as u32);
+            vertices.push(InstanceVertex { position, normal, color, uv: [position[0] * 0.04, position[2] * 0.04] });
+        }
+    };
+    let sides = 10;
+    for side in 0..sides {
+        let a0 = std::f32::consts::TAU * side as f32 / sides as f32;
+        let a1 = std::f32::consts::TAU * (side + 1) as f32 / sides as f32;
+        let p0 = [a0.cos() * 0.7, 0.0, a0.sin() * 0.7];
+        let p1 = [a1.cos() * 0.7, 0.0, a1.sin() * 0.7];
+        let p2 = [p0[0] * 0.7, 17.0, p0[2] * 0.7];
+        let p3 = [p1[0] * 0.7, 17.0, p1[2] * 0.7];
+        triangle([p0, p1, p2], [0.25, 0.17, 0.09, 1.0]);
+        triangle([p1, p3, p2], [0.25, 0.17, 0.09, 1.0]);
+    }
+    let clusters = [
+        ([-8.0, 17.0, 0.0], 9.0),
+        ([7.0, 16.0, 1.0], 9.5),
+        ([0.0, 20.0, -7.0], 9.0),
+        ([1.0, 19.0, 8.0], 9.5),
+        ([-2.0, 25.0, 0.0], 8.0),
+    ];
+    for (cluster_index, (center, radius)) in clusters.into_iter().enumerate() {
+        let ring =
+            [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, -1.0, 0.0]];
+        let color = [0.18 + cluster_index as f32 * 0.018, 0.37 + cluster_index as f32 * 0.025, 0.16, 1.0];
+        for face in [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 1], [5, 2, 1], [5, 3, 2], [5, 4, 3], [5, 1, 4]] {
+            let points = face.map(|index| {
+                let point = ring[index];
+                [center[0] + point[0] * radius, center[1] + point[1] * radius * 0.68, center[2] + point[2] * radius]
+            });
+            triangle(points, color);
+        }
     }
     (vertices, indices)
 }
@@ -435,6 +482,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     grass.upload(&renderer.gpu.queue, &grass_instances)?;
     grass.set_wind(&renderer.gpu.queue, FoliageWind { direction_xz: [0.6, 0.8], strength: 0.18, time_seconds: 1.2 })?;
+    let (broadleaf_vertices, broadleaf_indices) = broadleaf_mesh();
+    let broadleaf_x = 375.0;
+    let broadleaf_z = 200.0;
+    let broadleaf_instances = [MeshInstance {
+        position: [
+            broadleaf_x,
+            landscape_height(broadleaf_x / WORLD_SCALE, broadleaf_z / WORLD_SCALE) * WORLD_SCALE,
+            broadleaf_z,
+        ],
+        scale: 1.0,
+        rotation: glam::Quat::from_rotation_y(-0.35).to_array(),
+    }];
+    let mut broadleaf = InstancedMesh::new(
+        &renderer.gpu,
+        &broadleaf_vertices,
+        &broadleaf_indices,
+        1,
+        TextureFormat::Rgba16Float,
+        TextureFormat::Depth32Float,
+    )?;
+    broadleaf.upload(&renderer.gpu.queue, &broadleaf_instances)?;
+    broadleaf
+        .set_wind(&renderer.gpu.queue, FoliageWind { direction_xz: [0.7, 0.3], strength: 0.08, time_seconds: 1.2 })?;
     let ocean_source = {
         let mut ocean = water::IslandWater::new().ok_or("island ocean mesh generation failed")?;
         ocean.update(4.0).ok_or("island ocean update failed")?;
@@ -499,7 +569,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         position: eye,
     };
     let mut frame = renderer.frame(&view);
-    frame.set_foliage([&forest, &rocks, &grass])?;
+    frame.set_foliage([&forest, &rocks, &grass, &broadleaf])?;
     frame.begin_frame(camera)?;
     frame.execute(&RenderGraph::forward())?;
     frame.end_frame()?;
