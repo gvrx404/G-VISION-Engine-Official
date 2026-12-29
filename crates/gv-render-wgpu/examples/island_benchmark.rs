@@ -500,6 +500,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &grass_instances,
         FoliageWind { direction_xz: [0.6, 0.8], strength: 0.18, time_seconds: 1.2 },
     )?;
+    let mut grass02_instances = Vec::new();
+    let mut grass02_random = 0x8b72_3e51_u32;
+    for _ in 0..2600 {
+        grass02_random ^= grass02_random << 13;
+        grass02_random ^= grass02_random >> 17;
+        grass02_random ^= grass02_random << 5;
+        let x = (grass02_random & 0xffff) as f32 / 65535.0 * 64.0 - 32.0;
+        grass02_random ^= grass02_random << 13;
+        grass02_random ^= grass02_random >> 17;
+        grass02_random ^= grass02_random << 5;
+        let z = (grass02_random & 0xffff) as f32 / 65535.0 * 64.0 - 32.0;
+        let surface = island::surface(f64::from(x), f64::from(z));
+        if x > -12.0 || x.hypot(z) < 8.0 || x.hypot(z) > 32.0 || surface.mask == 0.0 || surface.normal_y < 0.86 {
+            continue;
+        }
+        grass02_random ^= grass02_random << 13;
+        grass02_random ^= grass02_random >> 17;
+        grass02_random ^= grass02_random << 5;
+        let yaw = (grass02_random & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
+        let scale = 15.0 + ((grass02_random >> 16) & 0xffff) as f32 / 65535.0 * 7.0;
+        grass02_instances.push(MeshInstance {
+            position: [x * WORLD_SCALE, landscape_height(x, z) * WORLD_SCALE, z * WORLD_SCALE],
+            scale,
+            rotation: glam::Quat::from_rotation_y(yaw).to_array(),
+        });
+    }
+    let grass02_path = asset_root.join("grass/grass_medium_02/grass_medium_02_1k.gltf");
+    let grass02_source = gv_assets::gltf_file::read_gltf_file(&grass02_path)
+        .map_err(|error| format!("{}: {error}; fetch grass_medium_02", grass02_path.display()))?;
+    let mut grass02_mesh = gv_assets::gltf_mesh::import_gltf(&grass02_source)
+        .map_err(|error| format!("{}: {error}", grass02_path.display()))?;
+    let grass02_alpha_path = asset_root.join("grass/grass_medium_02/textures/grass_medium_02_alpha_1k.png");
+    let grass02_alpha = texture(&grass02_alpha_path, false)?;
+    apply_external_alpha(&mut grass02_mesh, &grass02_alpha)?;
+    let grass02_triangles_each = grass02_mesh.indices.len() / 3;
+    let grass02_forest = instanced_model_sections(
+        &renderer.gpu,
+        &grass02_mesh,
+        &grass02_instances,
+        FoliageWind { direction_xz: [0.4, 0.9], strength: 0.14, time_seconds: 1.2 },
+    )?;
     let optimized_tree_path = asset_root.join("trees/island_tree_01/island_tree_01_lod0.gltf");
     let optimized_tree_source = gv_assets::gltf_file::read_gltf_file(&optimized_tree_path).map_err(|error| {
         format!(
@@ -659,6 +700,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut frame = renderer.frame(&view);
     let mut foliage: Vec<&InstancedMesh> = rocks.iter().collect();
     foliage.extend(grass_forest.iter());
+    foliage.extend(grass02_forest.iter());
     foliage.extend(pine_forest.iter());
     frame.set_foliage(foliage)?;
     frame.begin_frame(camera)?;
@@ -704,6 +746,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     png.write_header()?.write_image_data(&pixels)?;
     drop(pixels);
     readback.unmap();
-    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_fir_instances\":{},\"polyhaven_fir_triangles_each\":{fir_triangles_each},\"polyhaven_rocks\":{},\"polyhaven_rock_triangles_each\":{rock_triangles_each},\"polyhaven_grass_instances\":{},\"polyhaven_grass_triangles_each\":{grass_triangles_each},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"fog_density\":0.00000025,\"asset\":\"Poly Haven fir_sapling_medium, grass_medium_01, boulder_01 and island_tree_01; coast sand + HDR sky\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), beach_end as usize / 3, reference_island.indices.len() / 3, voxel.chunks.len(), instances.len(), rock_instances.len(), grass_instances.len(), output_path.display());
+    println!(
+        "{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_fir_instances\":{},\"polyhaven_fir_triangles_each\":{fir_triangles_each},\"polyhaven_rocks\":{},\"polyhaven_rock_triangles_each\":{rock_triangles_each},\"polyhaven_grass_01_instances\":{},\"polyhaven_grass_01_triangles_each\":{grass_triangles_each},\"polyhaven_grass_02_instances\":{},\"polyhaven_grass_02_triangles_each\":{grass02_triangles_each},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"fog_density\":0.00000025,\"asset\":\"Poly Haven fir_sapling_medium, grass_medium_01, grass_medium_02, boulder_01 and island_tree_01; coast sand + HDR sky\",\"output\":\"{}\"}}",
+        renderer.gpu.adapter_name(),
+        beach_end as usize / 3,
+        reference_island.indices.len() / 3,
+        voxel.chunks.len(),
+        instances.len(),
+        rock_instances.len(),
+        grass_instances.len(),
+        grass02_instances.len(),
+        output_path.display()
+    );
     Ok(())
 }
