@@ -43,7 +43,7 @@ It reuses the current island and analytic water meshes.
 ```powershell
 python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k
 python tools/assets/fetch_polyhaven.py --asset kloofendal_48d_partly_cloudy_puresky --resolution 4k
-python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_sapling_medium/fir_sapling_medium_1k.gltf assets/source/polyhaven/trees/fir_sapling_medium/fir_sapling_medium_lod1.gltf --mesh 0 --triangles-per-primitive 500 --leaf-triangles-per-primitive 15000 --branch-triangles-per-primitive 1000
+python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_sapling_medium/fir_sapling_medium_1k.gltf assets/source/polyhaven/trees/fir_sapling_medium/fir_sapling_medium_lod1.gltf --mesh 0 --triangles-per-primitive 1000 --leaf-triangles-per-primitive 60000 --branch-triangles-per-primitive 1500
 cargo run --locked --release -p gv-render-wgpu --features voxel-surfaces --example island_benchmark
 ```
 
@@ -58,7 +58,7 @@ Keep the heightfield path for this prototype unless a measured camera route
 shows the voxel representation is a better fit. The renderer now scales the prototype to a 1 km terrain footprint and draws
 1,535 instances of the real Poly Haven `fir_sapling_medium` model through the existing
 instanced foliage path. Transparent texels receive alpha cutout even when the source glTF leaves `alphaMode` implicit. Its source mesh has 685,046 triangles; the checked local
-LOD recipe reduces it to 17,000 triangles per tree. One real
+LOD recipe reduces it to 63,000 triangles per tree. One real
 `island_tree_01` model is also drawn from its imported material sections. Fog density is tuned for the larger world because the original prototype
 setting fogged the ground into the sky. The generated 1 km heightfield has two
 back ridges and coastal tint; PBR ground maps, ocean and HDR panorama are

@@ -93,10 +93,20 @@ fn instanced_model_sections(
         .collect();
     let mut sections = Vec::with_capacity(mesh.sections.len());
     for section in &mesh.sections {
+        let foliage_vertices = section.alpha_mode.eq(&gv_assets::mesh::AlphaMode::Blend).then(|| {
+            vertices
+                .iter()
+                .map(|vertex| InstanceVertex {
+                    color: [vertex.color[0] * 2.0, vertex.color[1] * 2.4, vertex.color[2] * 1.5, vertex.color[3]],
+                    ..*vertex
+                })
+                .collect::<Vec<_>>()
+        });
+        let section_vertices = foliage_vertices.as_deref().unwrap_or(&vertices);
         let section_indices = &mesh.indices[section.indices.start as usize..section.indices.end as usize];
         let mut foliage = InstancedMesh::new(
             gpu,
-            &vertices,
+            section_vertices,
             section_indices,
             instances.len().max(1) as u32,
             TextureFormat::Rgba16Float,
@@ -402,7 +412,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         random ^= random >> 17;
         random ^= random << 5;
         let yaw = (random & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
-        let scale = 2.4 + ((random >> 16) & 0xffff) as f32 / 65535.0 * 1.3;
+        let scale = 3.5 + ((random >> 16) & 0xffff) as f32 / 65535.0 * 1.5;
         instances.push(MeshInstance {
             position: [x * WORLD_SCALE, landscape_height(x, z) * WORLD_SCALE, z * WORLD_SCALE],
             scale,
