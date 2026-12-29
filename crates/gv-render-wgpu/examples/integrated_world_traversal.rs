@@ -1,4 +1,5 @@
-//! Paced integrated open-world traversal. Use --side 250 for 16 km.
+//! Paced integrated open-world traversal. Use --side 250 for 16 km and
+//! --width/--height to select the render target dimensions (default 256x256).
 use glam::{DVec2, DVec3, Mat4, UVec2, Vec3};
 use gv_ecs::World;
 use gv_render::{Camera, RenderBackend, RenderGraph};
@@ -93,6 +94,8 @@ mod traversal_tests {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let mut side = 8i32;
+    let mut width = 256u32;
+    let mut height = 256u32;
     let mut reuse_pack = None;
     let mut physics_only = false;
     let mut workers = 2usize;
@@ -107,6 +110,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--side" => side = args.next().ok_or("missing side")?.parse()?,
+            "--width" => width = args.next().ok_or("missing width")?.parse()?,
+            "--height" => height = args.next().ok_or("missing height")?.parse()?,
             "--reuse-pack" => reuse_pack = Some(std::path::PathBuf::from(args.next().ok_or("missing pack path")?)),
             "--physics-only" => physics_only = true,
             "--workers" => workers = args.next().ok_or("missing workers")?.parse()?,
@@ -121,13 +126,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--guard-traversal" => guard_traversal = true,
             "--follow-heading" => rotate_camera = true,
             "--lod-interval" => lod_interval = args.next().ok_or("missing LOD interval")?.parse()?,
-            _ => return Err("use --side 1..250".into()),
+            _ => return Err("use --side 1..250 [--width 64..4096 --height 64..4096]".into()),
         }
     }
     if !(1..=250).contains(&side)
         || !(1..=64).contains(&steps_per_cell)
         || prefetch_frames > 256
         || !(1..=60).contains(&lod_interval)
+        || !(64..=4096).contains(&width)
+        || !(64..=4096).contains(&height)
         || (velocity_prefetch && prefetch_frames > 0)
     {
         return Err("invalid side".into());
@@ -142,6 +149,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let result = run(
         &path,
         side,
+        width,
+        height,
         reuse_pack.is_some(),
         physics_only,
         workers,
@@ -164,6 +173,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn run(
     path: &std::path::Path,
     side: i32,
+    width: u32,
+    height: u32,
     reuse_pack: bool,
     physics_only: bool,
     workers: usize,
@@ -214,7 +225,7 @@ fn run(
     } else {
         let gpu = GpuContext::headless()?;
         eprintln!("Adapter: {}", gpu.adapter_name());
-        let size = Extent3d { width: 256, height: 256, depth_or_array_layers: 1 };
+        let size = Extent3d { width, height, depth_or_array_layers: 1 };
         let output = gpu.device.create_texture(&TextureDescriptor {
             label: Some("integrated traversal"),
             size,
@@ -226,7 +237,7 @@ fn run(
             view_formats: &[],
         });
         let view = output.create_view(&Default::default());
-        let renderer = ForwardRenderer::new(gpu, TextureFormat::Rgba8UnormSrgb, 256, 256)?;
+        let renderer = ForwardRenderer::new(gpu, TextureFormat::Rgba8UnormSrgb, width, height)?;
         Some((renderer, view))
     };
     let mut render = render;
@@ -386,7 +397,7 @@ fn run(
             let mut frame = renderer.frame(view);
             frame.begin_frame(Camera {
                 view: Mat4::look_at_rh(eye, eye + Vec3::new(yaw.sin(), -0.3, yaw.cos()), Vec3::Y),
-                projection: Mat4::perspective_rh(0.9, 1., 0.1, 300.),
+                projection: Mat4::perspective_rh(0.9, width as f32 / height as f32, 0.1, 300.),
                 position: eye,
             })?;
             frame.execute(&RenderGraph::forward())?;
@@ -463,7 +474,7 @@ fn run(
         (false, true) => "unpaced integrated diagnostic",
         (true, true) => "unpaced physics-only diagnostic",
     };
-    println!("{{\"mode\":\"{mode}\",\"side\":{side},\"steps_per_cell\":{steps_per_cell},\"prefetch_frames\":{prefetch_frames},\"velocity_prefetch\":{velocity_prefetch},\"corridor_prefetch\":{corridor_prefetch},\"guard_traversal\":{guard_traversal},\"follow_heading\":{rotate_camera},\"blocked_steps\":{blocked_steps},\"scene_full_uploads\":{scene_full_uploads},\"scene_vertex_updates\":{scene_vertex_updates},\"reached_end\":{reached_end},\"span_m\":{},\"frames\":{frames},\"measured_frames\":{},\"missing_terrain\":{missing},\"collision_misses\":{misses},\"hitches\":{hitches},\"peak_regions\":{peak_regions},\"collider_installs\":{installs},\"peak_stream_resident_bytes\":{peak_stream_resident_bytes},\"peak_stream_evicted_bytes\":{peak_stream_evicted_bytes},\"peak_stream_reserved_bytes\":{peak_stream_reserved_bytes},\"peak_sampled_rss_bytes\":{},\"p95_wall_ms\":{p95:.3},\"max_wall_ms\":{:.3},\"elapsed_ms\":{elapsed:.3},\"pass\":{pass}}}",
+    println!("{{\"mode\":\"{mode}\",\"side\":{side},\"width\":{width},\"height\":{height},\"steps_per_cell\":{steps_per_cell},\"prefetch_frames\":{prefetch_frames},\"velocity_prefetch\":{velocity_prefetch},\"corridor_prefetch\":{corridor_prefetch},\"guard_traversal\":{guard_traversal},\"follow_heading\":{rotate_camera},\"blocked_steps\":{blocked_steps},\"scene_full_uploads\":{scene_full_uploads},\"scene_vertex_updates\":{scene_vertex_updates},\"reached_end\":{reached_end},\"span_m\":{},\"frames\":{frames},\"measured_frames\":{},\"missing_terrain\":{missing},\"collision_misses\":{misses},\"hitches\":{hitches},\"peak_regions\":{peak_regions},\"collider_installs\":{installs},\"peak_stream_resident_bytes\":{peak_stream_resident_bytes},\"peak_stream_evicted_bytes\":{peak_stream_evicted_bytes},\"peak_stream_reserved_bytes\":{peak_stream_reserved_bytes},\"peak_sampled_rss_bytes\":{},\"p95_wall_ms\":{p95:.3},\"max_wall_ms\":{:.3},\"elapsed_ms\":{elapsed:.3},\"pass\":{pass}}}",
         side * 64, times.len(), peak_rss.map_or("null".to_owned(), |n| n.to_string()), times.last().unwrap());
     if !pass {
         return Err("traversal exceeded acceptance thresholds".into());

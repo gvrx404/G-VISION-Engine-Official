@@ -298,6 +298,9 @@ Add `--steps-per-cell 64` to interpolate between adjacent region centers
 at 1 m per frame. At the 60 Hz pacing target this is 60 m/s. The default
 of 1 retains the center-to-center stress test. The path turns at row ends
 and remains inside the generated terrain.
+Use `--width WIDTH --height HEIGHT` to set the headless render target, within
+64 to 4096 pixels per dimension. The default remains 256 x 256. The JSON report
+records the chosen output dimensions.
 
 The [local continuous result](../benchmarks/results/integrated-continuous-rtx3050.json)
 covered an 8 × 8 region scene with 4,033 frames. It passed with zero
@@ -373,6 +376,18 @@ with heading-follow enabled recorded 7.097 ms p95 and 10.147 ms maximum work,
 with 151,777,280 bytes peak sampled RSS. Both installed 1,049 colliders and
 peaked at 35 resident regions. These synthetic 256 x 256 runs exercise the
 slice-scale route but do not establish production-asset or 1080p performance.
+
+Three more release samples used the same 1.024 km route at 1920 x 1080. All
+reached the endpoint with zero missing terrain or collision misses. The default
+LOD interval had 7 hitches, 8.617 ms p95 wall work, and 19.564 ms maximum work.
+LOD interval 8 reduced full scene uploads from 1,520 to 987 but still had 7
+hitches, 8.537 ms p95, and 19.414 ms maximum work. The guarded heading-follow
+sample had 16 hitches, 7.988 ms p95, and 55.033 ms maximum work. All three had
+zero collision misses; these runs failed the 16.667 ms frame-time gate. The
+logged slow frames are in the synchronized render stage, which combines CPU
+submission and waiting; GPU execution time is not isolated by this benchmark.
+The 1080p hitch samples were recorded on this local Windows 11 RTX 3050 and
+need a profiling pass to separate GPU work, driver stalls and host scheduling.
 
 ### Terrain LOD update cadence
 
