@@ -65,7 +65,8 @@ Keep the heightfield path for this prototype unless a measured camera route
 shows the voxel representation is a better fit. The renderer now scales the prototype to a 1 km terrain footprint and draws
 823 instances of the real Poly Haven `fir_sapling_medium` model through the existing
 instanced foliage path. Transparent texels receive alpha cutout even when the source glTF leaves `alphaMode` implicit. Its source mesh has 685,046 triangles; the checked local
-LOD recipe reduces it to 9,000 triangles per distant tree. The 80 closest trees
+LOD recipe reduces it to 9,000 triangles per distant tree. The 80 nearest
+visible trees
 use a separate 28,810-triangle cook within the importer's 32 MiB geometry
 limit. One real
 `island_tree_01` model is also drawn from its imported material sections. The

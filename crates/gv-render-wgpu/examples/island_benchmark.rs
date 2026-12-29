@@ -483,13 +483,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         gv_assets::gltf_mesh::import_gltf(&fir_source).map_err(|error| format!("{}: {error}", fir_path.display()))?;
     let fir_triangles_each = fir_mesh.indices.len() / 3;
     let camera_eye = Vec3::new(-370.0, 180.0, 160.0);
-    let mut near_fir_instances = instances.clone();
-    near_fir_instances.sort_by(|left, right| {
-        Vec3::from_array(left.position)
-            .distance_squared(camera_eye)
-            .total_cmp(&Vec3::from_array(right.position).distance_squared(camera_eye))
-    });
-    near_fir_instances.truncate(80);
+    let camera_target = Vec3::new(280.0, 85.0, -160.0);
+    let view_forward = (camera_target - camera_eye).normalize_or_zero();
+    let view_right = view_forward.cross(Vec3::Y).normalize_or_zero();
+    let view_up = view_right.cross(view_forward).normalize_or_zero();
+    let tan_half_vertical = (0.85_f32 * 0.5).tan();
+    let aspect = width as f32 / height as f32;
+    let mut visible_fir_instances: Vec<(f32, MeshInstance)> = instances
+        .iter()
+        .copied()
+        .filter_map(|instance| {
+            let relative = Vec3::from_array(instance.position) - camera_eye;
+            let depth = relative.dot(view_forward);
+            let horizontal = relative.dot(view_right);
+            let vertical = relative.dot(view_up);
+            let half_height = depth * tan_half_vertical;
+            let half_width = half_height * aspect;
+            (depth > 0.0 && horizontal.abs() <= half_width && vertical.abs() <= half_height)
+                .then_some((depth, instance))
+        })
+        .collect();
+    visible_fir_instances.sort_by(|(left_depth, _), (right_depth, _)| left_depth.total_cmp(right_depth));
+    visible_fir_instances.truncate(80);
+    let near_fir_instances: Vec<MeshInstance> =
+        visible_fir_instances.into_iter().map(|(_, instance)| instance).collect();
     let far_fir_instances: Vec<MeshInstance> = instances
         .iter()
         .copied()
@@ -919,7 +936,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     renderer.upload_mesh_draws(&vertices, &indices, draws)?;
 
     let eye = camera_eye;
-    let target = Vec3::new(280.0, 85.0, -160.0);
+    let target = camera_target;
     let camera = Camera {
         view: Mat4::look_at_rh(eye, target, Vec3::Y),
         projection: Mat4::perspective_rh(0.85, width as f32 / height as f32, 1.0, 60_000.0),
