@@ -74,6 +74,8 @@ pub fn package_project(project_root: &Path, output: &Path, executable: &Path) ->
             .map_err(|error| format!("Staged project validation: {error}"))?;
         gv_viewport::prepare_project_scene(&staged_project.root, &staged_project.scene)
             .map_err(|error| format!("Staged project render preparation: {error}"))?;
+        preflight_player_play(&staged_project.root)
+            .map_err(|error| format!("Staged Player Play validation: {error}"))?;
         let player_name = if cfg!(windows) { "gv-player.exe" } else { "gv-player" };
         std::fs::copy(executable, staging.join(player_name))
             .map_err(|error| format!("Copy player executable: {error}"))?;
@@ -157,7 +159,20 @@ pub fn verify_package(root: &Path) -> Result<usize, String> {
         .map_err(|error| format!("Packaged project is invalid: {error}"))?;
     gv_viewport::prepare_project_scene(&project.root, &project.scene)
         .map_err(|error| format!("Packaged project render preparation failed: {error}"))?;
+    preflight_player_play(&project.root).map_err(|error| format!("Packaged Player Play validation failed: {error}"))?;
     Ok(expected.len())
+}
+
+fn preflight_player_play(root: &Path) -> Result<(), String> {
+    let mut player = super::Player::open(root, None)?;
+    player.start_play();
+    if let Some(error) = player.simulation_error.as_ref() {
+        return Err(error.clone());
+    }
+    if player.simulation.is_none() {
+        return Err("Player did not create a PlaySession".into());
+    }
+    Ok(())
 }
 
 fn make_manifest(root: &Path) -> Result<PackageManifest, String> {
@@ -550,6 +565,44 @@ mod tests {
             .file_name()
             .to_string_lossy()
             .ends_with(".tmp")));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn packaging_rejects_a_project_that_cannot_start_its_shared_play_session() {
+        let base = std::env::temp_dir().join(format!("gv-player-package-invalid-play-{}", uuid::Uuid::new_v4()));
+        let project_root = base.join("source-project");
+        let output = base.join("package");
+        let script = gv_core::visual_script::Script::compile(&[gv_core::visual_script::Link {
+            event: gv_core::visual_script::Event::Start,
+            condition: Default::default(),
+            action: gv_core::visual_script::Action::Impulse([0.0, 5.0, 0.0]),
+        }])
+        .unwrap();
+        let scene = gv_core::scene::SceneDocument {
+            objects: vec![gv_core::scene::SceneObject {
+                id: uuid::Uuid::new_v4(),
+                parent: None,
+                name: "Static target".into(),
+                position: glam::Vec3::ZERO,
+                size: glam::Vec3::ONE,
+                rotation: glam::Quat::IDENTITY,
+                mesh: None,
+                material: gv_core::scene::DEFAULT_SCENE_MATERIAL,
+                pbr_override: None,
+                dynamic_body: false,
+                script: gv_core::scene::SceneProgram::Links(script),
+                camera: None,
+            }],
+            sun: gv_core::scene::SunSettings::default(),
+            point: gv_core::scene::PointSettings::default(),
+            spot: gv_core::scene::SpotSettings::default(),
+        };
+        gv_project::create(&project_root, &gv_core::scene::encode_document(&scene)).unwrap();
+
+        let error = package_project(&project_root, &output, &std::env::current_exe().unwrap()).unwrap_err();
+        assert!(error.contains("Apply impulse needs a dynamic primitive"), "{error}");
+        assert!(!output.exists());
         std::fs::remove_dir_all(base).unwrap();
     }
 
