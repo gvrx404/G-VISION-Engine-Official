@@ -466,7 +466,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let mut grass_instances = Vec::new();
     let mut grass_random = 0xd13a_24ef_u32;
-    for _ in 0..30000 {
+    for _ in 0..45000 {
         grass_random ^= grass_random << 13;
         grass_random ^= grass_random >> 17;
         grass_random ^= grass_random << 5;
