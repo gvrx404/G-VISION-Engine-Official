@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 #[cfg(all(windows, feature = "audio"))]
 mod footstep_audio;
 mod package;
+mod player_input;
 
 struct Player {
     root: PathBuf,
@@ -379,33 +380,10 @@ impl eframe::App for Player {
         self.last_frame = now;
         self.update_camera(&ctx, frame_delta, self.simulation.is_none());
         if let (Some(simulation), Some(objects)) = (&mut self.simulation, &mut self.simulation_objects) {
-            let keyboard_allowed = !ctx.egui_wants_keyboard_input();
-            let (forward, backward, left, right, run, crouch, jump, brace_left, brace_right, keyboard_allowed) = ctx
-                .input(|input| {
-                    (
-                        input.key_down(egui::Key::W),
-                        input.key_down(egui::Key::S),
-                        input.key_down(egui::Key::A),
-                        input.key_down(egui::Key::D),
-                        input.modifiers.shift,
-                        input.key_down(egui::Key::C),
-                        input.key_pressed(egui::Key::Space),
-                        input.key_down(egui::Key::Q),
-                        input.key_down(egui::Key::E),
-                        keyboard_allowed,
-                    )
-                });
-            let pressed = |value| if value { 1.0 } else { 0.0 };
-            let (forward_axis, right_axis) = camera_planar_axes(self.camera.yaw);
-            let wish_direction = if keyboard_allowed {
-                forward_axis * (pressed(forward) - pressed(backward)) + right_axis * (pressed(right) - pressed(left))
-            } else {
-                Vec3::ZERO
-            };
-            let jump = jump && keyboard_allowed;
-            simulation.set_character_input(wish_direction, run && keyboard_allowed, crouch && keyboard_allowed, jump);
-            simulation.set_cargo_bracing(brace_left && keyboard_allowed, brace_right && keyboard_allowed);
-            if jump {
+            let controls = player_input::sample(&ctx, self.camera.yaw);
+            simulation.set_character_input(controls.wish_direction, controls.run, controls.crouch, controls.jump);
+            simulation.set_cargo_bracing(controls.brace_left, controls.brace_right);
+            if controls.jump {
                 simulation.queue_space();
                 if simulation.delivery_phase().is_some() {
                     if let Some(index) = simulation.controlled_body_index() {
