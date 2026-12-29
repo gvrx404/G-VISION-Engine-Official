@@ -160,6 +160,7 @@ fn broadleaf_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
     let mut triangle = |points: [[f32; 3]; 3], color: [f32; 4]| {
+        let points = [points[0], points[2], points[1]];
         let a = Vec3::from_array(points[0]);
         let b = Vec3::from_array(points[1]);
         let c = Vec3::from_array(points[2]);
@@ -187,13 +188,48 @@ fn broadleaf_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
         ([1.0, 19.0, 8.0], 9.5),
         ([-2.0, 25.0, 0.0], 8.0),
     ];
+    let phi = (1.0 + 5.0_f32.sqrt()) * 0.5;
+    let ico_vertices = [
+        [-1.0, phi, 0.0],
+        [1.0, phi, 0.0],
+        [-1.0, -phi, 0.0],
+        [1.0, -phi, 0.0],
+        [0.0, -1.0, phi],
+        [0.0, 1.0, phi],
+        [0.0, -1.0, -phi],
+        [0.0, 1.0, -phi],
+        [phi, 0.0, -1.0],
+        [phi, 0.0, 1.0],
+        [-phi, 0.0, -1.0],
+        [-phi, 0.0, 1.0],
+    ];
+    let ico_faces = [
+        [0, 11, 5],
+        [0, 5, 1],
+        [0, 1, 7],
+        [0, 7, 10],
+        [0, 10, 11],
+        [1, 5, 9],
+        [5, 11, 4],
+        [11, 10, 2],
+        [10, 7, 6],
+        [7, 1, 8],
+        [3, 9, 4],
+        [3, 4, 2],
+        [3, 2, 6],
+        [3, 6, 8],
+        [3, 8, 9],
+        [4, 9, 5],
+        [2, 4, 11],
+        [6, 2, 10],
+        [8, 6, 7],
+        [9, 8, 1],
+    ];
     for (cluster_index, (center, radius)) in clusters.into_iter().enumerate() {
-        let ring =
-            [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, -1.0, 0.0]];
         let color = [0.18 + cluster_index as f32 * 0.018, 0.37 + cluster_index as f32 * 0.025, 0.16, 1.0];
-        for face in [[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 1], [5, 2, 1], [5, 3, 2], [5, 4, 3], [5, 1, 4]] {
+        for face in ico_faces {
             let points = face.map(|index| {
-                let point = ring[index];
+                let point = Vec3::from_array(ico_vertices[index]).normalize_or_zero().to_array();
                 [center[0] + point[0] * radius, center[1] + point[1] * radius * 0.68, center[2] + point[2] * radius]
             });
             triangle(points, color);
@@ -483,15 +519,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     grass.upload(&renderer.gpu.queue, &grass_instances)?;
     grass.set_wind(&renderer.gpu.queue, FoliageWind { direction_xz: [0.6, 0.8], strength: 0.18, time_seconds: 1.2 })?;
     let (broadleaf_vertices, broadleaf_indices) = broadleaf_mesh();
-    let broadleaf_x = 375.0;
-    let broadleaf_z = 200.0;
+    let broadleaf_triangles = broadleaf_indices.len() / 3;
+    let broadleaf_x = 150.0;
+    let broadleaf_z = 125.0;
     let broadleaf_instances = [MeshInstance {
         position: [
             broadleaf_x,
             landscape_height(broadleaf_x / WORLD_SCALE, broadleaf_z / WORLD_SCALE) * WORLD_SCALE,
             broadleaf_z,
         ],
-        scale: 1.0,
+        scale: 2.0,
         rotation: glam::Quat::from_rotation_y(-0.35).to_array(),
     }];
     let mut broadleaf = InstancedMesh::new(
@@ -613,6 +650,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     png.write_header()?.write_image_data(&pixels)?;
     drop(pixels);
     readback.unmap();
-    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"conifers\":{},\"conifer_triangles_each\":{foliage_triangles},\"coastal_rocks\":{},\"rock_triangles_each\":{},\"grass_clumps\":{},\"grass_triangles_each\":{},\"fog_density\":0.00000025,\"asset\":\"Poly Haven grass + coast sand + HDR sky; procedural conifer, rock and grass proxies\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), beach_end as usize / 3, reference_island.indices.len() / 3, voxel.chunks.len(), instances.len(), rock_instances.len(), rock_indices.len() / 3, grass_instances.len(), grass_indices.len() / 3, output_path.display());
+    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"conifers\":{},\"conifer_triangles_each\":{foliage_triangles},\"coastal_rocks\":{},\"rock_triangles_each\":{},\"grass_clumps\":{},\"grass_triangles_each\":{},\"broadleaf_trees\":1,\"broadleaf_triangles\":{broadleaf_triangles},\"fog_density\":0.00000025,\"asset\":\"Poly Haven grass + coast sand + HDR sky; procedural conifer, broadleaf, rock and grass proxies\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), beach_end as usize / 3, reference_island.indices.len() / 3, voxel.chunks.len(), instances.len(), rock_instances.len(), rock_indices.len() / 3, grass_instances.len(), grass_indices.len() / 3, output_path.display());
     Ok(())
 }
