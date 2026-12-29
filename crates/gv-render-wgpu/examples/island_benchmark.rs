@@ -425,6 +425,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &instances,
         FoliageWind { direction_xz: [0.8, 0.6], strength: 0.22, time_seconds: 1.2 },
     )?;
+    let broadleaf_path = asset_root.join("trees/island_tree_02/island_tree_02_lod0.gltf");
+    let broadleaf_source = gv_assets::gltf_file::read_gltf_file(&broadleaf_path)
+        .map_err(|error| format!("{}: {error}; fetch island_tree_02", broadleaf_path.display()))?;
+    let broadleaf_mesh = gv_assets::gltf_mesh::import_gltf(&broadleaf_source)
+        .map_err(|error| format!("{}: {error}", broadleaf_path.display()))?;
+    let broadleaf_instances: Vec<MeshInstance> = instances
+        .iter()
+        .step_by(30)
+        .enumerate()
+        .map(|(index, instance)| MeshInstance {
+            position: instance.position,
+            scale: 10.0 + (index % 5) as f32,
+            rotation: instance.rotation,
+        })
+        .collect();
+    let broadleaf_triangles_each = broadleaf_mesh.indices.len() / 3;
+    let broadleaf_forest = instanced_model_sections(
+        &renderer.gpu,
+        &broadleaf_mesh,
+        &broadleaf_instances,
+        FoliageWind { direction_xz: [0.4, 0.9], strength: 0.12, time_seconds: 1.2 },
+    )?;
     let mut rock_instances = Vec::new();
     let mut rock_random = 0xa317_45c9_u32;
     for _ in 0..700 {
@@ -707,6 +729,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     foliage.extend(grass_forest.iter());
     foliage.extend(grass02_forest.iter());
     foliage.extend(pine_forest.iter());
+    foliage.extend(broadleaf_forest.iter());
     frame.set_foliage(foliage)?;
     frame.begin_frame(camera)?;
     frame.execute(&RenderGraph::forward())?;
@@ -752,7 +775,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     drop(pixels);
     readback.unmap();
     println!(
-        "{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_fir_instances\":{},\"polyhaven_fir_triangles_each\":{fir_triangles_each},\"polyhaven_rocks\":{},\"polyhaven_rock_triangles_each\":{rock_triangles_each},\"polyhaven_grass_01_instances\":{},\"polyhaven_grass_01_triangles_each\":{grass_triangles_each},\"polyhaven_grass_02_instances\":{},\"polyhaven_grass_02_triangles_each\":{grass02_triangles_each},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"fog_density\":0.00000002,\"asset\":\"Poly Haven fir_sapling_medium, grass_medium_01, grass_medium_02, boulder_01 and island_tree_01; coast sand + HDR sky\",\"output\":\"{}\"}}",
+        "{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_fir_instances\":{},\"polyhaven_fir_triangles_each\":{fir_triangles_each},\"polyhaven_rocks\":{},\"polyhaven_rock_triangles_each\":{rock_triangles_each},\"polyhaven_grass_01_instances\":{},\"polyhaven_grass_01_triangles_each\":{grass_triangles_each},\"polyhaven_grass_02_instances\":{},\"polyhaven_grass_02_triangles_each\":{grass02_triangles_each},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"polyhaven_broadleaf_instances\":{},\"polyhaven_broadleaf_triangles_each\":{broadleaf_triangles_each},\"fog_density\":0.00000002,\"asset\":\"Poly Haven fir_sapling_medium, grass_medium_01, grass_medium_02, boulder_01, island_tree_01 and island_tree_02; coast sand + HDR sky\",\"output\":\"{}\"}}",
         renderer.gpu.adapter_name(),
         beach_end as usize / 3,
         reference_island.indices.len() / 3,
@@ -761,6 +784,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rock_instances.len(),
         grass_instances.len(),
         grass02_instances.len(),
+        broadleaf_instances.len(),
         output_path.display()
     );
     Ok(())
