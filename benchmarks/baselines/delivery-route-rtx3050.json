@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "workload": "delivery-slice-native-v1",
+  "adapter": "NVIDIA GeForce RTX 3050",
+  "resolution": "1920x1080",
+  "route_samples": 247,
+  "warmup_samples": 15,
+  "ticks": 31595,
+  "p95_ms": {
+    "fixed_tick": 0.0122,
+    "cpu_submit": 0.13675,
+    "gpu_pass": 0.79615
+  },
+  "max_ms": {
+    "fixed_tick": 0.1323,
+    "cpu_submit": 0.2433,
+    "gpu_pass": 0.9841
+  },
+  "memory_bytes": {
+    "peak_working_set_bytes": 205279232,
+    "peak_sampled_private_bytes": 413261824,
+    "renderer_tracked_gpu_payload_bytes": 95051260,
+    "renderer_tracked_cpu_payload_bytes": 262629
+  },
+  "source": "Four local 1080p runs recorded in docs/performance/delivery-route-2026-12-29.md"
+}
