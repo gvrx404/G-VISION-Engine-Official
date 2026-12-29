@@ -211,6 +211,11 @@ impl CapsuleMotion {
                 position += remaining;
                 break;
             };
+            let normal = if hit.normal.y > 0. && hit.normal.y < self.min_ground_normal_y {
+                Vec3::new(hit.normal.x, 0., hit.normal.z).normalize_or_zero()
+            } else {
+                hit.normal
+            };
             grounded |= hit.normal.y >= self.min_ground_normal_y && hit.normal.y > 0.;
             last_contact = Some(hit);
             if hit.fraction <= 0. {
@@ -219,11 +224,11 @@ impl CapsuleMotion {
             let travel = (hit.fraction - self.skin / distance).clamp(0., 1.);
             position += remaining * travel;
             remaining *= 1. - travel;
-            let into = remaining.dot(hit.normal);
+            let into = remaining.dot(normal);
             if into >= -0.00001 {
                 break;
             }
-            remaining -= hit.normal * into;
+            remaining -= normal * into;
         }
         // A valid origin and displacement can still leave the local frame.
         if !crate::valid(position) {
@@ -484,6 +489,41 @@ mod tests {
         let ground = motion.ground_probe(&physics, result.position, 0.1, None).unwrap().unwrap();
         assert_eq!(ground.body, floor);
         assert!(ground.normal.y > 0.99);
+    }
+
+    #[test]
+    fn capsule_moves_up_walkable_static_mesh_slope() {
+        let mut physics = Physics::new().unwrap();
+        let vertices =
+            [Vec3::new(-4., 0., -3.), Vec3::new(4., 4.619, -3.), Vec3::new(4., 4.619, 3.), Vec3::new(-4., 0., 3.)];
+        physics.add_static_mesh(Vec3::ZERO, Quat::IDENTITY, &vertices, &[0, 2, 1, 0, 3, 2]).unwrap();
+        let motion = CapsuleMotion { min_ground_normal_y: 0.7, ..controller() };
+        let mut position = Vec3::new(-3., 0.577 + 0.95, 0.);
+        assert!(motion.ground_probe(&physics, position, 0.2, None).unwrap().is_some());
+        let initial_height = position.y;
+        for _ in 0..30 {
+            let result = motion.move_and_slide(&physics, position, Vec3::X * 0.1, None).unwrap();
+            position = result.position;
+        }
+        assert!(position.x > -0.8, "capsule did not make forward progress: {position:?}");
+        assert!(position.y > initial_height + 1.1, "capsule did not climb the slope: {position:?}");
+        assert!(motion.ground_probe(&physics, position, 0.2, None).unwrap().is_some());
+    }
+
+    #[test]
+    fn capsule_does_not_climb_unwalkable_static_mesh_slope() {
+        let mut physics = Physics::new().unwrap();
+        let vertices =
+            [Vec3::new(-4., 0., -3.), Vec3::new(4., 16., -3.), Vec3::new(4., 16., 3.), Vec3::new(-4., 0., 3.)];
+        physics.add_static_mesh(Vec3::ZERO, Quat::IDENTITY, &vertices, &[0, 2, 1, 0, 3, 2]).unwrap();
+        let motion = CapsuleMotion { min_ground_normal_y: 0.7, ..controller() };
+        let mut position = Vec3::new(-3., 2. + 1.3, 0.);
+        assert!(motion.ground_probe(&physics, position, 0.8, None).unwrap().is_none());
+        let initial_height = position.y;
+        for _ in 0..20 {
+            position = motion.move_and_slide(&physics, position, Vec3::X * 0.1, None).unwrap().position;
+        }
+        assert!(position.y < initial_height + 0.1, "capsule climbed an unwalkable slope: {position:?}");
     }
 
     #[test]

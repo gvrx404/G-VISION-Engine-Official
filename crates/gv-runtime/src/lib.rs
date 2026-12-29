@@ -862,6 +862,36 @@ mod tests {
 
     #[cfg(feature = "jolt")]
     #[test]
+    fn jolt_play_session_traverses_walkable_static_mesh_slope() {
+        let mut player = object("slope walker", Vec3::new(-3.0, 0.577 + 0.95, 0.0));
+        player.size = Vec3::new(0.6, 1.8, 0.6);
+        player.dynamic_body = true;
+        let objects = vec![player];
+        let vertices = [
+            Vec3::new(-4.0, 0.0, -3.0),
+            Vec3::new(4.0, 4.619, -3.0),
+            Vec3::new(4.0, 4.619, 3.0),
+            Vec3::new(-4.0, 0.0, 3.0),
+        ];
+        let indices = [0, 2, 1, 0, 3, 2];
+        let box_world = box_world_for_scene(&objects, &[None]).unwrap();
+        let native = jolt::world_for_scene(&objects, &vertices, &indices).unwrap();
+        let step = Duration::from_nanos(1_000_000_000 / 128);
+        let mut session = PlaySession::new(&objects, box_world, step, 4)
+            .unwrap()
+            .with_jolt_backend(native.physics, native.bodies, native.character_index, native.character_motion)
+            .unwrap();
+        let mut objects = objects;
+        session.set_character_input(Vec3::X, true, false, false);
+        for _ in 0..60 {
+            assert_eq!(session.tick_fixed(&mut objects, step), TickResult::Complete);
+        }
+        assert!(objects[0].position.x > -1.5, "capsule did not advance up slope: {:?}", objects[0].position);
+        assert!(objects[0].position.y > 2.0, "capsule did not gain slope height: {:?}", objects[0].position);
+    }
+
+    #[cfg(feature = "jolt")]
+    #[test]
     fn jolt_character_receives_registered_water_current() {
         use glam::DVec2;
         use gv_terrain::water::{WaterBody, WaterSurface};
