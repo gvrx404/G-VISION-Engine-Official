@@ -1339,6 +1339,7 @@ impl GpuViewport {
         lights: ViewportLights,
         skin: Option<&gv_render_wgpu::asset_skinning::ImportedSkinning>,
     ) -> Result<Option<egui::TextureId>, String> {
+        let _ = self.renderer.gpu.device.poll(wgpu::PollType::Poll);
         if let Some(loss) = self.renderer.gpu.status.device_loss() {
             return Err(format!(
                 "GPU device lost ({:?}): {}. Restart this application to continue.",
@@ -2073,11 +2074,6 @@ mod tests {
         .unwrap();
         let mut viewport = GpuViewport::new(&state).unwrap();
         viewport.renderer.gpu.device.destroy();
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while viewport.viewport_stats().device_loss.is_none() && Instant::now() < deadline {
-            let _ = viewport.renderer.gpu.device.poll(wgpu::PollType::Poll);
-            std::thread::yield_now();
-        }
 
         let error = viewport
             .render(&egui::Context::default(), &[], Mat4::IDENTITY, Vec3::ZERO, [640., 400.], DEFAULT_LIGHTS)
