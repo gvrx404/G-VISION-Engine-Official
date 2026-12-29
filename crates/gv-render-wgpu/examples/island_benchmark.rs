@@ -160,8 +160,11 @@ fn landscape_height(x: f32, z: f32) -> f32 {
     let edge_fade = ((40.0 - radius) / 12.0).clamp(0.0, 1.0);
     let ridge_profile = (-((z + 23.0) / 10.0).powi(2)).exp();
     let mountain_peaks = 8.0 + 1.4 * (x * 0.12).sin() + 0.9 * (x * 0.27 + z * 0.04).cos();
+    let lower_ridge_profile = (-((z + 10.0 + 2.0 * (x * 0.11).sin()) / 8.0).powi(2)).exp();
+    let lower_ridge = 3.4 + 0.8 * (x * 0.21 + 0.5).cos();
     let rolling_hills = 1.1 * (x * 0.11 + z * 0.04).sin() * (z * 0.09).cos();
-    island::height(x, z) + edge_fade * (ridge_profile * mountain_peaks + rolling_hills)
+    island::height(x, z)
+        + edge_fade * (ridge_profile * mountain_peaks + lower_ridge_profile * lower_ridge + rolling_hills)
 }
 
 fn terrain_mesh(scale: f32) -> (Vec<MeshVertex>, Vec<u32>, Vec<u32>) {
@@ -201,8 +204,9 @@ fn terrain_mesh(scale: f32) -> (Vec<MeshVertex>, Vec<u32>, Vec<u32>) {
                 uv_normal: uv,
                 alpha: [1.0, 0.0],
                 double_sided: 1,
+                emissive: [0.02, 0.035, 0.008],
                 pbr: [0.0, 0.88],
-                map_factors: [1.0, 1.0],
+                map_factors: [0.0, 0.0],
                 ..bytemuck::Zeroable::zeroed()
             });
         }
@@ -272,6 +276,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let view = output.create_view(&Default::default());
     let mut renderer = ForwardRenderer::new(gpu, TextureFormat::Rgba8UnormSrgb, width, height)?;
     renderer.set_sun_light(Vec3::new(0.45, 0.78, 0.42).normalize(), Vec3::new(2.2, 2.0, 1.7))?;
+    renderer.set_ambient_intensity(1.35)?;
     renderer.set_exposure_ev(0.0)?;
     renderer.set_distance_fog_density(0.00000025)?;
     renderer.set_sky_panorama([sky_width, sky_height], &sky_pixels)?;
@@ -442,8 +447,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut vertex = *vertex;
         vertex.position.iter_mut().for_each(|position| *position *= WORLD_SCALE);
         vertex.position[1] = -6.0 * WORLD_SCALE;
-        vertex.material = [0.055, 0.26, 0.42, 0.0];
-        vertex.pbr = [0.02, 0.22];
+        vertex.material = [0.16, 0.42, 0.62, 0.0];
+        vertex.emissive = [0.04, 0.10, 0.18];
+        vertex.pbr = [0.02, 0.24];
         vertex
     }));
     let mut indices = terrain_indices;
