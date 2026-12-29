@@ -47,6 +47,12 @@ jobs:
       - run: cargo test --locked -p gv-render-wgpu --features gameplay-lod --lib
       - run: cargo clippy --locked -p gv-render-wgpu --features gameplay-lod --all-targets -- -D warnings
       - run: cargo test --workspace
+      - if: runner.os == 'Windows'
+        name: Build portable Windows Player
+        run: cargo build --locked --release -p gv-player --features "native audio"
+      - if: runner.os == 'Windows'
+        name: Check Windows Player runtime imports
+        run: python tools/release/verify_windows_player.py target/release/gv-player.exe
       - run: cargo test --locked -p gv-render-wgpu --example switchyard
       - run: git clone --depth 1 --branch v1.6.0 https://github.com/recastnavigation/recastnavigation.git third_party/recastnavigation
       - run: cargo test --locked -p gv-nav --features native
