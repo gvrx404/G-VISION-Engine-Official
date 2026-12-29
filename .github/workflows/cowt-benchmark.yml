@@ -38,11 +38,25 @@ jobs:
             throw 'Hosted CPU baseline is missing'
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Measure PlaySession fixed-tick CPU workloads
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force target | Out-Null
+          $log = 'target/play-session-cpu.txt'
+          cargo bench --locked -p gv-runtime --bench play_session *> $log
+          $benchExit = $LASTEXITCODE
+          Get-Content $log | Select-String '^PlaySession'
+          if ($benchExit -ne 0) {
+            Get-Content $log -Tail 80
+            exit $benchExit
+          }
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: hosted-cpu-report
-          path: target/cowt-cpu.json
+          path: |
+            target/cowt-cpu.json
+            target/play-session-cpu.txt
   benchmark:
     # Enable only on the dedicated machine that produced the stored baseline.
     if: github.event_name != 'pull_request' && vars.COWT_BENCHMARK_RUNNER == 'enabled'
