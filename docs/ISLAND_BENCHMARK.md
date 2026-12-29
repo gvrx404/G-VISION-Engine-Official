@@ -57,7 +57,7 @@ count does not establish equal visual detail or a frame-time improvement.
 Keep the heightfield path for this prototype unless a measured camera route
 shows the voxel representation is a better fit. The renderer now scales the prototype to a 1 km terrain footprint and draws
 1,535 instances of the real Poly Haven `pine_tree_01` model through the existing
-instanced foliage path. Its source mesh has 6,951,524 triangles; the checked
+instanced foliage path. Transparent texels receive alpha cutout even when the\nsource glTF leaves `alphaMode` implicit; its source mesh has 6,951,524 triangles; the checked
 local LOD recipe reduces it to 17,500 triangles per tree. One real
 `island_tree_01` model is also drawn from its imported material sections. Fog density is tuned for the larger world because the original prototype
 setting fogged the ground into the sky. The generated 1 km heightfield has two

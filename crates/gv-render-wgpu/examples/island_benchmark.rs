@@ -104,12 +104,17 @@ fn instanced_model_sections(
         )?;
         foliage.upload(&gpu.queue, instances)?;
         if let Some(base_color) = &section.base_color {
+            let has_transparent_texels = base_color.rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[3] < 255);
             foliage.set_texture(
                 gpu,
                 base_color.size[0],
                 base_color.size[1],
                 &base_color.rgba,
-                if section.alpha_mode == gv_assets::mesh::AlphaMode::Blend { 0.35 } else { 0.0 },
+                if section.alpha_mode == gv_assets::mesh::AlphaMode::Blend || has_transparent_texels {
+                    0.35
+                } else {
+                    0.0
+                },
             )?;
         }
         if let (Some(normal), Some(orm)) = (&section.normal_map, &section.metallic_roughness) {
@@ -373,7 +378,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let reference_terrain_vertex_count = reference_island.vertices.len();
     let reference_terrain_position_count = reference_island.positions.len();
     let (terrain_vertices, terrain_indices, beach_indices) = terrain_mesh(WORLD_SCALE);
-    let camera_eye = Vec3::new(-400.0, 145.0, 160.0);
     let voxel = voxel_terrain(DVec3::new(28.0, 5.0, 28.0))?;
     let voxel_triangles = voxel.indices.len() / 3;
     let mut instances = Vec::new();
@@ -611,7 +615,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     renderer.upload_mesh_draws(&vertices, &indices, draws)?;
 
-    let eye = camera_eye;
+    let eye = Vec3::new(-400.0, 145.0, 160.0);
     let target = Vec3::new(125.0, -25.0, -100.0);
     let camera = Camera {
         view: Mat4::look_at_rh(eye, target, Vec3::Y),
