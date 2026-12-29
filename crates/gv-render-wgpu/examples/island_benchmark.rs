@@ -182,11 +182,18 @@ fn broadleaf_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
         triangle([p1, p3, p2], [0.25, 0.17, 0.09, 1.0]);
     }
     let clusters = [
-        ([-8.0, 17.0, 0.0], 9.0),
-        ([7.0, 16.0, 1.0], 9.5),
-        ([0.0, 20.0, -7.0], 9.0),
-        ([1.0, 19.0, 8.0], 9.5),
-        ([-2.0, 25.0, 0.0], 8.0),
+        ([-8.0, 17.0, -1.0], 6.0),
+        ([-4.0, 18.0, -7.0], 5.5),
+        ([3.0, 17.0, -7.0], 6.0),
+        ([8.0, 17.0, -1.0], 5.8),
+        ([7.0, 18.0, 6.0], 5.5),
+        ([0.0, 18.0, 8.0], 6.0),
+        ([-7.0, 19.0, 6.0], 5.5),
+        ([-3.0, 23.0, -4.0], 6.5),
+        ([4.0, 23.0, 4.0], 6.2),
+        ([-3.0, 28.0, 1.0], 5.0),
+        ([2.0, 29.0, -2.0], 4.8),
+        ([-0.5, 33.0, 0.0], 3.8),
     ];
     let phi = (1.0 + 5.0_f32.sqrt()) * 0.5;
     let ico_vertices = [
@@ -226,7 +233,12 @@ fn broadleaf_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
         [9, 8, 1],
     ];
     for (cluster_index, (center, radius)) in clusters.into_iter().enumerate() {
-        let color = [0.18 + cluster_index as f32 * 0.018, 0.37 + cluster_index as f32 * 0.025, 0.16, 1.0];
+        let color = [
+            0.13 + (cluster_index % 3) as f32 * 0.018,
+            0.31 + (cluster_index % 4) as f32 * 0.022,
+            0.095 + (cluster_index % 2) as f32 * 0.014,
+            1.0,
+        ];
         for face in ico_faces {
             let points = face.map(|index| {
                 let point = Vec3::from_array(ico_vertices[index]).normalize_or_zero().to_array();
