@@ -59,14 +59,23 @@ impl PlaySession {
         if !validate_hierarchy(objects) {
             return Err("Cannot start simulation with an invalid scene hierarchy".into());
         }
-        if let Some(object) = objects
+        let mut invalid_impulse_targets = Vec::new();
+        invalid_impulse_targets
+            .try_reserve(objects.len())
+            .map_err(|error| format!("Could not allocate Play setup diagnostics: {error}"))?;
+        for object in objects
             .iter()
-            .find(|object| object.script.uses_impulse() && (!object.dynamic_body || object.mesh.is_some()))
+            .filter(|object| object.script.uses_impulse() && (!object.dynamic_body || object.mesh.is_some()))
         {
-            return Err(format!(
-                "{} · Apply impulse needs a dynamic primitive in the default physics backend.",
-                object.name
-            ));
+            invalid_impulse_targets.push(object.name.as_str());
+        }
+        if !invalid_impulse_targets.is_empty() {
+            let details = invalid_impulse_targets
+                .into_iter()
+                .map(|name| format!("{name} · Apply impulse needs a dynamic primitive in the default physics backend."))
+                .collect::<Vec<_>>()
+                .join("\n");
+            return Err(details);
         }
         if physics.bodies().len() != objects.len() {
             return Err("Physics body count does not match the scene".into());
@@ -1151,11 +1160,18 @@ mod tests {
             }])
             .unwrap(),
         );
-        let world = box_world_for_scene(std::slice::from_ref(&body), &[None]).unwrap();
-        let error = match PlaySession::new(&[body], world, Duration::from_millis(10), 2) {
+        let mut mesh = object("dynamic mesh", Vec3::X);
+        mesh.dynamic_body = true;
+        mesh.mesh = Some("body.obj".into());
+        mesh.script = body.script.clone();
+        let objects = [body, mesh];
+        let world = box_world_for_scene(&objects, &[None, Some(Vec3::ONE)]).unwrap();
+        let error = match PlaySession::new(&objects, world, Duration::from_millis(10), 2) {
             Ok(_) => panic!("invalid impulse target unexpectedly started"),
             Err(error) => error,
         };
+        assert!(error.contains("static wall"));
+        assert!(error.contains("dynamic mesh"));
         assert!(error.contains("dynamic primitive"));
     }
 
