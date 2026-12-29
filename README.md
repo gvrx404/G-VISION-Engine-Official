@@ -26,4 +26,10 @@ Run the fixed native delivery route and collect 1080p forward-render timings:
 cargo run --locked --release -p gv-editor --features native --example delivery_route_profile -- Game-engine/Delivery-Slice
 ```
 
-The example runs 128 fixed simulation ticks between render samples, discards 15 warmup samples, and stops after delivery or 360 render samples. It reports fixed-tick CPU time, CPU render submission time, GPU pass time when timestamp queries are available, and renderer tracked payload sizes. CPU submission time is not GPU completion time. The process working set is not currently sampled, and the tracked renderer payload does not include driver allocations. Treat this as a repeatable traversal workload, not a full interactive frame capture.
+On Windows, collect the same report with process memory sampling:
+
+```powershell
+.\tools\bench\measure_delivery_route.ps1
+```
+
+The script writes the raw profile and a JSON memory report under `target/delivery-route-profile/<timestamp>`. The example runs 128 fixed simulation ticks between render samples, discards 15 warmup samples, and stops after delivery or 360 render samples. CPU submission time is not GPU completion time, and renderer tracked payload does not include driver allocations. Treat this as a repeatable traversal workload, not a full interactive frame capture.
