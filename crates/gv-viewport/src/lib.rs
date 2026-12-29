@@ -1998,3 +1998,6 @@ mod tests {
         assert!(state.renderer.read().texture(&first).is_none());
     }
 }
+
+#[cfg(test)]
+mod delivery_ik_tests;
