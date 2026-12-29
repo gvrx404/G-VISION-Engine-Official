@@ -49,6 +49,51 @@ fn voxel_terrain(camera: DVec3) -> Result<VoxelBatch, Box<dyn std::error::Error>
     .ok_or_else(|| "voxel terrain batch conversion failed".into())
 }
 
+fn conifer_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let sides = 10;
+    let mut triangle = |points: [[f32; 3]; 3], color: [f32; 4]| {
+        let a = Vec3::from_array(points[0]);
+        let b = Vec3::from_array(points[1]);
+        let c = Vec3::from_array(points[2]);
+        let normal = (b - a).cross(c - a).normalize_or_zero().to_array();
+        for position in points {
+            indices.push(vertices.len() as u32);
+            vertices.push(InstanceVertex { position, normal, color, uv: [position[0] * 0.12, position[2] * 0.12] });
+        }
+    };
+    let trunk_color = [0.20, 0.12, 0.055, 1.0];
+    for side in 0..sides {
+        let a0 = std::f32::consts::TAU * side as f32 / sides as f32;
+        let a1 = std::f32::consts::TAU * (side + 1) as f32 / sides as f32;
+        let p0 = [a0.cos() * 0.24, 0.0, a0.sin() * 0.24];
+        let p1 = [a1.cos() * 0.24, 0.0, a1.sin() * 0.24];
+        let p2 = [p0[0], 5.4, p0[2]];
+        let p3 = [p1[0], 5.4, p1[2]];
+        triangle([p0, p1, p2], trunk_color);
+        triangle([p1, p3, p2], trunk_color);
+    }
+    for tier in 0..5 {
+        let base_y = 1.2 + tier as f32 * 2.2;
+        let top_y = base_y + 4.0;
+        let radius = 3.9 - tier as f32 * 0.55;
+        let top_radius = 0.18;
+        let green = [0.12 + tier as f32 * 0.009, 0.29 + tier as f32 * 0.014, 0.105, 1.0];
+        for side in 0..sides {
+            let a0 = std::f32::consts::TAU * side as f32 / sides as f32;
+            let a1 = std::f32::consts::TAU * (side + 1) as f32 / sides as f32;
+            let p0 = [a0.cos() * radius, base_y, a0.sin() * radius];
+            let p1 = [a1.cos() * radius, base_y, a1.sin() * radius];
+            let p2 = [a0.cos() * top_radius, top_y, a0.sin() * top_radius];
+            let p3 = [a1.cos() * top_radius, top_y, a1.sin() * top_radius];
+            triangle([p0, p1, p2], green);
+            triangle([p1, p3, p2], green);
+        }
+    }
+    (vertices, indices)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args().skip(1);
     let asset_root =
@@ -79,18 +124,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             [pixel.0[0].clamp(0.0, 65_504.0), pixel.0[1].clamp(0.0, 65_504.0), pixel.0[2].clamp(0.0, 65_504.0), 1.0]
         })
         .collect();
-    let sapling_path = asset_root.join("trees/pine_sapling_small/pine_sapling_small_1k.gltf");
-    let sapling = gv_assets::mesh_loader::load_mesh_file(&sapling_path)
-        .map_err(|error| format!("{}: {error}", sapling_path.display()))?;
-    eprintln!(
-        "Pine sapling: {} vertices, {} triangles, {} material sections, bounds {:?}..{:?}",
-        sapling.vertices.len(),
-        sapling.indices.len() / 3,
-        sapling.sections.len(),
-        sapling.bounds_min,
-        sapling.bounds_max
-    );
-
     let gpu = GpuContext::headless()?;
     eprintln!("Adapter: {}", gpu.adapter_name());
     let width = 1280;
@@ -138,78 +171,69 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         renderer.create_material_data_texture(ambient_occlusion.size, &ambient_occlusion.rgba, &sampler)?;
 
     let island = island::Island::build();
-    let camera_eye = Vec3::new(28.0, 5.0, 28.0);
-    let voxel = voxel_terrain(DVec3::new(camera_eye.x as f64, camera_eye.y as f64, camera_eye.z as f64))?;
+    const WORLD_SCALE: f32 = 12.5;
+    let camera_eye = Vec3::new(350.0, 125.0, 350.0);
+    let voxel = voxel_terrain(DVec3::new(28.0, 5.0, 28.0))?;
     let voxel_triangles = voxel.indices.len() / 3;
-    let mut foliage_meshes = Vec::new();
     let mut instances = Vec::new();
-    for row in 0..7 {
-        for column in 0..7 {
-            let x = -24.0 + column as f32 * 8.0 + ((row * 17 + column * 13) % 5) as f32 - 2.0;
-            let z = -24.0 + row as f32 * 8.0 + ((row * 11 + column * 19) % 5) as f32 - 2.0;
-            let surface = island::surface(f64::from(x), f64::from(z));
-            if (x * x + z * z).sqrt() > 32.0 || surface.mask == 0.0 || surface.height < -2.6 || surface.normal_y < 0.78
-            {
-                continue;
-            }
-            let yaw = ((row * 31 + column * 47) % 360) as f32 * std::f32::consts::PI / 180.0;
-            let scale = 2.2 + ((row * 7 + column * 5) % 7) as f32 * 0.12;
-            if instances.len() >= 6 {
-                continue;
-            }
-            instances.push(MeshInstance {
-                position: [x, surface.height as f32, z],
-                scale,
-                rotation: glam::Quat::from_rotation_y(yaw).to_array(),
-            });
+    let mut random = 0x71c3_95a7_u32;
+    for _ in 0..5000 {
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        let x = (random & 0xffff) as f32 / 65535.0 * 68.0 - 34.0;
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        let z = (random & 0xffff) as f32 / 65535.0 * 68.0 - 34.0;
+        if !(6.0..34.0).contains(&x.hypot(z)) {
+            continue;
         }
-    }
-    for section in &sapling.sections {
-        let vertices: Vec<_> = sapling
-            .vertices
-            .iter()
-            .map(|vertex| InstanceVertex {
-                position: vertex.position.to_array(),
-                normal: vertex.normal.to_array(),
-                color: [vertex.color.x, vertex.color.y, vertex.color.z, vertex.alpha[0]],
-                uv: vertex.uv.to_array(),
-            })
-            .collect();
-        let indices = &sapling.indices[section.indices.start as usize..section.indices.end as usize];
-        let mut mesh = InstancedMesh::new(
-            &renderer.gpu,
-            &vertices,
-            indices,
-            instances.len().max(1) as u32,
-            TextureFormat::Rgba16Float,
-            TextureFormat::Depth32Float,
-        )?;
-        if let Some(color) = &section.base_color {
-            mesh.set_texture(
-                &renderer.gpu,
-                color.size[0],
-                color.size[1],
-                &color.rgba,
-                if section.alpha_mode == gv_assets::mesh::AlphaMode::Mask { 0.48 } else { 0.0 },
-            )?;
+        let surface = island::surface(f64::from(x), f64::from(z));
+        if (x * x + z * z).sqrt() > 32.0 || surface.mask == 0.0 || surface.height < -2.6 || surface.normal_y < 0.78 {
+            continue;
         }
-        mesh.upload(&renderer.gpu.queue, &instances)?;
-        mesh.set_wind(
-            &renderer.gpu.queue,
-            FoliageWind { direction_xz: [0.8, 0.6], strength: 0.15, time_seconds: 1.2 },
-        )?;
-        foliage_meshes.push(mesh);
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        let yaw = (random & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
+        let scale = 0.75 + ((random >> 16) & 0xffff) as f32 / 65535.0 * 1.15;
+        instances.push(MeshInstance {
+            position: [x * WORLD_SCALE, surface.height as f32 * WORLD_SCALE, z * WORLD_SCALE],
+            scale,
+            rotation: glam::Quat::from_rotation_y(yaw).to_array(),
+        });
     }
-    let foliage_instance_count = instances.len();
+    let (tree_vertices, tree_indices) = conifer_mesh();
+    let foliage_triangles = tree_indices.len() / 3;
+    let mut forest = InstancedMesh::new(
+        &renderer.gpu,
+        &tree_vertices,
+        &tree_indices,
+        instances.len().max(1) as u32,
+        TextureFormat::Rgba16Float,
+        TextureFormat::Depth32Float,
+    )?;
+    forest.upload(&renderer.gpu.queue, &instances)?;
+    forest
+        .set_wind(&renderer.gpu.queue, FoliageWind { direction_xz: [0.8, 0.6], strength: 0.22, time_seconds: 1.2 })?;
     let mut ocean = water::IslandWater::new().ok_or("island ocean mesh generation failed")?;
     ocean.update(4.0).ok_or("island ocean update failed")?;
     let water_offset = island.vertices.len();
     let mut vertices = island.vertices.clone();
     for vertex in &mut vertices {
+        vertex.position.iter_mut().for_each(|position| *position *= WORLD_SCALE);
+        vertex.uv.iter_mut().for_each(|uv| *uv *= WORLD_SCALE);
+        vertex.uv_normal.iter_mut().for_each(|uv| *uv *= WORLD_SCALE);
         vertex.material = [1.0, 1.0, 1.0, 0.0];
         vertex.map_factors = [1.0, 1.0];
     }
-    vertices.extend_from_slice(&ocean.vertices);
+    let mut ocean_vertices = ocean.vertices.clone();
+    for vertex in &mut ocean_vertices {
+        vertex.position.iter_mut().for_each(|position| *position *= WORLD_SCALE);
+        vertex.position[1] = -6.0 * WORLD_SCALE;
+    }
+    vertices.extend_from_slice(&ocean_vertices);
     let mut indices = island.indices.clone();
     let terrain_end = indices.len() as u32;
     indices.extend(ocean.indices.iter().map(|&index| index + water_offset as u32));
@@ -239,14 +263,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
 
     let eye = camera_eye;
-    let target = Vec3::new(-10.0, -2.0, -8.0);
+    let target = Vec3::new(-125.0, -25.0, -100.0);
     let camera = Camera {
         view: Mat4::look_at_rh(eye, target, Vec3::Y),
-        projection: Mat4::perspective_rh(0.78, width as f32 / height as f32, 0.1, 180.0),
+        projection: Mat4::perspective_rh(0.78, width as f32 / height as f32, 1.0, 2500.0),
         position: eye,
     };
     let mut frame = renderer.frame(&view);
-    frame.set_foliage(foliage_meshes.iter())?;
+    frame.set_foliage([&forest])?;
     frame.begin_frame(camera)?;
     frame.execute(&RenderGraph::forward())?;
     frame.end_frame()?;
@@ -290,6 +314,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     png.write_header()?.write_image_data(&pixels)?;
     drop(pixels);
     readback.unmap();
-    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"reference_terrain_vertices\":{},\"reference_terrain_triangles\":{},\"voxel_terrain_triangles\":{voxel_triangles},\"voxel_terrain_chunks\":{},\"foliage_instances\":{foliage_instance_count},\"foliage_mesh_sections\":{},\"foliage_source_triangles_per_instance\":{},\"asset\":\"Poly Haven grass_ground 4k + pine_sapling_small 1k + Kloofendal HDRI 4k\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), island.vertices.len().max(island.positions.len()), island.indices.len() / 3, voxel.chunks.len(), foliage_meshes.len(), sapling.indices.len() / 3, output_path.display());
+    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{},\"terrain_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"foliage_instances\":{},\"foliage_triangles_per_instance\":{foliage_triangles},\"asset\":\"Poly Haven grass_ground 4k + Kloofendal HDRI 4k + procedural low-poly conifers\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), island.vertices.len().max(island.positions.len()), island.indices.len() / 3, voxel.chunks.len(), instances.len(), output_path.display());
     Ok(())
 }
