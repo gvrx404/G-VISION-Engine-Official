@@ -152,7 +152,7 @@ fn instanced_model_sections(
                 base_color.size[1],
                 &base_color.rgba,
                 if section.alpha_mode == gv_assets::mesh::AlphaMode::Blend || has_transparent_texels {
-                    0.35
+                    0.15
                 } else {
                     0.0
                 },
