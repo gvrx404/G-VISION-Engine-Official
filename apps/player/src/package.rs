@@ -8,6 +8,7 @@ use std::{
 
 const MAX_PACKAGE_ENTRIES: usize = 100_000;
 const MAX_PACKAGE_BYTES: u64 = 20 * 1024 * 1024 * 1024;
+const MAX_PACKAGE_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 const PACKAGE_MANIFEST: &str = "PACKAGE.json";
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -84,7 +85,7 @@ pub fn package_project(project_root: &Path, output: &Path, executable: &Path) ->
         std::fs::write(staging.join("RUN.txt"), run_instructions)
             .map_err(|error| format!("Write package manifest: {error}"))?;
         let manifest = make_manifest(&staging)?;
-        let manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(|error| error.to_string())?;
+        let manifest_bytes = encode_manifest(&manifest)?;
         std::fs::write(staging.join(PACKAGE_MANIFEST), manifest_bytes)
             .map_err(|error| format!("Write package inventory: {error}"))?;
         std::fs::rename(&staging, &destination).map_err(|error| format!("Publish package: {error}"))?;
@@ -105,7 +106,7 @@ pub fn verify_package(root: &Path) -> Result<usize, String> {
         return Err("Package path is not a folder".into());
     }
     let manifest_path = root.join(PACKAGE_MANIFEST);
-    let bytes = read_bounded_file(&manifest_path, 16 * 1024 * 1024)?;
+    let bytes = read_bounded_file(&manifest_path, MAX_PACKAGE_MANIFEST_BYTES)?;
     let manifest: PackageManifest =
         serde_json::from_slice(&bytes).map_err(|error| format!("Package inventory: {error}"))?;
     if manifest.schema_version != 1 {
@@ -155,6 +156,14 @@ fn make_manifest(root: &Path) -> Result<PackageManifest, String> {
         .map(|(path, (bytes, sha256))| PackageFile { path, bytes, sha256 })
         .collect();
     Ok(PackageManifest { schema_version: 1, files })
+}
+
+fn encode_manifest(manifest: &PackageManifest) -> Result<Vec<u8>, String> {
+    let bytes = serde_json::to_vec_pretty(manifest).map_err(|error| error.to_string())?;
+    if bytes.len() > MAX_PACKAGE_MANIFEST_BYTES {
+        return Err("Package inventory exceeds 16 MiB".into());
+    }
+    Ok(bytes)
 }
 
 fn inventory_files(root: &Path, require_manifest: bool) -> Result<BTreeMap<String, (u64, String)>, String> {
@@ -389,6 +398,19 @@ mod tests {
         std::fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
         assert!(verify_package(&output).unwrap_err().contains("Invalid package inventory entry"));
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn packaging_rejects_an_inventory_larger_than_the_verifier_limit() {
+        let long_path = "x".repeat(512);
+        let manifest = PackageManifest {
+            schema_version: 1,
+            files: (0..33_000)
+                .map(|_| PackageFile { path: long_path.clone(), bytes: 0, sha256: "0".repeat(64) })
+                .collect(),
+        };
+
+        assert!(encode_manifest(&manifest).unwrap_err().contains("exceeds 16 MiB"));
     }
 
     #[test]
