@@ -605,6 +605,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &fern_instances,
         FoliageWind { direction_xz: [0.4, 0.7], strength: 0.1, time_seconds: 1.2 },
     )?;
+    let shrub_path = asset_root.join("plants/shrub_02/shrub_02_2k.gltf");
+    let shrub_source = gv_assets::gltf_file::read_gltf_file(&shrub_path)
+        .map_err(|error| format!("{}: {error}; fetch shrub_02", shrub_path.display()))?;
+    let mut shrub_mesh = gv_assets::gltf_mesh::import_gltf(&shrub_source)
+        .map_err(|error| format!("{}: {error}", shrub_path.display()))?;
+    let shrub_alpha_path = asset_root.join("plants/shrub_02/textures/shrub_02_alpha_2k.png");
+    let shrub_alpha = texture(&shrub_alpha_path, false)?;
+    apply_external_alpha(&mut shrub_mesh, &shrub_alpha)?;
+    let shrub_triangles_each = shrub_mesh.indices.len() / 3;
+    let shrub_instances: Vec<MeshInstance> = grass_instances
+        .iter()
+        .filter(|instance| {
+            let x = instance.position[0] / WORLD_SCALE;
+            let z = instance.position[2] / WORLD_SCALE;
+            (-26.0..-15.0).contains(&x) && (11.0..25.0).contains(&z)
+        })
+        .step_by(20)
+        .enumerate()
+        .map(|(index, instance)| MeshInstance {
+            position: instance.position,
+            scale: 1.4 + (index % 4) as f32 * 0.3,
+            rotation: instance.rotation,
+        })
+        .collect();
+    let shrubs = instanced_model_sections(
+        &renderer.gpu,
+        &shrub_mesh,
+        &shrub_instances,
+        FoliageWind { direction_xz: [0.3, 0.8], strength: 0.08, time_seconds: 1.2 },
+    )?;
     let mut grass02_instances = Vec::new();
     let mut grass02_random = 0x8b72_3e51_u32;
     for _ in 0..2600 {
@@ -818,6 +848,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     foliage.extend(grass_forest.iter());
     foliage.extend(flowers.iter());
     foliage.extend(ferns.iter());
+    foliage.extend(shrubs.iter());
     foliage.extend(grass02_forest.iter());
     foliage.extend(pine_forest.iter());
     foliage.extend(broadleaf_forest.iter());
@@ -866,7 +897,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     drop(pixels);
     readback.unmap();
     println!(
-        "{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"rock_slope_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_fir_instances\":{},\"polyhaven_fir_triangles_each\":{fir_triangles_each},\"polyhaven_rocks\":{},\"polyhaven_rock_triangles_each\":{rock_triangles_each},\"polyhaven_grass_01_instances\":{},\"polyhaven_grass_01_triangles_each\":{grass_triangles_each},\"polyhaven_celandine_instances\":{},\"polyhaven_celandine_triangles_each\":{flower_triangles_each},\"polyhaven_fern_02_instances\":{},\"polyhaven_fern_02_triangles_each\":{fern_triangles_each},\"polyhaven_grass_02_instances\":{},\"polyhaven_grass_02_triangles_each\":{grass02_triangles_each},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"polyhaven_broadleaf_instances\":{},\"polyhaven_broadleaf_triangles_each\":{broadleaf_triangles_each},\"fog_density\":0.00000002,\"asset\":\"Poly Haven fir_sapling_medium, grass_medium_01, grass_medium_02, celandine_01, fern_02, boulder_01, island_tree_01 and island_tree_02; grass_ground, forest_ground_04, coast sand + HDR sky\",\"output\":\"{}\"}}",
+        "{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"rock_slope_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_fir_instances\":{},\"polyhaven_fir_triangles_each\":{fir_triangles_each},\"polyhaven_rocks\":{},\"polyhaven_rock_triangles_each\":{rock_triangles_each},\"polyhaven_grass_01_instances\":{},\"polyhaven_grass_01_triangles_each\":{grass_triangles_each},\"polyhaven_celandine_instances\":{},\"polyhaven_celandine_triangles_each\":{flower_triangles_each},\"polyhaven_fern_02_instances\":{},\"polyhaven_fern_02_triangles_each\":{fern_triangles_each},\"polyhaven_shrub_02_instances\":{},\"polyhaven_shrub_02_triangles_each\":{shrub_triangles_each},\"polyhaven_grass_02_instances\":{},\"polyhaven_grass_02_triangles_each\":{grass02_triangles_each},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"polyhaven_broadleaf_instances\":{},\"polyhaven_broadleaf_triangles_each\":{broadleaf_triangles_each},\"fog_density\":0.00000002,\"asset\":\"Poly Haven fir_sapling_medium, grass_medium_01, grass_medium_02, celandine_01, fern_02, shrub_02, boulder_01, island_tree_01 and island_tree_02; grass_ground, forest_ground_04, coast sand + HDR sky\",\"output\":\"{}\"}}",
         renderer.gpu.adapter_name(),
         beach_end as usize / 3,
         (rock_end - terrain_end) as usize / 3,
@@ -877,6 +908,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         grass_instances.len(),
         flower_instances.len(),
         fern_instances.len(),
+        shrub_instances.len(),
         grass02_instances.len(),
         broadleaf_instances.len(),
         output_path.display()
