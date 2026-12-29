@@ -571,8 +571,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut vertex = *vertex;
         vertex.position.iter_mut().for_each(|position| *position *= WORLD_SCALE);
         vertex.position[1] = -6.0 * WORLD_SCALE;
-        vertex.material = [0.045, 0.20, 0.36, 0.0];
-        vertex.emissive = [0.01, 0.035, 0.08];
+        vertex.material = [0.015, 0.07, 0.18, 0.0];
+        vertex.emissive = [0.0, 0.008, 0.035];
         vertex.pbr = [0.02, 0.28];
         vertex
     }));
@@ -588,12 +588,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vertices.push(MeshVertex {
             position,
             normal: Vec3::Y.to_array(),
-            material: [0.045, 0.20, 0.36, 0.0],
+            material: [0.015, 0.07, 0.18, 0.0],
             uv: [position[0] * 0.0002, position[2] * 0.0002],
             alpha: [1.0, 0.0],
             double_sided: 1,
             pbr: [0.02, 0.28],
-            emissive: [0.01, 0.035, 0.08],
+            emissive: [0.0, 0.008, 0.035],
             map_factors: [1.0, 0.0],
             ..bytemuck::Zeroable::zeroed()
         });
