@@ -2127,36 +2127,10 @@ impl eframe::App for Studio {
             }
         }
         if self.playing && !self.paused {
-            let (forward, backward, left, right, run, crouch, jump, brace_left, brace_right, keyboard_allowed) = ctx
-                .input(|input| {
-                    (
-                        input.key_down(Key::W),
-                        input.key_down(Key::S),
-                        input.key_down(Key::A),
-                        input.key_down(Key::D),
-                        input.modifiers.shift,
-                        input.key_down(Key::C),
-                        input.key_pressed(Key::Space),
-                        input.key_down(Key::Q),
-                        input.key_down(Key::E),
-                        !ctx.egui_wants_keyboard_input(),
-                    )
-                });
-            let pressed = |value| if value { 1.0 } else { 0.0 };
-            let wish_direction = if keyboard_allowed {
-                Vec3::new(pressed(right) - pressed(left), 0.0, pressed(backward) - pressed(forward))
-                    .clamp_length_max(1.0)
-            } else {
-                Vec3::ZERO
-            };
+            let controls = studio_play::sample_character_controls(&ctx);
             if let Some(session) = &mut self.runtime_session {
-                session.set_character_input(
-                    wish_direction,
-                    run && keyboard_allowed,
-                    crouch && keyboard_allowed,
-                    jump && keyboard_allowed,
-                );
-                session.set_cargo_bracing(brace_left && keyboard_allowed, brace_right && keyboard_allowed);
+                session.set_character_input(controls.wish_direction, controls.run, controls.crouch, controls.jump);
+                session.set_cargo_bracing(controls.brace_left, controls.brace_right);
             }
         }
         self.advance_play(dt);

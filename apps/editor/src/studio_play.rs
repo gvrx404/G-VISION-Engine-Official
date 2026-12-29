@@ -1,4 +1,47 @@
 use super::{studio_mesh, Object};
+use eframe::egui;
+use glam::Vec3;
+
+#[derive(Debug, PartialEq)]
+pub struct CharacterControls {
+    pub wish_direction: Vec3,
+    pub run: bool,
+    pub crouch: bool,
+    pub jump: bool,
+    pub brace_left: bool,
+    pub brace_right: bool,
+}
+
+pub fn sample_character_controls(ctx: &egui::Context) -> CharacterControls {
+    let keyboard_allowed = !ctx.egui_wants_keyboard_input();
+    let (forward, backward, left, right, run, crouch, jump, brace_left, brace_right) = ctx.input(|input| {
+        (
+            input.key_down(egui::Key::W),
+            input.key_down(egui::Key::S),
+            input.key_down(egui::Key::A),
+            input.key_down(egui::Key::D),
+            input.modifiers.shift,
+            input.key_down(egui::Key::C),
+            input.key_pressed(egui::Key::Space),
+            input.key_down(egui::Key::Q),
+            input.key_down(egui::Key::E),
+        )
+    });
+    let pressed = |value| if value { 1.0 } else { 0.0 };
+    let wish_direction = if keyboard_allowed {
+        Vec3::new(pressed(right) - pressed(left), 0.0, pressed(backward) - pressed(forward)).clamp_length_max(1.0)
+    } else {
+        Vec3::ZERO
+    };
+    CharacterControls {
+        wish_direction,
+        run: run && keyboard_allowed,
+        crouch: crouch && keyboard_allowed,
+        jump: jump && keyboard_allowed,
+        brace_left: brace_left && keyboard_allowed,
+        brace_right: brace_right && keyboard_allowed,
+    }
+}
 
 pub fn box_world(objects: &[Object], meshes: &studio_mesh::MeshLibrary) -> Option<gv_physics::box_world::BoxWorld> {
     let local_half_extents = objects
@@ -109,6 +152,26 @@ mod tests {
     use super::*;
     use glam::{Quat, Vec3};
     use gv_core::scene::SceneProgram;
+
+    #[test]
+    fn play_input_sampling_does_not_reenter_the_egui_context_lock() {
+        let ctx = eframe::egui::Context::default();
+        let frame_ctx = ctx.clone();
+        let mut sampled = None;
+        let output = ctx.run_ui(Default::default(), |_| sampled = Some(sample_character_controls(&frame_ctx)));
+        output.drop_without_applying_deltas();
+        assert_eq!(
+            sampled,
+            Some(CharacterControls {
+                wish_direction: Vec3::ZERO,
+                run: false,
+                crouch: false,
+                jump: false,
+                brace_left: false,
+                brace_right: false,
+            })
+        );
+    }
 
     fn character() -> Object {
         Object {
