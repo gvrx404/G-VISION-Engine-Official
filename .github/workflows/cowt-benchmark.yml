@@ -43,11 +43,13 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force target | Out-Null
           $log = 'target/play-session-cpu.txt'
-          @(
+          $hostInfo = @(
             'Runner image: windows-2022'
             (Get-CimInstance Win32_Processor | Select-Object -First 1 Name, NumberOfCores, NumberOfLogicalProcessors | Format-List | Out-String).Trim()
             (Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture | Format-List | Out-String).Trim()
-          ) | Set-Content $log
+          )
+          $hostInfo | Set-Content $log
+          Write-Output $hostInfo
           $benchLog = 'target/play-session-cpu-bench.txt'
           cargo bench --locked -p gv-runtime --bench play_session *> $benchLog
           $benchExit = $LASTEXITCODE
