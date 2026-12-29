@@ -342,6 +342,12 @@ impl eframe::App for Player {
         if let Some(viewport) = self.viewport.as_mut() {
             egui::CollapsingHeader::new("Performance").show(ui, |ui| {
                 let mut stats = viewport.viewport_stats();
+                if let Some(loss) = &stats.device_loss {
+                    ui.colored_label(
+                        egui::Color32::LIGHT_RED,
+                        format!("GPU device lost ({:?}): {}. Restart Player to continue.", loss.reason, loss.message),
+                    );
+                }
                 let mut enabled = stats.gpu_timing_enabled;
                 if ui.checkbox(&mut enabled, "Capture GPU timestamps").changed() {
                     if let Err(error) = viewport.set_gpu_timing_enabled(enabled) {

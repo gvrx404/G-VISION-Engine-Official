@@ -620,6 +620,8 @@ pub struct ViewportStats {
     pub size: [u32; 2],
     /// Adapter and active device capabilities used by the renderer.
     pub gpu_capabilities: Arc<gv_render_wgpu::GpuCapabilities>,
+    /// Device loss, when reported by wgpu for the viewport's active device.
+    pub device_loss: Option<gv_render_wgpu::DeviceLossInfo>,
     /// Last non-blocking GPU render interval, separate from CPU submission time.
     pub gpu_render_time: Option<Duration>,
     pub gpu_water_time: Option<Duration>,
@@ -1037,6 +1039,7 @@ impl GpuViewport {
         ViewportStats {
             size: self.size,
             gpu_capabilities: Arc::clone(&self.gpu_capabilities),
+            device_loss: self.renderer.gpu.status.device_loss(),
             gpu_render_time: self.gpu_render_time,
             gpu_water_time: self.gpu_water_time,
             gpu_water_pass_present: self.gpu_water_pass_present,
@@ -1336,6 +1339,12 @@ impl GpuViewport {
         lights: ViewportLights,
         skin: Option<&gv_render_wgpu::asset_skinning::ImportedSkinning>,
     ) -> Result<Option<egui::TextureId>, String> {
+        if let Some(loss) = self.renderer.gpu.status.device_loss() {
+            return Err(format!(
+                "GPU device lost ({:?}): {}. Restart this application to continue.",
+                loss.reason, loss.message
+            ));
+        }
         self.poll_gpu_timing();
         let [distance, aspect] = viewport;
         if !distance.is_finite() || distance <= 0. || !aspect.is_finite() || aspect <= 0. {

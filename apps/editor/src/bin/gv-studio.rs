@@ -2537,6 +2537,15 @@ impl eframe::App for Studio {
                 let viewport = gpu.viewport_stats();
                 ui.collapsing("Tracked viewport resources", |ui| {
                     ui.label(format!("Render size: {} x {}", viewport.size[0], viewport.size[1]));
+                    if let Some(loss) = &viewport.device_loss {
+                        ui.colored_label(
+                            Color32::LIGHT_RED,
+                            format!(
+                                "GPU device lost ({:?}): {}. Restart Studio to continue.",
+                                loss.reason, loss.message
+                            ),
+                        );
+                    }
                     let timestamps_enabled = viewport
                         .gpu_capabilities
                         .enabled_features
