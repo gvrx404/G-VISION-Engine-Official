@@ -51,6 +51,9 @@ jobs:
         name: Build portable Windows Player
         run: cargo build --locked --release -p gv-player --features "native audio"
       - if: runner.os == 'Windows'
+        name: Test native delivery route
+        run: cargo test --locked -p gv-player --features "native audio" --test delivery_slice
+      - if: runner.os == 'Windows'
         name: Check Windows Player runtime imports
         run: python tools/release/verify_windows_player.py target/release/gv-player.exe
       - if: runner.os == 'Windows'
