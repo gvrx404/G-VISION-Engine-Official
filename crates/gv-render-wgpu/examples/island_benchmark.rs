@@ -399,7 +399,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let reference_terrain_vertex_count = reference_island.vertices.len();
     let reference_terrain_position_count = reference_island.positions.len();
     let (terrain_vertices, terrain_indices, beach_indices) = terrain_mesh(WORLD_SCALE);
-    let camera_eye = Vec3::new(400.0, 145.0, 160.0);
+    let camera_eye = Vec3::new(-400.0, 145.0, 160.0);
     let voxel = voxel_terrain(DVec3::new(28.0, 5.0, 28.0))?;
     let voxel_triangles = voxel.indices.len() / 3;
     let mut instances = Vec::new();
@@ -520,8 +520,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     grass.set_wind(&renderer.gpu.queue, FoliageWind { direction_xz: [0.6, 0.8], strength: 0.18, time_seconds: 1.2 })?;
     let (broadleaf_vertices, broadleaf_indices) = broadleaf_mesh();
     let broadleaf_triangles = broadleaf_indices.len() / 3;
-    let broadleaf_x = 187.5;
-    let broadleaf_z = 150.0;
+    let broadleaf_x = -250.0;
+    let broadleaf_z = 0.0;
     let broadleaf_instances = [MeshInstance {
         position: [
             broadleaf_x,
@@ -599,7 +599,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
 
     let eye = camera_eye;
-    let target = Vec3::new(-125.0, -25.0, -100.0);
+    let target = Vec3::new(125.0, -25.0, -100.0);
     let camera = Camera {
         view: Mat4::look_at_rh(eye, target, Vec3::Y),
         projection: Mat4::perspective_rh(0.78, width as f32 / height as f32, 1.0, 2500.0),
