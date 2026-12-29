@@ -1,6 +1,6 @@
 # PlaySession CPU benchmark — 2026-12-29
 
-Measured with `cargo bench --locked -p gv-runtime --bench play_session` in three consecutive release runs on the local Windows machine. Both workloads used 128 objects and 4,096 fixed ticks.
+Measured with `cargo bench --locked -p gv-runtime --bench play_session` in three consecutive release runs on Windows 10 Pro (build 26300), AMD Ryzen 5 7600X (6 cores, 12 logical processors). Both workloads used 128 objects and 4,096 fixed ticks.
 
 | Workload | Elapsed range | Time per tick range | Throughput range | Worst observed tick |
 | --- | ---: | ---: | ---: | ---: |
