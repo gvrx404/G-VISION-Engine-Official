@@ -29,7 +29,7 @@ mod volumetric_clouds;
 pub use volumetric_clouds::CloudConfig;
 #[cfg(test)]
 mod timestamp_tests {
-    use super::{gpu_timestamp_duration, GpuDeviceStatus};
+    use super::{gpu_timestamp_duration, GpuContext, GpuDeviceStatus};
     use std::time::Duration;
 
     #[test]
@@ -57,6 +57,21 @@ mod timestamp_tests {
                 message: "adapter reset".to_owned(),
             })
         );
+    }
+
+    #[test]
+    #[ignore = "requires a GPU adapter"]
+    fn destroyed_device_reports_loss_reason() {
+        let gpu = GpuContext::headless().expect("GPU adapter should be available when this test is run manually");
+        let status = gpu.status.clone();
+        gpu.device.destroy();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while status.device_loss().is_none() && std::time::Instant::now() < deadline {
+            let _ = gpu.device.poll(wgpu::PollType::Poll);
+            std::thread::yield_now();
+        }
+        let loss = status.device_loss().expect("device destruction should invoke the loss callback");
+        assert_eq!(loss.reason, wgpu::DeviceLostReason::Destroyed);
     }
 }
 
