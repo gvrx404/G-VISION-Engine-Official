@@ -449,7 +449,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let mut rock_instances = Vec::new();
     let mut rock_random = 0xa317_45c9_u32;
-    for _ in 0..700 {
+    for _ in 0..220 {
         rock_random ^= rock_random << 13;
         rock_random ^= rock_random >> 17;
         rock_random ^= rock_random << 5;
@@ -457,7 +457,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rock_random ^= rock_random << 13;
         rock_random ^= rock_random >> 17;
         rock_random ^= rock_random << 5;
-        let radius = 29.0 + ((rock_random & 0xffff) as f32 / 65535.0) * 9.0;
+        let radius = 17.0 + ((rock_random & 0xffff) as f32 / 65535.0) * 11.0;
         let x = angle.cos() * radius;
         let z = angle.sin() * radius;
         let surface = island::surface(f64::from(x), f64::from(z));
@@ -467,7 +467,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rock_random ^= rock_random << 13;
         rock_random ^= rock_random >> 17;
         rock_random ^= rock_random << 5;
-        let scale = 1.8 + ((rock_random & 0xffff) as f32 / 65535.0) * 3.8;
+        let scale = 4.0 + ((rock_random & 0xffff) as f32 / 65535.0) * 6.0;
         rock_instances.push(MeshInstance {
             position: [x * WORLD_SCALE, landscape_height(x, z) * WORLD_SCALE, z * WORLD_SCALE],
             scale,
