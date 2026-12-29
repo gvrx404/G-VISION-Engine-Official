@@ -4940,18 +4940,25 @@ impl ForwardRenderer {
         if !bounds.0.is_finite() || !bounds.1.is_finite() || !bounds.0.cmple(bounds.1).all() {
             return Err(GpuError::Frame("invalid skinned mesh bounds"));
         }
-        let batch = self.mesh_buffers.as_mut().ok_or(GpuError::Frame("no mesh batch"))?;
-        if batch.skin_pending {
-            return Err(GpuError::Frame("skinned mesh already updated for this frame"));
-        }
         let end =
             first_vertex.checked_add(skin.vertex_count() as usize).ok_or(GpuError::Frame("skin range overflow"))?;
-        if end > batch.vertex_count {
-            return Err(GpuError::Frame("skin range exceeds mesh batch"));
+        let needs_target = {
+            let batch = self.mesh_buffers.as_ref().ok_or(GpuError::Frame("no mesh batch"))?;
+            if batch.skin_pending {
+                return Err(GpuError::Frame("skinned mesh already updated for this frame"));
+            }
+            if end > batch.vertex_count {
+                return Err(GpuError::Frame("skin range exceeds mesh batch"));
+            }
+            if batch.skin_target.as_ref().is_some_and(|target| !target.matches(skin, first_vertex)) {
+                return Err(GpuError::Frame("upload a new mesh before changing skin sources"));
+            }
+            batch.skin_target.is_none()
+        };
+        if needs_target {
+            self.check_tracked_gpu_payload_replacement(0, std::mem::size_of::<u32>() as u64)?;
         }
-        if batch.skin_target.as_ref().is_some_and(|target| !target.matches(skin, first_vertex)) {
-            return Err(GpuError::Frame("upload a new mesh before changing skin sources"));
-        }
+        let batch = self.mesh_buffers.as_mut().ok_or(GpuError::Frame("no mesh batch"))?;
         if batch.skin_target.is_none() {
             batch.skin_target = Some(crate::skinning::SkinMeshTarget::new(
                 &self.gpu,
