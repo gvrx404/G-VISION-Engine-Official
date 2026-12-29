@@ -147,6 +147,16 @@ pub fn verify_package(root: &Path) -> Result<usize, String> {
             None => return Err(format!("File is absent from package inventory: {path}")),
         }
     }
+    let player_name = if cfg!(windows) { "gv-player.exe" } else { "gv-player" };
+    for required in [player_name, "RUN.txt", "project/gvision.gvproject"] {
+        if !expected.contains_key(required) {
+            return Err(format!("Package is missing required file: {required}"));
+        }
+    }
+    let project = gv_project::open_document_readonly(&root.join("project"))
+        .map_err(|error| format!("Packaged project is invalid: {error}"))?;
+    gv_viewport::prepare_project_scene(&project.root, &project.scene)
+        .map_err(|error| format!("Packaged project render preparation failed: {error}"))?;
     Ok(expected.len())
 }
 
@@ -328,6 +338,17 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    fn refresh_manifest(root: &Path) {
+        let files = inventory_files(root, true)
+            .expect("the package files should be inventoryable")
+            .into_iter()
+            .map(|(path, (bytes, sha256))| PackageFile { path, bytes, sha256 })
+            .collect();
+        let manifest = PackageManifest { schema_version: 1, files };
+        std::fs::write(root.join(PACKAGE_MANIFEST), encode_manifest(&manifest).expect("manifest should encode"))
+            .expect("package manifest should update");
+    }
+
     #[test]
     fn valid_project_packages_atomically_and_existing_output_is_preserved() {
         let base = std::env::temp_dir().join(format!("gv-player-package-{}", uuid::Uuid::new_v4()));
@@ -380,6 +401,28 @@ mod tests {
         std::fs::remove_file(output.join("RUN.txt")).unwrap();
         std::fs::write(output.join("unlisted.txt"), "extra").unwrap();
         assert!(verify_package(&output).unwrap_err().contains("absent from package inventory"));
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn package_verification_rejects_an_inventory_missing_required_runtime_files() {
+        let base = std::env::temp_dir().join(format!("gv-player-package-required-{}", uuid::Uuid::new_v4()));
+        let project_root = base.join("project-source");
+        let output = base.join("package");
+        std::fs::create_dir_all(&base).unwrap();
+        gv_project::create(&project_root, "GVSC1\n0 0 0 1 1 1\n").unwrap();
+        let executable = std::env::current_exe().unwrap();
+        package_project(&project_root, &output, &executable).unwrap();
+
+        let player_name = if cfg!(windows) { "gv-player.exe" } else { "gv-player" };
+        std::fs::remove_file(output.join(player_name)).unwrap();
+        refresh_manifest(&output);
+        assert!(verify_package(&output).unwrap_err().contains("Package is missing required file"));
+
+        std::fs::copy(&executable, output.join(player_name)).unwrap();
+        std::fs::remove_file(output.join("project/gvision.gvproject")).unwrap();
+        refresh_manifest(&output);
+        assert!(verify_package(&output).unwrap_err().contains("project/gvision.gvproject"));
         std::fs::remove_dir_all(base).unwrap();
     }
 
