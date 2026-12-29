@@ -139,6 +139,10 @@ impl CargoBalance {
         self.cargo_integrity
     }
 
+    pub fn stumbling(&self) -> bool {
+        self.stumbling
+    }
+
     /// Restore saved cargo condition without changing its configured load.
     pub fn restore_integrity_percent(&mut self, percent: u8) {
         self.cargo_integrity = f32::from(percent.min(100));

@@ -2125,18 +2125,21 @@ impl eframe::App for Studio {
             }
         }
         if self.playing && !self.paused {
-            let (forward, backward, left, right, run, crouch, jump, keyboard_allowed) = ctx.input(|input| {
-                (
-                    input.key_down(Key::W),
-                    input.key_down(Key::S),
-                    input.key_down(Key::A),
-                    input.key_down(Key::D),
-                    input.modifiers.shift,
-                    input.key_down(Key::C),
-                    input.key_pressed(Key::Space),
-                    !ctx.egui_wants_keyboard_input(),
-                )
-            });
+            let (forward, backward, left, right, run, crouch, jump, brace_left, brace_right, keyboard_allowed) = ctx
+                .input(|input| {
+                    (
+                        input.key_down(Key::W),
+                        input.key_down(Key::S),
+                        input.key_down(Key::A),
+                        input.key_down(Key::D),
+                        input.modifiers.shift,
+                        input.key_down(Key::C),
+                        input.key_pressed(Key::Space),
+                        input.key_down(Key::Q),
+                        input.key_down(Key::E),
+                        !ctx.egui_wants_keyboard_input(),
+                    )
+                });
             let pressed = |value| if value { 1.0 } else { 0.0 };
             let wish_direction = if keyboard_allowed {
                 Vec3::new(pressed(right) - pressed(left), 0.0, pressed(backward) - pressed(forward))
@@ -2151,6 +2154,7 @@ impl eframe::App for Studio {
                     crouch && keyboard_allowed,
                     jump && keyboard_allowed,
                 );
+                session.set_cargo_bracing(brace_left && keyboard_allowed, brace_right && keyboard_allowed);
             }
         }
         self.advance_play(dt);
@@ -2323,6 +2327,14 @@ impl eframe::App for Studio {
                             gv_runtime::DeliveryPhase::Delivered => "Cargo: delivered",
                         };
                         ui.label(label);
+                            if let Some(cargo) = session.cargo_balance() {
+                                ui.label("Q brace left · E brace right");
+                                ui.label(format!("Stamina {:.0}% · Balance {:+.2}", cargo.stamina(), cargo.balance()));
+                                ui.label(format!("Cargo {:.0}%", cargo.cargo_integrity()));
+                                if cargo.stumbling() {
+                                    ui.colored_label(Color32::YELLOW, "Stumbling · brace to recover");
+                                }
+                            }
                         if let Some(result) = session.delivery_result() {
                             ui.label(format!("Score {} · {}% integrity", result.score, result.cargo_integrity_percent));
                         }

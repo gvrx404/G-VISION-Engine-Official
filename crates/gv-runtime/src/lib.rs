@@ -723,6 +723,45 @@ mod tests {
     }
 
     #[test]
+    fn cargo_bracing_recovers_balance_and_clears_stumble_state() {
+        let mut player = object("carrier", Vec3::new(0.0, 0.5, 0.0));
+        player.dynamic_body = true;
+        let physics = box_world_for_scene(std::slice::from_ref(&player), &[None]).unwrap();
+        let mut objects = vec![player];
+        let mut session = PlaySession::new(&objects, physics, Duration::from_millis(10), 4).unwrap();
+        session.set_cargo_load(CargoLoad { mass_kg: 50.0, mount_position: Vec3::new(0.4, 0.0, 0.0) }).unwrap();
+        for _ in 0..100 {
+            assert_eq!(session.tick_fixed(&mut objects, Duration::from_millis(10)), TickResult::Complete);
+        }
+        let cargo = session.cargo_balance().unwrap();
+        let unbraced_balance = cargo.balance();
+        assert!(cargo.stumbling());
+
+        session.set_cargo_bracing(true, false);
+        for _ in 0..180 {
+            assert_eq!(session.tick_fixed(&mut objects, Duration::from_millis(10)), TickResult::Complete);
+        }
+        let cargo = session.cargo_balance().unwrap();
+        assert!(cargo.balance() < unbraced_balance);
+        assert!(!cargo.stumbling());
+
+        session.set_cargo_bracing(false, false);
+        session.set_cargo_load(CargoLoad { mass_kg: 50.0, mount_position: Vec3::new(-0.4, 0.0, 0.0) }).unwrap();
+        for _ in 0..100 {
+            assert_eq!(session.tick_fixed(&mut objects, Duration::from_millis(10)), TickResult::Complete);
+        }
+        let unbraced_balance = session.cargo_balance().unwrap().balance();
+        assert!(unbraced_balance < 0.0);
+        session.set_cargo_bracing(false, true);
+        for _ in 0..180 {
+            assert_eq!(session.tick_fixed(&mut objects, Duration::from_millis(10)), TickResult::Complete);
+        }
+        let cargo = session.cargo_balance().unwrap();
+        assert!(cargo.balance() > unbraced_balance);
+        assert!(!cargo.stumbling());
+    }
+
+    #[test]
     fn falling_character_damages_attached_cargo_on_landing() {
         let mut player = object("falling carrier", Vec3::new(0.0, 4.0, 0.0));
         player.dynamic_body = true;

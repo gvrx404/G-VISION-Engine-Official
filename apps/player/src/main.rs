@@ -271,7 +271,7 @@ impl eframe::App for Player {
             ui.separator();
             ui.label(format!("{} scene objects", self.scene.objects.len()));
             ui.separator();
-            ui.label("RMB orbit · wheel zoom · Play: WASD move · Shift run · C crouch · Space jump/interact");
+            ui.label("RMB orbit · wheel zoom · Play: WASD move · Shift run · C crouch · Q/E brace · Space interact");
             ui.separator();
             if self.simulation.is_some() {
                 if ui.button("Stop").clicked() {
@@ -287,6 +287,13 @@ impl eframe::App for Player {
                     gv_runtime::DeliveryPhase::Delivered => "Cargo: delivered",
                 };
                 ui.label(label);
+                if let Some(cargo) = self.simulation.as_ref().and_then(gv_runtime::PlaySession::cargo_balance) {
+                    ui.label(format!("Stamina {:.0}% · Balance {:+.2}", cargo.stamina(), cargo.balance()));
+                    ui.label(format!("Cargo {:.0}%", cargo.cargo_integrity()));
+                    if cargo.stumbling() {
+                        ui.colored_label(egui::Color32::YELLOW, "Stumbling · brace to recover");
+                    }
+                }
                 if let Some(result) = self.simulation.as_ref().and_then(gv_runtime::PlaySession::delivery_result) {
                     ui.label(format!("Score {} · {}% integrity", result.score, result.cargo_integrity_percent));
                 }
@@ -372,18 +379,21 @@ impl eframe::App for Player {
         self.last_frame = now;
         self.update_camera(&ctx, frame_delta, self.simulation.is_none());
         if let (Some(simulation), Some(objects)) = (&mut self.simulation, &mut self.simulation_objects) {
-            let (forward, backward, left, right, run, crouch, jump, keyboard_allowed) = ctx.input(|input| {
-                (
-                    input.key_down(egui::Key::W),
-                    input.key_down(egui::Key::S),
-                    input.key_down(egui::Key::A),
-                    input.key_down(egui::Key::D),
-                    input.modifiers.shift,
-                    input.key_down(egui::Key::C),
-                    input.key_pressed(egui::Key::Space),
-                    !ctx.egui_wants_keyboard_input(),
-                )
-            });
+            let (forward, backward, left, right, run, crouch, jump, brace_left, brace_right, keyboard_allowed) = ctx
+                .input(|input| {
+                    (
+                        input.key_down(egui::Key::W),
+                        input.key_down(egui::Key::S),
+                        input.key_down(egui::Key::A),
+                        input.key_down(egui::Key::D),
+                        input.modifiers.shift,
+                        input.key_down(egui::Key::C),
+                        input.key_pressed(egui::Key::Space),
+                        input.key_down(egui::Key::Q),
+                        input.key_down(egui::Key::E),
+                        !ctx.egui_wants_keyboard_input(),
+                    )
+                });
             let pressed = |value| if value { 1.0 } else { 0.0 };
             let (forward_axis, right_axis) = camera_planar_axes(self.camera.yaw);
             let wish_direction = if keyboard_allowed {
@@ -393,6 +403,7 @@ impl eframe::App for Player {
             };
             let jump = jump && keyboard_allowed;
             simulation.set_character_input(wish_direction, run && keyboard_allowed, crouch && keyboard_allowed, jump);
+            simulation.set_cargo_bracing(brace_left && keyboard_allowed, brace_right && keyboard_allowed);
             if jump {
                 simulation.queue_space();
                 if simulation.delivery_phase().is_some() {
