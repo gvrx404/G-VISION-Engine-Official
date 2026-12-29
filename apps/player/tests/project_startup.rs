@@ -74,6 +74,11 @@ fn package_cli_publishes_a_player_that_can_validate_the_copied_project() {
         .output()
         .unwrap();
     assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stderr));
+    let player = output.join(if cfg!(windows) { "gv-player.exe" } else { "gv-player" });
+    let smoked =
+        Command::new(player).current_dir(&output).env_clear().args(["--smoke-project", "project"]).output().unwrap();
+    assert!(smoked.status.success(), "{}", String::from_utf8_lossy(&smoked.stderr));
+    assert!(String::from_utf8_lossy(&smoked.stdout).contains("one fixed tick"));
     assert_eq!(std::fs::read(root.join("gvision.gvproject")).unwrap(), b"GVPJ1\n");
     assert!(!root.join("gvision.gvproject.pre-migration.bak").exists());
     std::fs::remove_dir_all(root).unwrap();

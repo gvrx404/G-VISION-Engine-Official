@@ -62,6 +62,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & target/release/gv-player.exe --verify-package $package
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PATH = Join-Path $env:SystemRoot 'System32'
+          $packagedPlayer = Join-Path $package 'gv-player.exe'
+          $packagedProject = Join-Path $package 'project'
+          & $packagedPlayer --smoke-project $packagedProject
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - run: cargo test --locked -p gv-render-wgpu --example switchyard
       - run: git clone --depth 1 --branch v1.6.0 https://github.com/recastnavigation/recastnavigation.git third_party/recastnavigation
       - run: cargo test --locked -p gv-nav --features native

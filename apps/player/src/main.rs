@@ -605,6 +605,26 @@ fn check_project(root: &Path) -> Result<String, String> {
     ))
 }
 
+fn smoke_project(root: &Path) -> Result<String, String> {
+    let mut player = Player::open(root, None)?;
+    player.start_play();
+    if let Some(error) = player.simulation_error.take() {
+        return Err(error);
+    }
+    let simulation = player.simulation.as_mut().ok_or("Player did not create a PlaySession")?;
+    let objects = player.simulation_objects.as_mut().ok_or("Player did not prepare runtime scene objects")?;
+    match simulation.tick_fixed(objects, std::time::Duration::from_nanos(7_812_500)) {
+        gv_core::visual_script::playback::TickResult::Complete => {}
+        gv_core::visual_script::playback::TickResult::PausedAt { object, node } => {
+            return Err(format!("Player Play smoke paused at object {object}, node {node}"));
+        }
+        gv_core::visual_script::playback::TickResult::Failed => {
+            return Err("Player Play smoke failed to advance one fixed tick".into());
+        }
+    }
+    Ok(format!("Player Play smoke passed: {} object(s), one fixed tick", objects.len()))
+}
+
 fn run() -> eframe::Result {
     let args = std::env::args_os().skip(1).collect::<Vec<_>>();
     if args.first().is_some_and(|arg| arg == "--package") {
@@ -653,9 +673,23 @@ fn run() -> eframe::Result {
         }
         return Ok(());
     }
+    if args.first().is_some_and(|arg| arg == "--smoke-project") {
+        if args.len() != 2 {
+            eprintln!("Usage: gv-player --smoke-project <project-folder>");
+            std::process::exit(2);
+        }
+        match smoke_project(Path::new(&args[1])) {
+            Ok(summary) => println!("{summary}"),
+            Err(error) => {
+                eprintln!("Player Play smoke failed: {error}");
+                std::process::exit(2);
+            }
+        }
+        return Ok(());
+    }
 
     let Some(project_root) = args.iter().position(|arg| arg == "--project").and_then(|i| args.get(i + 1)) else {
-        eprintln!("Usage: gv-player --project <project-folder> | --check-project <project-folder> | --package <project-folder> <new-output-folder> | --verify-package <package-folder>");
+        eprintln!("Usage: gv-player --project <project-folder> | --check-project <project-folder> | --smoke-project <project-folder> | --package <project-folder> <new-output-folder> | --verify-package <package-folder>");
         std::process::exit(2);
     };
     let root = PathBuf::from(project_root);
