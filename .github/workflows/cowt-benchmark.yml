@@ -54,18 +54,29 @@ jobs:
           )
           $hostInfo | Set-Content $log
           Write-Output $hostInfo
-          python -m unittest discover -s tools/benchmarks -p 'test_play_session_report.py' -q
+          python -m unittest discover -s tools/benchmarks -p 'test_*.py' -q
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $benchLog = 'target/play-session-cpu-bench.txt'
-          cargo bench --locked -p gv-runtime --bench play_session *> $benchLog
-          $benchExit = $LASTEXITCODE
-          Get-Content $benchLog | Add-Content $log
-          Get-Content $benchLog | Select-String '^PlaySession'
-          if ($benchExit -ne 0) {
-            Get-Content $benchLog -Tail 80
-            exit $benchExit
+          $reports = @()
+          for ($sample = 1; $sample -le 3; $sample++) {
+            $sampleLog = "target/play-session-cpu-run-$sample.txt"
+            $hostInfo | Set-Content $sampleLog
+            $benchLog = "target/play-session-cpu-run-$sample-output.txt"
+            cargo bench --locked -p gv-runtime --bench play_session *> $benchLog
+            $benchExit = $LASTEXITCODE
+            Get-Content $benchLog | Add-Content $sampleLog
+            Get-Content $sampleLog | Add-Content $log
+            Get-Content $benchLog | Select-String '^PlaySession'
+            if ($benchExit -ne 0) {
+              Get-Content $benchLog -Tail 80
+              exit $benchExit
+            }
+            $reportPath = "target/play-session-cpu-run-$sample.json"
+            python tools/benchmarks/play_session_report.py --input $sampleLog --output $reportPath
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $reports += $reportPath
           }
-          python tools/benchmarks/play_session_report.py --input $log --output target/play-session-cpu.json
+          $aggregateArgs = @('--inputs') + $reports + @('--output', 'target/play-session-cpu.json')
+          python tools/benchmarks/aggregate_play_session_report.py @aggregateArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v7
         if: always()
