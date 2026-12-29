@@ -1978,7 +1978,7 @@ mod tests {
             wrap: [Wrap::Repeat; 2],
             linear_min: true,
             linear_mag: true,
-            linear_mip: None,
+            linear_mip: Some(true),
         });
         if sections.is_empty() {
             sections.push(MeshSection {
@@ -2012,7 +2012,7 @@ mod tests {
         let skin_bytes = scene_skin.skin().gpu_memory_bytes();
         let stats = viewport.viewport_stats();
         assert_eq!(stats.skin_gpu_payload_bytes, skin_bytes);
-        assert!(stats.mesh_texture_bytes >= 16);
+        assert_eq!(stats.mesh_texture_bytes, 20);
         let renderer_bytes = stats.renderer_gpu_memory_bytes.unwrap();
         let exact_payload = renderer_bytes + stats.skin_gpu_payload_bytes + stats.mesh_texture_bytes as u64;
         viewport.set_renderer_gpu_payload_budget(Some(exact_payload)).unwrap();
