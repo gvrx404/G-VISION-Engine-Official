@@ -80,9 +80,12 @@ fn apply_external_alpha(
     alpha: &MaterialTexture,
 ) -> Result<(), Box<dyn std::error::Error>> {
     for section in &mut mesh.sections {
-        let base_color = section.base_color.as_ref().ok_or("grass material has no base-color texture")?;
+        if section.alpha_mode != gv_assets::mesh::AlphaMode::Blend {
+            continue;
+        }
+        let base_color = section.base_color.as_ref().ok_or("alpha-tested material has no base-color texture")?;
         if base_color.size != alpha.size || base_color.rgba.len() != alpha.rgba.len() {
-            return Err("grass base-color and alpha texture dimensions do not match".into());
+            return Err("base-color and external alpha texture dimensions do not match".into());
         }
         let mut rgba = base_color.rgba.clone();
         let (base_pixels, _) = rgba.as_chunks_mut::<4>();
@@ -391,16 +394,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             rotation: glam::Quat::from_rotation_y(yaw).to_array(),
         });
     }
-    let pine_path = asset_root.join("trees/fir_sapling_medium/fir_sapling_medium_lod1.gltf");
-    let pine_source = gv_assets::gltf_file::read_gltf_file(&pine_path).map_err(|error| {
-        format!("{}: {error}; run tools/assets/fetch_polyhaven.py and optimize_gltf_mesh.py", pine_path.display())
+    let fir_path = asset_root.join("trees/fir_sapling_medium/fir_sapling_medium_lod1.gltf");
+    let fir_source = gv_assets::gltf_file::read_gltf_file(&fir_path).map_err(|error| {
+        format!("{}: {error}; run tools/assets/fetch_polyhaven.py and optimize_gltf_mesh.py", fir_path.display())
     })?;
-    let pine_mesh =
-        gv_assets::gltf_mesh::import_gltf(&pine_source).map_err(|error| format!("{}: {error}", pine_path.display()))?;
-    let fir_triangles_each = pine_mesh.indices.len() / 3;
+    let fir_mesh =
+        gv_assets::gltf_mesh::import_gltf(&fir_source).map_err(|error| format!("{}: {error}", fir_path.display()))?;
+    let fir_triangles_each = fir_mesh.indices.len() / 3;
     let pine_forest = instanced_model_sections(
         &renderer.gpu,
-        &pine_mesh,
+        &fir_mesh,
         &instances,
         FoliageWind { direction_xz: [0.8, 0.6], strength: 0.22, time_seconds: 1.2 },
     )?;

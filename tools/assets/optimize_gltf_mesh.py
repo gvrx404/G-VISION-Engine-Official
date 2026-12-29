@@ -75,6 +75,7 @@ def optimize(
     triangle_cap: int,
     leaf_triangle_cap: int,
     branch_triangle_cap: int,
+    keep_jpeg_color: bool,
 ) -> dict[str, int]:
     source = json.loads(source_path.read_text(encoding="utf-8"))
     if len(source.get("buffers", [])) != 1 or source["buffers"][0].get("uri", "").startswith("data:"):
@@ -112,7 +113,7 @@ def optimize(
         image_uri = output.get("images", [])[image_index].get("uri", "")
         image_path = source_path.parent / image_uri
         alpha_png = image_path.with_suffix(".png")
-        if image_path.suffix.lower() in (".jpg", ".jpeg") and alpha_png.is_file():
+        if not keep_jpeg_color and image_path.suffix.lower() in (".jpg", ".jpeg") and alpha_png.is_file():
             output["images"][image_index]["uri"] = alpha_png.relative_to(source_path.parent).as_posix()
             output["images"][image_index]["mimeType"] = "image/png"
 
@@ -126,18 +127,13 @@ def optimize(
         normal_id = primitive.get("attributes", {}).get("NORMAL")
         uv_id = primitive.get("attributes", {}).get("TEXCOORD_0")
         index_id = primitive.get("indices")
-        if None in (position_id, normal_id, uv_id, index_id):
-            raise ValueError("primitive must have indexed POSITION, NORMAL and TEXCOORD_0")
+        if None in (position_id, normal_id, index_id):
+            raise ValueError("primitive must have indexed POSITION and NORMAL attributes")
         positions = AccessorReader(source, binary, position_id)
         normals = AccessorReader(source, binary, normal_id)
-        uvs = AccessorReader(source, binary, uv_id)
+        uvs = AccessorReader(source, binary, uv_id) if uv_id is not None else None
         indices = AccessorReader(source, binary, index_id)
-        if (
-            positions.component_type != 5126
-            or normals.component_type != 5126
-            or uvs.component_type != 5126
-            or indices.width != 1
-        ):
+        if positions.component_type != 5126 or normals.component_type != 5126 or (uvs and uvs.component_type != 5126) or indices.width != 1:
             raise ValueError("primitive uses unsupported attribute component types")
         if indices.count % 3:
             raise ValueError("triangle index count is not divisible by three")
@@ -159,7 +155,7 @@ def optimize(
         for triangle in selected:
             for corner in range(3):
                 source_index = int(indices.read(triangle * 3 + corner)[0])
-                if source_index >= positions.count or source_index >= normals.count or source_index >= uvs.count:
+                if source_index >= positions.count or source_index >= normals.count or (uvs and source_index >= uvs.count):
                     raise ValueError("primitive index exceeds an attribute accessor")
                 target_index = remap.get(source_index)
                 if target_index is None:
@@ -169,7 +165,7 @@ def optimize(
                 reduced_indices.append((target_index,))
         reduced_positions = [positions.read(index) for index in used]
         reduced_normals = [normals.read(index) for index in used]
-        reduced_uvs = [uvs.read(index) for index in used]
+        reduced_uvs = [uvs.read(index) for index in used] if uvs else [(0.0, 0.0)] * len(used)
         new_index_type = 5123 if len(used) <= 65535 else 5125
         attributes = {
             "POSITION": append_accessor(output, packed, reduced_positions, 5126, "VEC3", 34962),
@@ -199,12 +195,13 @@ def main() -> int:
     parser.add_argument("--triangles-per-primitive", type=int, default=100_000)
     parser.add_argument("--leaf-triangles-per-primitive", type=int, default=150_000)
     parser.add_argument("--branch-triangles-per-primitive", type=int, default=25_000)
+    parser.add_argument("--keep-jpeg-color", action="store_true", help="leave base-color JPEGs as JPEG even when a same-name PNG exists")
     args = parser.parse_args()
     caps = (args.triangles_per_primitive, args.leaf_triangles_per_primitive, args.branch_triangles_per_primitive)
     if any(cap < 1 or cap > 2_000_000 for cap in caps):
         parser.error("triangle caps must be between 1 and 2,000,000")
     try:
-        report = optimize(args.source, args.output, args.mesh, *caps)
+        report = optimize(args.source, args.output, args.mesh, *caps, args.keep_jpeg_color)
     except (OSError, ValueError, KeyError, IndexError, json.JSONDecodeError, struct.error) as error:
         parser.exit(1, f"mesh optimization failed: {error}\n")
     print(json.dumps({"output": str(args.output), **report}, sort_keys=True))
