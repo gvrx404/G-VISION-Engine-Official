@@ -363,6 +363,17 @@ recorded 372 full uploads, 11 timing overruns and zero collision misses across
 1,009 frames. P95 was 6.917 ms. The timing gate remains failed and allocation
 reuse can retain extra GPU memory.
 
+Two additional local RTX 3050 release routes ran on Windows 11 on 2026-12-29
+with a 16 x 16 region grid, 16 steps per cell, corridor prefetch, and the
+benchmark's 256 x 256 renderer. Both traversed 1.024 km, reached the endpoint
+in 4,081 frames, and had zero missing terrain, collision misses, or hitches.
+The plain corridor-prefetch route recorded 6.756 ms p95 wall work, 11.132 ms
+maximum work, and 151,719,936 bytes peak sampled process RSS. The guarded route
+with heading-follow enabled recorded 7.097 ms p95 and 10.147 ms maximum work,
+with 151,777,280 bytes peak sampled RSS. Both installed 1,049 colliders and
+peaked at 35 resident regions. These synthetic 256 x 256 runs exercise the
+slice-scale route but do not establish production-asset or 1080p performance.
+
 ### Terrain LOD update cadence
 
 The optional LOD interval reevaluates existing region strides every N scene
