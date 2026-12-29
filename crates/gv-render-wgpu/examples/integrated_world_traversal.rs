@@ -56,6 +56,58 @@ fn follow_heading(yaw: f32, movement: DVec2) -> f32 {
     yaw + delta.clamp(-std::f32::consts::PI / 60., std::f32::consts::PI / 60.)
 }
 
+struct GpuFrameProfiler {
+    queries: QuerySet,
+    resolve: Buffer,
+    readback: Buffer,
+}
+
+impl GpuFrameProfiler {
+    fn new(gpu: &GpuContext) -> Result<Self, Box<dyn std::error::Error>> {
+        if !gpu.device.features().contains(Features::TIMESTAMP_QUERY) {
+            return Err("GPU timestamp queries unavailable on this adapter".into());
+        }
+        let queries = gpu.device.create_query_set(&QuerySetDescriptor {
+            label: Some("integrated traversal timestamps"),
+            ty: QueryType::Timestamp,
+            count: 2,
+        });
+        let resolve = gpu.device.create_buffer(&BufferDescriptor {
+            label: Some("integrated traversal timestamp resolve"),
+            size: 16,
+            usage: BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let readback = gpu.device.create_buffer(&BufferDescriptor {
+            label: Some("integrated traversal timestamp readback"),
+            size: 16,
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Ok(Self { queries, resolve, readback })
+    }
+
+    fn read(&self, gpu: &GpuContext) -> Result<f64, Box<dyn std::error::Error>> {
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.resolve_query_set(&self.queries, 0..2, &self.resolve, 0);
+        encoder.copy_buffer_to_buffer(&self.resolve, 0, &self.readback, 0, 16);
+        gpu.queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.readback.slice(..).map_async(MapMode::Read, move |result| {
+            let _ = tx.send(result);
+        });
+        let timeout = Duration::from_secs(20);
+        gpu.device.poll(PollType::Wait { submission_index: None, timeout: Some(timeout) })?;
+        rx.recv_timeout(timeout)??;
+        let data = self.readback.slice(..).get_mapped_range()?;
+        let ticks = bytemuck::cast_slice::<u8, u64>(&data);
+        let timing = gpu.timestamp_duration(ticks[0], ticks[1]).ok_or("invalid GPU timestamp measurement")?;
+        drop(data);
+        self.readback.unmap();
+        Ok(timing.as_secs_f64() * 1000.)
+    }
+}
+
 #[cfg(test)]
 mod traversal_tests {
     use super::*;
@@ -96,6 +148,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut side = 8i32;
     let mut width = 256u32;
     let mut height = 256u32;
+    let mut gpu_timestamps = false;
     let mut reuse_pack = None;
     let mut physics_only = false;
     let mut workers = 2usize;
@@ -112,6 +165,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--side" => side = args.next().ok_or("missing side")?.parse()?,
             "--width" => width = args.next().ok_or("missing width")?.parse()?,
             "--height" => height = args.next().ok_or("missing height")?.parse()?,
+            "--gpu-timestamps" => gpu_timestamps = true,
             "--reuse-pack" => reuse_pack = Some(std::path::PathBuf::from(args.next().ok_or("missing pack path")?)),
             "--physics-only" => physics_only = true,
             "--workers" => workers = args.next().ok_or("missing workers")?.parse()?,
@@ -126,7 +180,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--guard-traversal" => guard_traversal = true,
             "--follow-heading" => rotate_camera = true,
             "--lod-interval" => lod_interval = args.next().ok_or("missing LOD interval")?.parse()?,
-            _ => return Err("use --side 1..250 [--width 64..4096 --height 64..4096]".into()),
+            _ => return Err("use --side 1..250 [--width 64..4096 --height 64..4096] [--gpu-timestamps]".into()),
         }
     }
     if !(1..=250).contains(&side)
@@ -135,6 +189,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         || !(1..=60).contains(&lod_interval)
         || !(64..=4096).contains(&width)
         || !(64..=4096).contains(&height)
+        || (gpu_timestamps && physics_only)
         || (velocity_prefetch && prefetch_frames > 0)
     {
         return Err("invalid side".into());
@@ -151,6 +206,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         side,
         width,
         height,
+        gpu_timestamps,
         reuse_pack.is_some(),
         physics_only,
         workers,
@@ -175,6 +231,7 @@ fn run(
     side: i32,
     width: u32,
     height: u32,
+    gpu_timestamps: bool,
     reuse_pack: bool,
     physics_only: bool,
     workers: usize,
@@ -223,8 +280,9 @@ fn run(
     let render = if physics_only {
         None
     } else {
-        let gpu = GpuContext::headless()?;
+        let gpu = if gpu_timestamps { GpuContext::headless_profiled()? } else { GpuContext::headless()? };
         eprintln!("Adapter: {}", gpu.adapter_name());
+        let profiler = gpu_timestamps.then(|| GpuFrameProfiler::new(&gpu)).transpose()?;
         let size = Extent3d { width, height, depth_or_array_layers: 1 };
         let output = gpu.device.create_texture(&TextureDescriptor {
             label: Some("integrated traversal"),
@@ -238,7 +296,7 @@ fn run(
         });
         let view = output.create_view(&Default::default());
         let renderer = ForwardRenderer::new(gpu, TextureFormat::Rgba8UnormSrgb, width, height)?;
-        Some((renderer, view))
+        Some((renderer, view, profiler))
     };
     let mut render = render;
     let mut scene = PartitionScene::default();
@@ -268,6 +326,7 @@ fn run(
     let budget = Duration::from_micros(16667);
     let frames = ((side as usize).pow(2) - 1) * steps_per_cell + 1;
     let mut times = Vec::with_capacity(frames);
+    let mut gpu_times = Vec::with_capacity(frames);
     let mut missing = 0usize;
     let mut misses = 0usize;
     let mut hitches = 0usize;
@@ -369,7 +428,7 @@ fn run(
         let physics_done = Instant::now();
         stage_ms[1] += physics_done.duration_since(stream_done).as_secs_f64() * 1000.;
         peak_regions = peak_regions.max(terrain.regions().count());
-        if let Some((renderer, _)) = render.as_mut() {
+        if let Some((renderer, _, _)) = render.as_mut() {
             let update = scene.sync_with_terrain_lod_range(
                 renderer,
                 &stream,
@@ -392,9 +451,12 @@ fn run(
         }
         let scene_done = Instant::now();
         stage_ms[2] += scene_done.duration_since(physics_done).as_secs_f64() * 1000.;
-        if let Some((renderer, view)) = render.as_mut() {
+        if let Some((renderer, view, profiler)) = render.as_mut() {
             let eye = camera.as_vec3();
             let mut frame = renderer.frame(view);
+            if let Some(profiler) = profiler {
+                frame.set_timestamps(&profiler.queries)?;
+            }
             frame.begin_frame(Camera {
                 view: Mat4::look_at_rh(eye, eye + Vec3::new(yaw.sin(), -0.3, yaw.cos()), Vec3::Y),
                 projection: Mat4::perspective_rh(0.9, width as f32 / height as f32, 0.1, 300.),
@@ -402,10 +464,14 @@ fn run(
             })?;
             frame.execute(&RenderGraph::forward())?;
             frame.end_frame()?;
-            renderer
-                .gpu
-                .device
-                .poll(PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs(30)) })?;
+            if let Some(profiler) = profiler {
+                gpu_times.push(profiler.read(&renderer.gpu)?);
+            } else {
+                renderer
+                    .gpu
+                    .device
+                    .poll(PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs(30)) })?;
+            }
         }
         let render_done = Instant::now();
         stage_ms[3] += render_done.duration_since(scene_done).as_secs_f64() * 1000.;
@@ -456,12 +522,15 @@ fn run(
         }
     }
     let elapsed = start.elapsed().as_secs_f64() * 1000.;
-    if let Some((renderer, _)) = render.as_mut() {
+    if let Some((renderer, _, _)) = render.as_mut() {
         scene.clear(renderer)?;
     }
     bridge.clear(&mut physics);
     times.sort_by(f64::total_cmp);
     let p95 = times[(times.len() as f64 * 0.95).ceil() as usize - 1];
+    gpu_times.sort_by(f64::total_cmp);
+    let gpu_p95 = gpu_times.get(((gpu_times.len() as f64 * 0.95).ceil() as usize).saturating_sub(1));
+    let gpu_max = gpu_times.last();
     eprintln!("Mean stage ms [stream, physics, scene, render]: {:?}", stage_ms.map(|v| v / times.len() as f64));
     eprintln!("Max stage ms [stream, physics, scene, render]: {max_stage_ms:?}");
     eprintln!("Scene full uploads: {scene_full_uploads}, vertex updates: {scene_vertex_updates}");
@@ -474,8 +543,14 @@ fn run(
         (false, true) => "unpaced integrated diagnostic",
         (true, true) => "unpaced physics-only diagnostic",
     };
-    println!("{{\"mode\":\"{mode}\",\"side\":{side},\"width\":{width},\"height\":{height},\"steps_per_cell\":{steps_per_cell},\"prefetch_frames\":{prefetch_frames},\"velocity_prefetch\":{velocity_prefetch},\"corridor_prefetch\":{corridor_prefetch},\"guard_traversal\":{guard_traversal},\"follow_heading\":{rotate_camera},\"blocked_steps\":{blocked_steps},\"scene_full_uploads\":{scene_full_uploads},\"scene_vertex_updates\":{scene_vertex_updates},\"reached_end\":{reached_end},\"span_m\":{},\"frames\":{frames},\"measured_frames\":{},\"missing_terrain\":{missing},\"collision_misses\":{misses},\"hitches\":{hitches},\"peak_regions\":{peak_regions},\"collider_installs\":{installs},\"peak_stream_resident_bytes\":{peak_stream_resident_bytes},\"peak_stream_evicted_bytes\":{peak_stream_evicted_bytes},\"peak_stream_reserved_bytes\":{peak_stream_reserved_bytes},\"peak_sampled_rss_bytes\":{},\"p95_wall_ms\":{p95:.3},\"max_wall_ms\":{:.3},\"elapsed_ms\":{elapsed:.3},\"pass\":{pass}}}",
-        side * 64, times.len(), peak_rss.map_or("null".to_owned(), |n| n.to_string()), times.last().unwrap());
+    println!("{{\"mode\":\"{mode}\",\"side\":{side},\"width\":{width},\"height\":{height},\"steps_per_cell\":{steps_per_cell},\"prefetch_frames\":{prefetch_frames},\"velocity_prefetch\":{velocity_prefetch},\"corridor_prefetch\":{corridor_prefetch},\"guard_traversal\":{guard_traversal},\"follow_heading\":{rotate_camera},\"blocked_steps\":{blocked_steps},\"scene_full_uploads\":{scene_full_uploads},\"scene_vertex_updates\":{scene_vertex_updates},\"reached_end\":{reached_end},\"span_m\":{},\"frames\":{frames},\"measured_frames\":{},\"missing_terrain\":{missing},\"collision_misses\":{misses},\"hitches\":{hitches},\"peak_regions\":{peak_regions},\"collider_installs\":{installs},\"peak_stream_resident_bytes\":{peak_stream_resident_bytes},\"peak_stream_evicted_bytes\":{peak_stream_evicted_bytes},\"peak_stream_reserved_bytes\":{peak_stream_reserved_bytes},\"peak_sampled_rss_bytes\":{},\"p95_wall_ms\":{p95:.3},\"max_wall_ms\":{:.3},\"gpu_timestamp_samples\":{},\"gpu_p95_ms\":{},\"gpu_max_ms\":{},\"elapsed_ms\":{elapsed:.3},\"pass\":{pass}}}",
+        side * 64,
+        times.len(),
+        peak_rss.map_or("null".to_owned(), |n| n.to_string()),
+        times.last().unwrap(),
+        gpu_times.len(),
+        gpu_p95.map_or("null".to_owned(), |v| format!("{v:.3}")),
+        gpu_max.map_or("null".to_owned(), |v| format!("{v:.3}")));
     if !pass {
         return Err("traversal exceeded acceptance thresholds".into());
     }

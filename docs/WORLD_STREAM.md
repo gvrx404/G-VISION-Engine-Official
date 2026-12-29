@@ -389,6 +389,18 @@ submission and waiting; GPU execution time is not isolated by this benchmark.
 The 1080p hitch samples were recorded on this local Windows 11 RTX 3050 and
 need a profiling pass to separate GPU work, driver stalls and host scheduling.
 
+An opt-in diagnostic run with `--gpu-timestamps` enabled timestamp queries for
+the opaque-through-tonemap render passes. On the same 1.024 km guarded,
+heading-follow route, it recorded 4,081 frames, zero terrain or collision
+misses, 8 hitches, 8.619 ms p95 wall work, and 28.849 ms maximum work. GPU pass
+time was 6.231 ms p95 and 23.369 ms maximum; sampled process RSS peaked at
+229,515,264 bytes. Timestamp readback waits every frame and changes the timing
+profile, so these are diagnostic measurements rather than a comparable normal
+run. They show that most render passes fit the 16.667 ms target while rare
+GPU-pass spikes and synchronous CPU-side work still exceed it. The integrated
+benchmark now reports timestamp sample count, p95, and maximum when this flag
+is enabled.
+
 ### Terrain LOD update cadence
 
 The optional LOD interval reevaluates existing region strides every N scene
