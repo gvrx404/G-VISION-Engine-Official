@@ -57,11 +57,12 @@ shows the voxel representation is a better fit. The renderer now scales the
 prototype to a 1 km terrain footprint and draws 1,535 deterministic low-poly
 conifer instances at 120 triangles each through the existing instanced foliage
 path. Fog density is tuned for the larger world because the original prototype
-setting fogged the ground into the sky. PBR ground maps, ocean and HDR panorama
-are enabled in the capture. It remains an early blockout: terrain silhouette,
-shoreline, tree shapes and sky composition remain far from the reference. No
-visual-equivalence or frame-time claim is made. The generated PNG and raw Poly
-Haven files stay under ignored `target/` and `assets/source/` directories.
+setting fogged the ground into the sky. The generated 1 km heightfield has a
+back ridge and coastal tint; PBR ground maps, ocean and HDR panorama are
+enabled. It remains an early blockout: shoreline, tree shapes and sky
+composition remain far from the reference. No visual-equivalence or frame-time
+claim is made. The generated PNG and raw Poly Haven files stay under ignored
+`target/` and `assets/source/` directories.
 
 This is source acquisition, not yet G-VISION import or a completed island
 scene. Existing engine pieces include deterministic terrain scatter and

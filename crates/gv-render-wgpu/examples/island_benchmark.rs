@@ -93,12 +93,21 @@ fn conifer_mesh() -> (Vec<InstanceVertex>, Vec<u32>) {
     (vertices, indices)
 }
 
+fn landscape_height(x: f32, z: f32) -> f32 {
+    let radius = x.hypot(z);
+    let edge_fade = ((40.0 - radius) / 12.0).clamp(0.0, 1.0);
+    let ridge_profile = (-((z + 23.0) / 10.0).powi(2)).exp();
+    let mountain_peaks = 8.0 + 1.4 * (x * 0.12).sin() + 0.9 * (x * 0.27 + z * 0.04).cos();
+    let rolling_hills = 1.1 * (x * 0.11 + z * 0.04).sin() * (z * 0.09).cos();
+    island::height(x, z) + edge_fade * (ridge_profile * mountain_peaks + rolling_hills)
+}
+
 fn terrain_mesh(scale: f32) -> (Vec<MeshVertex>, Vec<u32>) {
     const SIDE: u32 = 257;
     const EXTENT: f32 = 40.0;
     let mut vertices = Vec::with_capacity((SIDE * SIDE) as usize);
     let mut indices = Vec::with_capacity(((SIDE - 1) * (SIDE - 1) * 6) as usize);
-    let world_height = |x: f32, z: f32| island::height(x / scale, z / scale) * scale;
+    let world_height = |x: f32, z: f32| landscape_height(x / scale, z / scale) * scale;
     for z_index in 0..SIDE {
         for x_index in 0..SIDE {
             let x = (x_index as f32 / (SIDE - 1) as f32 * 2.0 - 1.0) * EXTENT * scale;
@@ -112,8 +121,14 @@ fn terrain_mesh(scale: f32) -> (Vec<MeshVertex>, Vec<u32>) {
             .normalize();
             let slope = ((1.0 - normal.y) * 2.2).clamp(0.0, 1.0);
             let elevation = ((y + 70.0) / 100.0).clamp(0.0, 1.0);
-            let grass = Vec3::new(0.34, 0.47, 0.22).lerp(Vec3::new(0.22, 0.32, 0.20), elevation * 0.55);
-            let color = grass.lerp(Vec3::new(0.42, 0.40, 0.34), slope);
+            let grass = Vec3::new(0.58, 0.72, 0.34).lerp(Vec3::new(0.36, 0.52, 0.28), elevation * 0.35);
+            let rock = Vec3::new(0.48, 0.46, 0.40);
+            let snow = Vec3::splat(0.88);
+            let shore = ((x.hypot(z) / scale - 29.0) / 6.0).clamp(0.0, 1.0);
+            let color = grass
+                .lerp(rock, slope)
+                .lerp(snow, ((y - 72.0) / 26.0).clamp(0.0, 1.0))
+                .lerp(Vec3::new(0.72, 0.61, 0.43), shore);
             let uv = [x / 4.0, z / 4.0];
             vertices.push(MeshVertex {
                 position: [x, y, z],
@@ -185,9 +200,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let view = output.create_view(&Default::default());
     let mut renderer = ForwardRenderer::new(gpu, TextureFormat::Rgba8UnormSrgb, width, height)?;
-    renderer.set_sun_light(Vec3::new(0.45, 0.78, 0.42).normalize(), Vec3::new(1.2, 1.1, 0.95))?;
-    renderer.set_exposure_ev(-0.5)?;
-    renderer.set_distance_fog_density(0.0000011)?;
+    renderer.set_sun_light(Vec3::new(0.45, 0.78, 0.42).normalize(), Vec3::new(2.2, 2.0, 1.7))?;
+    renderer.set_exposure_ev(0.0)?;
+    renderer.set_distance_fog_density(0.00000025)?;
     renderer.set_sky_panorama([sky_width, sky_height], &sky_pixels)?;
 
     let base_color = renderer.create_mesh_texture(
@@ -248,7 +263,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let yaw = (random & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
         let scale = 0.75 + ((random >> 16) & 0xffff) as f32 / 65535.0 * 1.15;
         instances.push(MeshInstance {
-            position: [x * WORLD_SCALE, surface.height as f32 * WORLD_SCALE, z * WORLD_SCALE],
+            position: [x * WORLD_SCALE, landscape_height(x, z) * WORLD_SCALE, z * WORLD_SCALE],
             scale,
             rotation: glam::Quat::from_rotation_y(yaw).to_array(),
         });
@@ -278,6 +293,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut vertex = *vertex;
         vertex.position.iter_mut().for_each(|position| *position *= WORLD_SCALE);
         vertex.position[1] = -6.0 * WORLD_SCALE;
+        vertex.material = [0.055, 0.26, 0.42, 0.0];
+        vertex.pbr = [0.02, 0.22];
         vertex
     }));
     let mut indices = terrain_indices;
@@ -360,6 +377,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     png.write_header()?.write_image_data(&pixels)?;
     drop(pixels);
     readback.unmap();
-    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"foliage_instances\":{},\"foliage_triangles_per_instance\":{foliage_triangles},\"fog_density\":0.0000011,\"asset\":\"Poly Haven grass_ground 4k + Kloofendal HDRI 4k + procedural low-poly conifers\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), terrain_end as usize / 3, reference_island.indices.len() / 3, voxel.chunks.len(), instances.len(), output_path.display());
+    println!("{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"foliage_instances\":{},\"foliage_triangles_per_instance\":{foliage_triangles},\"fog_density\":0.00000025,\"asset\":\"Poly Haven grass_ground 4k + Kloofendal HDRI 4k + procedural low-poly conifers\",\"output\":\"{}\"}}", renderer.gpu.adapter_name(), terrain_end as usize / 3, reference_island.indices.len() / 3, voxel.chunks.len(), instances.len(), output_path.display());
     Ok(())
 }
