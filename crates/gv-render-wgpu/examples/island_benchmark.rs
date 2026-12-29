@@ -224,13 +224,22 @@ fn landscape_height(x: f32, z: f32) -> f32 {
                 + rolling_hills)
 }
 
-fn terrain_mesh(scale: f32) -> (Vec<MeshVertex>, Vec<u32>, Vec<u32>, Vec<u32>) {
+struct TerrainMesh {
+    vertices: Vec<MeshVertex>,
+    inland_indices: Vec<u32>,
+    beach_indices: Vec<u32>,
+    rock_indices: Vec<u32>,
+    cliff_indices: Vec<u32>,
+}
+
+fn terrain_mesh(scale: f32) -> TerrainMesh {
     const SIDE: u32 = 257;
     const EXTENT: f32 = 40.0;
     let mut vertices = Vec::with_capacity((SIDE * SIDE) as usize);
     let mut inland_indices = Vec::with_capacity(((SIDE - 1) * (SIDE - 1) * 6) as usize);
     let mut beach_indices = Vec::new();
     let mut rock_indices = Vec::new();
+    let mut cliff_indices = Vec::new();
     let world_height = |x: f32, z: f32| landscape_height(x / scale, z / scale) * scale;
     for z_index in 0..SIDE {
         for x_index in 0..SIDE {
@@ -264,7 +273,7 @@ fn terrain_mesh(scale: f32) -> (Vec<MeshVertex>, Vec<u32>, Vec<u32>, Vec<u32>) {
                 double_sided: 1,
                 emissive: [0.02, 0.035, 0.008],
                 pbr: [0.0, 0.88],
-                map_factors: [0.0, 0.0],
+                map_factors: [1.0, 1.0],
                 ..bytemuck::Zeroable::zeroed()
             });
         }
@@ -283,6 +292,8 @@ fn terrain_mesh(scale: f32) -> (Vec<MeshVertex>, Vec<u32>, Vec<u32>, Vec<u32>) {
                 [a, a + 1, b, b + 1].iter().map(|&index| vertices[index as usize].normal[1]).sum::<f32>() * 0.25;
             let indices = if radius >= 30.0 {
                 &mut beach_indices
+            } else if slope < 0.80 {
+                &mut cliff_indices
             } else if slope < 0.92 {
                 &mut rock_indices
             } else {
@@ -291,7 +302,7 @@ fn terrain_mesh(scale: f32) -> (Vec<MeshVertex>, Vec<u32>, Vec<u32>, Vec<u32>) {
             indices.extend([a, b + 1, b, a, a + 1, b + 1]);
         }
     }
-    (vertices, inland_indices, beach_indices, rock_indices)
+    TerrainMesh { vertices, inland_indices, beach_indices, rock_indices, cliff_indices }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -314,6 +325,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let slope_normal = texture(&slope_root.join("forest_ground_04_nor_gl_2k.png"), false)?;
     let slope_mr = texture(&slope_root.join("forest_ground_04_arm_2k.png"), false)?;
     let slope_ao = texture(&slope_root.join("forest_ground_04_ao_2k.png"), false)?;
+    let cliff_root = asset_root.join("rocks/rock_face_03");
+    let cliff_color = texture(&cliff_root.join("rock_face_03_diff_4k.png"), true)?;
+    let cliff_normal = texture(&cliff_root.join("rock_face_03_nor_gl_4k.png"), false)?;
+    let cliff_mr = texture(&cliff_root.join("rock_face_03_arm_4k.png"), false)?;
+    let cliff_ao = texture(&cliff_root.join("rock_face_03_ao_4k.png"), false)?;
     let beach_root = asset_root.join("terrain/coast_sand_01");
     let beach_color = texture(&beach_root.join("coast_sand_01_diff_2k.png"), true)?;
     let beach_normal = texture(&beach_root.join("coast_sand_01_nor_gl_2k.png"), false)?;
@@ -389,6 +405,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let slope_normal = renderer.create_material_data_texture(slope_normal.size, &slope_normal.rgba, &sampler)?;
     let slope_mr = renderer.create_material_data_texture(slope_mr.size, &slope_mr.rgba, &sampler)?;
     let slope_ao = renderer.create_material_data_texture(slope_ao.size, &slope_ao.rgba, &sampler)?;
+    let cliff_color = renderer.create_mesh_texture(cliff_color.size, &cliff_color.rgba, &sampler)?;
+    let cliff_normal = renderer.create_material_data_texture(cliff_normal.size, &cliff_normal.rgba, &sampler)?;
+    let cliff_mr = renderer.create_material_data_texture(cliff_mr.size, &cliff_mr.rgba, &sampler)?;
+    let cliff_ao = renderer.create_material_data_texture(cliff_ao.size, &cliff_ao.rgba, &sampler)?;
     let beach_color = renderer.create_mesh_texture(beach_color.size, &beach_color.rgba, &sampler)?;
     let beach_normal = renderer.create_material_data_texture(beach_normal.size, &beach_normal.rgba, &sampler)?;
     let beach_mr = renderer.create_material_data_texture(beach_mr.size, &beach_mr.rgba, &sampler)?;
@@ -398,7 +418,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let reference_island = island::Island::build();
     let reference_terrain_vertex_count = reference_island.vertices.len();
     let reference_terrain_position_count = reference_island.positions.len();
-    let (terrain_vertices, terrain_indices, beach_indices, rock_indices) = terrain_mesh(WORLD_SCALE);
+    let TerrainMesh {
+        vertices: terrain_vertices,
+        inland_indices: terrain_indices,
+        beach_indices,
+        rock_indices,
+        cliff_indices,
+    } = terrain_mesh(WORLD_SCALE);
     let voxel = voxel_terrain(DVec3::new(28.0, 5.0, 28.0))?;
     let voxel_triangles = voxel.indices.len() / 3;
     let mut instances = Vec::new();
@@ -739,6 +765,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let terrain_end = indices.len() as u32;
     indices.extend(rock_indices);
     let rock_end = indices.len() as u32;
+    indices.extend(cliff_indices);
+    let cliff_end = indices.len() as u32;
     indices.extend(beach_indices);
     let beach_end = indices.len() as u32;
     indices.extend([
@@ -774,7 +802,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ambient_occlusion: Some(slope_ao),
         },
         MeshDraw {
-            indices: rock_end..beach_end,
+            indices: rock_end..cliff_end,
+            alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
+            base_color: Some(cliff_color),
+            normal_map: Some(cliff_normal),
+            metallic_roughness: Some(cliff_mr),
+            emissive: None,
+            ambient_occlusion: Some(cliff_ao),
+        },
+        MeshDraw {
+            indices: cliff_end..beach_end,
             alpha_mode: gv_assets::mesh::AlphaMode::Opaque,
             base_color: Some(beach_color),
             normal_map: Some(beach_normal),
@@ -897,10 +934,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     drop(pixels);
     readback.unmap();
     println!(
-        "{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"rock_slope_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_fir_instances\":{},\"polyhaven_fir_triangles_each\":{fir_triangles_each},\"polyhaven_rocks\":{},\"polyhaven_rock_triangles_each\":{rock_triangles_each},\"polyhaven_grass_01_instances\":{},\"polyhaven_grass_01_triangles_each\":{grass_triangles_each},\"polyhaven_celandine_instances\":{},\"polyhaven_celandine_triangles_each\":{flower_triangles_each},\"polyhaven_fern_02_instances\":{},\"polyhaven_fern_02_triangles_each\":{fern_triangles_each},\"polyhaven_shrub_02_instances\":{},\"polyhaven_shrub_02_triangles_each\":{shrub_triangles_each},\"polyhaven_grass_02_instances\":{},\"polyhaven_grass_02_triangles_each\":{grass02_triangles_each},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"polyhaven_broadleaf_instances\":{},\"polyhaven_broadleaf_triangles_each\":{broadleaf_triangles_each},\"fog_density\":0.00000002,\"asset\":\"Poly Haven fir_sapling_medium, grass_medium_01, grass_medium_02, celandine_01, fern_02, shrub_02, boulder_01, island_tree_01 and island_tree_02; grass_ground, forest_ground_04, coast sand + HDR sky\",\"output\":\"{}\"}}",
+        "{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"rock_slope_triangles\":{},\"cliff_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_fir_instances\":{},\"polyhaven_fir_triangles_each\":{fir_triangles_each},\"polyhaven_rocks\":{},\"polyhaven_rock_triangles_each\":{rock_triangles_each},\"polyhaven_grass_01_instances\":{},\"polyhaven_grass_01_triangles_each\":{grass_triangles_each},\"polyhaven_celandine_instances\":{},\"polyhaven_celandine_triangles_each\":{flower_triangles_each},\"polyhaven_fern_02_instances\":{},\"polyhaven_fern_02_triangles_each\":{fern_triangles_each},\"polyhaven_shrub_02_instances\":{},\"polyhaven_shrub_02_triangles_each\":{shrub_triangles_each},\"polyhaven_grass_02_instances\":{},\"polyhaven_grass_02_triangles_each\":{grass02_triangles_each},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"polyhaven_broadleaf_instances\":{},\"polyhaven_broadleaf_triangles_each\":{broadleaf_triangles_each},\"fog_density\":0.00000002,\"asset\":\"Poly Haven fir_sapling_medium, grass_medium_01, grass_medium_02, celandine_01, fern_02, shrub_02, boulder_01, island_tree_01 and island_tree_02; grass_ground, forest_ground_04, rock_face_03, coast sand + HDR sky\",\"output\":\"{}\"}}",
         renderer.gpu.adapter_name(),
         beach_end as usize / 3,
         (rock_end - terrain_end) as usize / 3,
+        (cliff_end - rock_end) as usize / 3,
         reference_island.indices.len() / 3,
         voxel.chunks.len(),
         instances.len(),
