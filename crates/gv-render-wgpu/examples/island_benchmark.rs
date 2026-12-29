@@ -767,8 +767,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let optimized_tree_path = asset_root.join("trees/island_tree_02/island_tree_02_lod_near.gltf");
     let optimized_tree_source = gv_assets::gltf_file::read_gltf_file(&optimized_tree_path)
         .map_err(|error| format!("{}: {error}; fetch island_tree_02", optimized_tree_path.display()))?;
-    let tree_mesh = gv_assets::gltf_mesh::import_gltf(&optimized_tree_source)
+    let mut tree_mesh = gv_assets::gltf_mesh::import_gltf(&optimized_tree_source)
         .map_err(|error| format!("{}: {error}", optimized_tree_path.display()))?;
+    let tree_alpha_path = asset_root.join("trees/island_tree_02/textures/island_tree_02_leaves_alpha_1k.png");
+    let tree_alpha = texture(&tree_alpha_path, false)?;
+    apply_external_alpha(&mut tree_mesh, &tree_alpha)?;
     let tree_triangles = tree_mesh.indices.len() / 3;
     let foreground_tree_anchor =
         near_fir_instances.first().map_or(Vec3::new(-250.0, 0.0, 0.0), |instance| Vec3::from_array(instance.position));
