@@ -556,6 +556,7 @@ pub struct PartitionScene {
     synced_stream_residency_revision: Option<u64>,
     synced_terrain_revision: Option<u64>,
     synced_terrain_origin: Option<glam::DVec3>,
+    last_sync_was_simple_unfiltered: bool,
     instance_vertices: HashMap<Entity, CachedInstance>,
     instance_bytes: usize,
     instance_budget: Option<usize>,
@@ -1597,6 +1598,7 @@ impl PartitionScene {
         self.terrain_bytes = 0;
         self.terrain_key = None;
         self.geometry_key = None;
+        self.last_sync_was_simple_unfiltered = false;
         self.invalidate_previous();
         self.batch_snapshot = None;
         self.geometry_spans = Vec::new();
@@ -1616,12 +1618,14 @@ impl PartitionScene {
     ) -> Result<SceneUpdate, GpuError> {
         self.bind_stream(stream.id());
         let simple_terrain_sync = terrain.is_none_or(|(_, _, lod)| lod.is_none());
-        if simple_terrain_sync
+        let simple_unfiltered_sync = simple_terrain_sync
             && self.terrain_frustum.is_none()
             && radius.is_none()
             && voxels.is_none()
             && mesh_range.is_none()
-            && excluded.is_empty()
+            && excluded.is_empty();
+        if simple_unfiltered_sync
+            && self.last_sync_was_simple_unfiltered
             && self.previous.is_some()
             && self.decode_tasks.is_empty()
             && self.decoded_meshes.is_empty()
@@ -1926,6 +1930,7 @@ impl PartitionScene {
             self.retain_instance_scratch(instances);
             strides.clear();
             self.terrain_strides_scratch = strides;
+            self.last_sync_was_simple_unfiltered = simple_unfiltered_sync;
             return Ok(SceneUpdate {
                 instances: count,
                 culled_instances,
@@ -1946,6 +1951,7 @@ impl PartitionScene {
                     self.retain_instance_scratch(instances);
                     strides.clear();
                     self.terrain_strides_scratch = strides;
+                    self.last_sync_was_simple_unfiltered = simple_unfiltered_sync;
                     return Ok(SceneUpdate {
                         culled_instances,
                         pending_mesh_decodes,
@@ -2394,6 +2400,7 @@ impl PartitionScene {
         self.synced_stream_residency_revision = Some(stream.residency_revision());
         self.synced_terrain_revision = terrain.map(|(source, _, _)| source.content_revision());
         self.synced_terrain_origin = terrain.map(|(_, origin, _)| origin);
+        self.last_sync_was_simple_unfiltered = simple_unfiltered_sync;
         self.prune_asset_names();
         self.terrain_key = terrain_key;
         self.geometry_key = geometry_key;
