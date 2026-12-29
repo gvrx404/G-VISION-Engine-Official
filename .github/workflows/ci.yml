@@ -54,19 +54,8 @@ jobs:
         name: Check Windows Player runtime imports
         run: python tools/release/verify_windows_player.py target/release/gv-player.exe
       - if: runner.os == 'Windows'
-        name: Package and verify the Windows delivery project
-        shell: pwsh
-        run: |
-          $package = Join-Path $env:RUNNER_TEMP 'gv-player-delivery-package'
-          & target/release/gv-player.exe --package Game-engine/Delivery-Slice $package
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & target/release/gv-player.exe --verify-package $package
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:PATH = Join-Path $env:SystemRoot 'System32'
-          $packagedPlayer = Join-Path $package 'gv-player.exe'
-          $packagedProject = Join-Path $package 'project'
-          & $packagedPlayer --smoke-project $packagedProject
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        name: Package, verify and smoke the Windows Player
+        run: python tools/release/smoke_player.py target/release/gv-player.exe Game-engine/Delivery-Slice
       - run: cargo test --locked -p gv-render-wgpu --example switchyard
       - run: git clone --depth 1 --branch v1.6.0 https://github.com/recastnavigation/recastnavigation.git third_party/recastnavigation
       - run: cargo test --locked -p gv-nav --features native
