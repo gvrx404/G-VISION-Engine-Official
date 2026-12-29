@@ -6,6 +6,8 @@ use gv_core::scene::{
 use gv_project as studio_project;
 
 use gv_viewport::{GpuViewport, ViewportLights};
+#[path = "../project_check.rs"]
+mod project_check;
 #[path = "../studio_lighting.rs"]
 mod studio_lighting;
 use studio_lighting::{point_light, renderer_tone_mapper, spot_light};
@@ -4012,7 +4014,7 @@ fn main() -> eframe::Result {
             eprintln!("Missing project folder after --check-project");
             std::process::exit(2);
         };
-        match check_project_startup(std::path::Path::new(path)) {
+        match project_check::check_project_startup(std::path::Path::new(path)) {
             Ok(summary) => println!("{summary}"),
             Err(error) => {
                 eprintln!("Could not open startup project: {error}");
@@ -4085,7 +4087,7 @@ fn main() -> eframe::Result {
 }
 
 fn cook_project_pack(project: &std::path::Path, output: &std::path::Path) -> Result<usize, String> {
-    check_project_startup(project)?;
+    project_check::check_project_startup(project)?;
     if output.exists() {
         return Err("Choose a new pack file; existing output will not be replaced".into());
     }
@@ -4161,22 +4163,6 @@ fn count_project_files(root: &std::path::Path) -> Result<usize, String> {
         }
     }
     Ok(count)
-}
-
-fn check_project_startup(path: &std::path::Path) -> Result<String, String> {
-    let (root, scene) = open_project_scene(path)?;
-    let mut app = initial_studio();
-    app.activate_project(root.clone(), scene)?;
-    let asset_issues = app.asset_index.export_asset_preflight(&app.objects);
-    if !asset_issues.is_empty() {
-        return Err(format!("Project asset preflight failed: {}", asset_issues.join("; ")));
-    }
-    Ok(format!(
-        "Opened project {} · {} scene object(s) · {} mesh asset(s)",
-        root.display(),
-        app.objects.len(),
-        app.asset_index.meshes().len()
-    ))
 }
 
 #[cfg(test)]

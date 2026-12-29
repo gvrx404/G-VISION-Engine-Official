@@ -1,6 +1,22 @@
 use std::process::Command;
 
 #[test]
+fn fresh_studio_process_accepts_delivery_project_with_skinned_character() {
+    let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Game-engine/Delivery-Slice");
+    let output = Command::new(env!("CARGO_BIN_EXE_gv-studio"))
+        .arg("--check-project")
+        .arg(&project)
+        .output()
+        .expect("launch Studio project preflight");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(output.status.success(), "Studio rejected delivery project: {stderr}");
+    assert!(stdout.contains("14 scene object(s)"), "{stdout}");
+    assert!(stdout.contains("mesh asset(s)"), "{stdout}");
+}
+
+#[test]
 fn fresh_studio_process_opens_a_relocated_project_and_discovers_its_meshes() {
     let workspace = std::env::temp_dir().join(format!("gv-project-process-{}", uuid::Uuid::new_v4()));
     let original = workspace.join("Original");
