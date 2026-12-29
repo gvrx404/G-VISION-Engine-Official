@@ -933,12 +933,6 @@ impl GpuViewport {
         terrain_surfaces: Vec<(gv_terrain::TerrainRegion, SceneTransform)>,
     ) -> Result<SceneSkin, String> {
         let skin = self.prepare_skin(animated.geometry)?;
-        let previous_skin_bytes = self.skin_gpu_payload_bytes;
-        self.set_skin_gpu_payload_bytes(skin.gpu_memory_bytes())?;
-        if let Err(error) = self.upload_mesh_with_skin(vertices, indices, sections, &skin) {
-            let _ = self.set_skin_gpu_payload_bytes(previous_skin_bytes);
-            return Err(error);
-        }
         let skeleton = skin.skeleton();
         let legs = named_leg_chains(skeleton);
         let grounding = if legs.is_empty() {
@@ -953,6 +947,12 @@ impl GpuViewport {
         let pose = skeleton.rest_pose();
         let clips = animated.clips;
         let animation = build_project_animation(&clips, skin.skeleton())?;
+        let previous_skin_bytes = self.skin_gpu_payload_bytes;
+        self.set_skin_gpu_payload_bytes(skin.gpu_memory_bytes())?;
+        if let Err(error) = self.upload_mesh_with_skin(vertices, indices, sections, &skin) {
+            let _ = self.set_skin_gpu_payload_bytes(previous_skin_bytes);
+            return Err(error);
+        }
         Ok(SceneSkin {
             skin,
             clips,
