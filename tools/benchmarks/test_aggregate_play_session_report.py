@@ -1,14 +1,14 @@
 import unittest
 
 from aggregate_play_session_report import aggregate_reports
+from play_session_fixtures import SAMPLE_LOG
 from play_session_report import parse_report
-from test_play_session_report import LOG
 
 
 class AggregatePlaySessionReportTests(unittest.TestCase):
     def setUp(self):
-        first = parse_report(LOG)
-        second = parse_report(LOG.replace("elapsed=74.8423ms", "elapsed=80.0000ms")
+        first = parse_report(SAMPLE_LOG)
+        second = parse_report(SAMPLE_LOG.replace("elapsed=74.8423ms", "elapsed=80.0000ms")
                               .replace("elapsed=80.2415ms", "elapsed=90.0000ms"))
         self.reports = [first, second]
 
