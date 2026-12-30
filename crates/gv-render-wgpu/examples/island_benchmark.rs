@@ -337,7 +337,7 @@ fn landscape_height(x: f32, z: f32) -> f32 {
     let radius = terrain_x.hypot(z);
     let edge_fade = ((40.0 - radius) / 12.0).clamp(0.0, 1.0);
     let coast_t = ((radius - 28.0) / 12.0).clamp(0.0, 1.0);
-    let coast_sink = 3.12 * coast_t * coast_t * (3.0 - 2.0 * coast_t);
+    let coast_lift = 2.1 * coast_t * coast_t * (3.0 - 2.0 * coast_t);
     let warp_x = x + terrain_value_noise(x * 0.09 + 11.0, z * 0.09 - 7.0) * 1.8;
     let warp_z = z + terrain_value_noise(x * 0.09 - 23.0, z * 0.09 + 17.0) * 1.8;
     let peak = |cx: f32, cz: f32, rx: f32, rz: f32, height: f32| {
@@ -353,7 +353,8 @@ fn landscape_height(x: f32, z: f32) -> f32 {
     let rolling_hills = 0.8 * terrain_value_noise(warp_x * 0.12, warp_z * 0.12)
         + 0.32 * terrain_value_noise(warp_x * 0.32 + 13.0, warp_z * 0.32 - 8.0)
         + 0.45 * (ridge_noise * ridge_noise - 0.24);
-    island::height(terrain_x, z) * 0.30 - coast_sink
+    island::height(terrain_x, z) * 0.30
+        + coast_lift
         + edge_fade
             * 1.5
             * (mountain_range
@@ -666,7 +667,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let view_forward = (camera_target - camera_eye).normalize_or_zero();
     let view_right = view_forward.cross(Vec3::Y).normalize_or_zero();
     let view_up = view_right.cross(view_forward).normalize_or_zero();
-    let tan_half_vertical = (1.05_f32 * 0.5).tan();
+    let tan_half_vertical = (1.2_f32 * 0.5).tan();
     let aspect = width as f32 / height as f32;
     let mut visible_fir_instances: Vec<(f32, MeshInstance)> = instances
         .iter()
@@ -1267,7 +1268,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let target = camera_target;
     let camera = Camera {
         view: Mat4::look_at_rh(eye, target, Vec3::Y),
-        projection: Mat4::perspective_rh(1.05, width as f32 / height as f32, 1.0, 60_000.0),
+        projection: Mat4::perspective_rh(1.2, width as f32 / height as f32, 1.0, 60_000.0),
         position: eye,
     };
     renderer.set_temporal_aa(Some(TemporalConfig::default()))?;

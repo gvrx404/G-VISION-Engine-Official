@@ -76,7 +76,7 @@ count does not establish equal visual detail or a frame-time improvement.
 Keep the heightfield path for this prototype unless a measured camera route
 shows the voxel representation is a better fit. The renderer now scales the
 prototype to a 1 km terrain footprint. The capture uses a fixed near-shore
-view with a 1.05-radian vertical field of view. The forest mixes real Poly Haven
+view with a 1.2-radian vertical field of view. The forest mixes real Poly Haven
 `fir_tree_01` and `pine_tree_01` models through the existing instanced foliage
 path. The seeded scatter tries 10,000 placements and filters them against the
 land mask and terrain slope. The 80 closest visible fir instances use the
@@ -110,14 +110,15 @@ Poly Haven alpha map is merged into the decoded diffuse texture before upload.
 Distance fog uses an exponential-squared density of 0.00000008 to add mid-range
 atmospheric perspective; stronger settings washed the terrain into the sky.
 The 1 km heightfield uses a
-513×513 grid (263,169 base vertices) plus 127,836 duplicated cliff vertices
-for per-face vertical rock-texture UVs (391,005 uploaded vertices total,
+513×513 grid (263,169 base vertices) plus 127,602 duplicated cliff vertices
+for per-face vertical rock-texture UVs (390,771 uploaded vertices total,
 411,784 triangles), a flattened radial base,
 an offset multi-peak ridge, a full 40-unit shoreline blended to sea level,
 domain-warped multi-scale value noise, and slope
 masks that route steep faces to Poly Haven rock and gentler ground to soil or
 grass. Cliff faces use per-triangle vertical UVs to keep the rock material
-from stretching across the ground plane. PBR ground maps, ocean, and the Kloofendal
+from stretching across the ground plane. The outer shelf rises to the waterline
+to expose the shore band. PBR ground maps, ocean, and the Kloofendal
 48d HDR panorama are enabled. The outer terrain ring uses the separate Poly
 Haven coast-sand PBR
 maps. The shore and lower hillside scatter 320 candidates plus up to six
