@@ -79,12 +79,15 @@ view with a 1.05-radian vertical field of view. The forest mixes real Poly Haven
 `fir_tree_01` and `pine_tree_01` models through the existing instanced foliage
 path. The seeded scatter tries 10,000 placements and filters them against the
 land mask and terrain slope. The 80 closest visible fir instances use the
-177,968-triangle Poly Haven cook. The far layer uses 6,254 two-triangle
-billboards baked from the 267,660-triangle `pine_tree_01` cook at 256×768 in
-eight yaw views. Each instance selects a view from its authored rotation
-relative to the fixed benchmark camera and faces that camera. This
+177,968-triangle Poly Haven cook. The 24 closest visible pines use full
+267,657-triangle geometry. Remaining pines use two-triangle billboards baked
+from the `pine_tree_01` cook at 256×768 in eight yaw views. Each billboard
+selects a view from its authored rotation relative to the fixed benchmark
+camera and faces that camera. This
 model-derived impostor removed the worst subpixel leaf speckling from the far
-canopy. Twig textures use
+canopy. The pine mesh is shifted by its measured source-base offset before
+near-tree instancing and impostor baking, so both LODs meet the terrain.
+Twig textures use
 alpha cutout with linear 16× anisotropic filtering. The 18–20 m source trees
 use 2.0–2.5 scale, and scatter
 filters sample the rendered heightfield and its local slope. The fir's separate
