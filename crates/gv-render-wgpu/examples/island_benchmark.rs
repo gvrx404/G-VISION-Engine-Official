@@ -218,7 +218,8 @@ fn terrain_value_noise(x: f32, z: f32) -> f32 {
 }
 
 fn landscape_height(x: f32, z: f32) -> f32 {
-    let radius = x.hypot(z);
+    let terrain_x = x * 0.72;
+    let radius = terrain_x.hypot(z);
     let edge_fade = ((40.0 - radius) / 12.0).clamp(0.0, 1.0);
     let coast_t = ((radius - 28.0) / 12.0).clamp(0.0, 1.0);
     let coast_sink = 3.12 * coast_t * coast_t * (3.0 - 2.0 * coast_t);
@@ -228,7 +229,7 @@ fn landscape_height(x: f32, z: f32) -> f32 {
         height * (-((warp_x - cx) / rx).powi(2) - ((warp_z - cz) / rz).powi(2)).exp()
     };
     let mountain_range =
-        peak(12.0, -16.0, 8.0, 9.0, 4.5) + peak(25.0, -16.0, 9.0, 9.0, 6.5) + peak(34.0, -14.0, 7.0, 8.0, 4.2);
+        peak(12.0, -16.0, 13.0, 9.0, 4.0) + peak(25.0, -16.0, 16.0, 9.0, 5.0) + peak(34.0, -14.0, 11.0, 8.0, 3.5);
     let mountain_roughness = 1.1 * terrain_value_noise(warp_x * 0.22, warp_z * 0.22)
         + 0.55 * terrain_value_noise(warp_x * 0.48 + 5.0, warp_z * 0.48 - 3.0);
     let ridge_noise = 1.0 - terrain_value_noise(warp_x * 0.16 - 9.0, warp_z * 0.16 + 4.0).abs();
@@ -237,7 +238,7 @@ fn landscape_height(x: f32, z: f32) -> f32 {
     let rolling_hills = 0.8 * terrain_value_noise(warp_x * 0.12, warp_z * 0.12)
         + 0.32 * terrain_value_noise(warp_x * 0.32 + 13.0, warp_z * 0.32 - 8.0)
         + 0.45 * (ridge_noise * ridge_noise - 0.24);
-    island::height(x, z) * 0.48 - coast_sink
+    island::height(terrain_x, z) * 0.30 - coast_sink
         + edge_fade
             * 1.5
             * (mountain_range
@@ -522,8 +523,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let fir_alpha = texture(&fir_alpha_path, false)?;
     apply_external_alpha(&mut fir_mesh, &fir_alpha)?;
     let fir_triangles_each = fir_mesh.indices.len() / 3;
-    let camera_eye = Vec3::new(-370.0, 180.0, 160.0);
-    let camera_target = Vec3::new(280.0, 85.0, -160.0);
+    let camera_eye = Vec3::new(-500.0, 220.0, 260.0);
+    let camera_target = Vec3::new(300.0, 170.0, -200.0);
     let view_forward = (camera_target - camera_eye).normalize_or_zero();
     let view_right = view_forward.cross(Vec3::Y).normalize_or_zero();
     let view_up = view_right.cross(view_forward).normalize_or_zero();
