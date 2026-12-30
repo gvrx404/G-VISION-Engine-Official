@@ -11,7 +11,7 @@ pub(super) fn grass_lods(
     asset_root: &Path,
     instances: &[MeshInstance],
     camera: Vec3,
-) -> Result<(Vec<InstancedMesh>, Vec<InstancedMesh>, usize, usize, usize), Box<dyn Error>> {
+) -> Result<(Vec<InstancedMesh>, Vec<InstancedMesh>, usize, usize, usize, usize), Box<dyn Error>> {
     let path = asset_root.join("grass/grass_medium_01/grass_medium_01_lod0.gltf");
     let source = gv_assets::gltf_file::read_gltf_file(&path)
         .map_err(|error| format!("{}: {error}; fetch grass_medium_01 and optimize it", path.display()))?;
@@ -39,6 +39,7 @@ pub(super) fn grass_lods(
     let mut far_mesh =
         gv_assets::gltf_mesh::import_gltf(&far_source).map_err(|error| format!("{}: {error}", far_path.display()))?;
     apply_external_alpha(&mut far_mesh, &alpha)?;
+    let far_triangles = far_mesh.indices.len() / 3;
     let far = instanced_model_sections(gpu, &far_mesh, &far_instances, wind)?;
-    Ok((near, far, ordered.len(), far_instances.len(), near_triangles))
+    Ok((near, far, ordered.len(), far_instances.len(), near_triangles, far_triangles))
 }
