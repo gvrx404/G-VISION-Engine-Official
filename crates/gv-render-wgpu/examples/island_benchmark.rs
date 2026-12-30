@@ -365,7 +365,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut sky_pixels: Vec<[f32; 4]> = sky
         .pixels()
         .map(|pixel| {
-            [pixel.0[0].clamp(0.0, 65_504.0), pixel.0[1].clamp(0.0, 65_504.0), pixel.0[2].clamp(0.0, 65_504.0), 1.0]
+            let color = Vec3::new(
+                pixel.0[0].clamp(0.0, 65_504.0),
+                pixel.0[1].clamp(0.0, 65_504.0),
+                pixel.0[2].clamp(0.0, 65_504.0),
+            );
+            let luminance = color.dot(Vec3::new(0.2126, 0.7152, 0.0722));
+            let saturated = Vec3::splat(luminance) + (color - Vec3::splat(luminance)) * 1.35;
+            [saturated.x.clamp(0.0, 65_504.0), saturated.y.clamp(0.0, 65_504.0), saturated.z.clamp(0.0, 65_504.0), 1.0]
         })
         .collect();
     let gpu = GpuContext::headless()?;
