@@ -88,8 +88,8 @@ Poly Haven alpha map is merged into the decoded diffuse texture before upload.
 Fog density is tuned for the larger world because the original prototype
 setting fogged the ground into the sky. The 1 km heightfield now uses a
 513×513 grid (263,169 vertices, 333,480 triangles), a flattened radial base,
-domain-warped multi-scale
-value noise, and slope masks that route steep faces to Poly Haven rock and
+an offset multi-peak ridge, domain-warped multi-scale value noise, and slope
+masks that route steep faces to Poly Haven rock and
 gentler ground to soil or grass. PBR ground maps, ocean, and the Kloofendal
 48d HDR panorama are enabled. The outer terrain ring uses the separate Poly
 Haven coast-sand PBR

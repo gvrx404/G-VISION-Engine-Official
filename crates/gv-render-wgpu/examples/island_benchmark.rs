@@ -226,7 +226,7 @@ fn landscape_height(x: f32, z: f32) -> f32 {
         height * (-((warp_x - cx) / rx).powi(2) - ((warp_z - cz) / rz).powi(2)).exp()
     };
     let mountain_range =
-        peak(4.0, -14.0, 8.0, 9.0, 4.5) + peak(17.0, -14.0, 9.0, 9.0, 6.5) + peak(28.0, -12.0, 8.0, 8.0, 4.2);
+        peak(12.0, -16.0, 8.0, 9.0, 4.5) + peak(25.0, -16.0, 9.0, 9.0, 6.5) + peak(34.0, -14.0, 7.0, 8.0, 4.2);
     let mountain_roughness = 1.1 * terrain_value_noise(warp_x * 0.22, warp_z * 0.22)
         + 0.55 * terrain_value_noise(warp_x * 0.48 + 5.0, warp_z * 0.48 - 3.0);
     let ridge_noise = 1.0 - terrain_value_noise(warp_x * 0.16 - 9.0, warp_z * 0.16 + 4.0).abs();
