@@ -63,6 +63,7 @@ speckling, so both need further work.
 ```powershell
 python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k
 python tools/assets/fetch_polyhaven.py --asset kloofendal_48d_partly_cloudy_puresky --resolution 4k
+python tools/assets/fetch_polyhaven.py --asset island_tree_01 --resolution 4k
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_1k.gltf assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_lod_ultra.gltf --mesh 0 --triangles-per-primitive 5000 --leaf-triangles-per-primitive 160000 --branch-triangles-per-primitive 8000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_1k.gltf assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_lod_impostor_source.gltf --mesh 0 --triangles-per-primitive 5000 --leaf-triangles-per-primitive 250000 --branch-triangles-per-primitive 8000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/island_tree_02/island_tree_02_1k.gltf assets/source/polyhaven/trees/island_tree_02/island_tree_02_lod_hero.gltf --mesh 0 --triangles-per-primitive 10000 --leaf-triangles-per-primitive 400000 --branch-triangles-per-primitive 40000 --keep-jpeg-color
@@ -112,7 +113,8 @@ cook selects complete twig components round-robin across a 4×4×4 spatial grid
 to keep canopy coverage distributed. A real `island_tree_01` model is placed in
 the camera's left foreground at 70× scene scale, using a 450,000-triangle cook
 from its 1.07
-million-triangle source, beside 795 scattered broadleaf instances. The 24
+million-triangle source with 4k bark, leaf, branch and leaf-alpha textures,
+beside 795 scattered broadleaf instances. The 24
 nearest broadleaf instances use the 89,984-triangle near cook; the remaining
 771 use the 21,000-triangle distant cook. The grass scatter excludes the beach
 ring and includes 27,712

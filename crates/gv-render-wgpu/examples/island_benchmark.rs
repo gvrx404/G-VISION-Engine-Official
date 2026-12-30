@@ -1134,7 +1134,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|error| format!("{}: {error}; fetch island_tree_01", hero_tree_path.display()))?;
     let mut tree_mesh = gv_assets::gltf_mesh::import_gltf(&hero_tree_source)
         .map_err(|error| format!("{}: {error}", hero_tree_path.display()))?;
-    let tree_alpha_path = asset_root.join("trees/island_tree_01/textures/island_tree_01_leaves_alpha_1k.png");
+    let tree_texture_root = asset_root.join("trees/island_tree_01/textures");
+    let tree_diffuse_paths = [
+        tree_texture_root.join("island_tree_01_diff_4k.jpg"),
+        tree_texture_root.join("island_tree_01_leaves_diff_4k.png"),
+        tree_texture_root.join("island_tree_01_branches_diff_4k.png"),
+    ];
+    for (section_index, diffuse_path) in tree_diffuse_paths.iter().enumerate() {
+        let section = tree_mesh
+            .sections
+            .get_mut(section_index)
+            .ok_or("Poly Haven island_tree_01 hero tree is missing a material section")?;
+        section.base_color = Some(Arc::new(texture(diffuse_path, true)?));
+    }
+    let tree_alpha_path = tree_texture_root.join("island_tree_01_leaves_alpha_4k.png");
     let tree_alpha = texture(&tree_alpha_path, false)?;
     apply_external_alpha(&mut tree_mesh, &tree_alpha)?;
     let tree_triangles = tree_mesh.indices.len() / 3;
