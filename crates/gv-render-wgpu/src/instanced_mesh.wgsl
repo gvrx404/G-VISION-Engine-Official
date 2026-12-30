@@ -12,6 +12,7 @@ struct FoliageScene {
     sun_vp: mat4x4<f32>, sun_direction: vec4<f32>, sun_radiance: vec4<f32>,
     point_position_radius: vec4<f32>, point_radiance: vec4<f32>,
     spot_position_range: vec4<f32>, spot_direction_inner: vec4<f32>, spot_radiance_outer: vec4<f32>,
+    previous_vp: mat4x4<f32>, previous_view: mat4x4<f32>, atmosphere: vec4<f32>,
 }
 @group(1) @binding(0) var foliage_sun_depth: texture_depth_2d;
 @group(1) @binding(1) var<uniform> foliage_scene: FoliageScene;
@@ -106,6 +107,11 @@ fn lit_foliage(color: vec4<f32>, n: vec3<f32>) -> vec4<f32> {
     // Thin leaves transmit a fraction of light arriving on the opposite side.
     let diffuse = 0.25 + 0.75 * max(cosine, 0.) + 0.2 * max(-cosine, 0.);
     return vec4<f32>(color.rgb * diffuse, color.a);
+}
+fn foliage_fog(color: vec4<f32>, world: vec3<f32>) -> vec4<f32> {
+    let delta = world - foliage_scene.eye.xyz;
+    let fog = 1. - exp(-foliage_scene.atmosphere.x * dot(delta, delta));
+    return vec4<f32>(mix(color.rgb, vec3<f32>(0.68, 1.08, 1.52), fog / (1. + color.a)), color.a);
 }
 fn foliage_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
     let position = world + n * 0.065;
@@ -259,5 +265,6 @@ fn encode_normal(normal: vec3<f32>) -> vec2<f32> {
         let delta = (input.previous_clip.xy / input.previous_clip.w - current) * vec2<f32>(0.5, -0.5);
         motion = vec4<f32>(delta, min(input.previous_depth, 65504.), 1.);
     }
-    return GeometryOutput(scene_foliage(color, material, input.world, input.clip.xy), vec4<f32>(encode_normal(normal), material.roughness, material.metallic), motion);
+    return GeometryOutput(foliage_fog(scene_foliage(color, material, input.world, input.clip.xy), input.world),
+        vec4<f32>(encode_normal(normal), material.roughness, material.metallic), motion);
 }
