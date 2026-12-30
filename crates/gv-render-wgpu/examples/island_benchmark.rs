@@ -390,7 +390,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let view = output.create_view(&Default::default());
     let mut renderer = ForwardRenderer::new(gpu, TextureFormat::Rgba8UnormSrgb, width, height)?;
     renderer.set_sun_light(Vec3::new(0.45, 0.78, 0.42).normalize(), Vec3::new(2.2, 2.0, 1.7))?;
-    renderer.set_ambient_intensity(1.8)?;
+    renderer.set_ambient_intensity(2.4)?;
     renderer.set_exposure_ev(0.0)?;
     renderer.set_distance_fog_density(0.00000002)?;
     renderer.set_sky_panorama([sky_width, sky_height], &sky_pixels)?;
@@ -538,7 +538,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|error| format!("{}: {error}", broadleaf_path.display()))?;
     let broadleaf_instances: Vec<MeshInstance> = instances
         .iter()
-        .step_by(30)
+        .step_by(12)
         .enumerate()
         .map(|(index, instance)| MeshInstance {
             position: instance.position,
@@ -604,7 +604,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         grass_random ^= grass_random << 5;
         let z = (grass_random & 0xffff) as f32 / 65535.0 * 64.0 - 32.0;
         let surface = island::surface(f64::from(x), f64::from(z));
-        if x > -12.0 || x.hypot(z) < 8.0 || x.hypot(z) > 32.0 || surface.mask == 0.0 || surface.normal_y < 0.86 {
+        if x > 12.0 || x.hypot(z) < 8.0 || x.hypot(z) > 32.0 || surface.mask == 0.0 || surface.normal_y < 0.86 {
             continue;
         }
         grass_random ^= grass_random << 13;
@@ -735,7 +735,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         grass02_random ^= grass02_random << 5;
         let z = (grass02_random & 0xffff) as f32 / 65535.0 * 64.0 - 32.0;
         let surface = island::surface(f64::from(x), f64::from(z));
-        if x > -12.0 || x.hypot(z) < 8.0 || x.hypot(z) > 32.0 || surface.mask == 0.0 || surface.normal_y < 0.86 {
+        if x > 12.0 || x.hypot(z) < 8.0 || x.hypot(z) > 32.0 || surface.mask == 0.0 || surface.normal_y < 0.86 {
             continue;
         }
         grass02_random ^= grass02_random << 13;
