@@ -584,17 +584,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &far_pine_instances,
         FoliageWind { direction_xz: [-0.6, 0.8], strength: 0.19, time_seconds: 1.2 },
     )?;
-    let near_fir_path = asset_root.join("trees/fir_tree_01/fir_tree_01_lod1_spatial.gltf");
-    let near_fir_source = gv_assets::gltf_file::read_gltf_file(&near_fir_path).map_err(|error| {
-        format!("{}: {error}; run the ultra fir-tree cook command in docs/ISLAND_BENCHMARK.md", near_fir_path.display())
-    })?;
-    let mut near_fir_mesh = gv_assets::gltf_mesh::import_gltf(&near_fir_source)
-        .map_err(|error| format!("{}: {error}", near_fir_path.display()))?;
-    apply_external_alpha(&mut near_fir_mesh, &fir_alpha)?;
-    let near_fir_triangles_each = near_fir_mesh.indices.len() / 3;
-    let near_pine_forest = instanced_model_sections(
+    let near_fir_triangles_each = fir_mesh.indices.len() / 3;
+    let near_fir_forest = instanced_model_sections(
         &renderer.gpu,
-        &near_fir_mesh,
+        &fir_mesh,
         &near_fir_instances,
         FoliageWind { direction_xz: [0.8, 0.6], strength: 0.22, time_seconds: 1.2 },
     )?;
@@ -1045,7 +1038,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     foliage.extend(grass02_forest.iter());
     foliage.extend(far_fir_forest.iter());
     foliage.extend(pine_forest.iter());
-    foliage.extend(near_pine_forest.iter());
+    foliage.extend(near_fir_forest.iter());
     foliage.extend(broadleaf_forest.iter());
     for _ in 0..8 {
         let mut frame = renderer.frame(&view);

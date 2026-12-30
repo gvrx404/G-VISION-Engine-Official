@@ -78,10 +78,10 @@ shows the voxel representation is a better fit. The renderer now scales the
 prototype to a 1 km terrain footprint. The forest mixes real Poly Haven
 `fir_tree_01` and `pine_tree_01` models through the existing instanced foliage
 path. The seeded scatter tries 10,000 placements and filters them against the
-land mask and terrain slope. All fir instances use the 3,000-triangle spatially
-sampled cook at this camera distance; the 177,968-triangle fir cook remains
-available for close views. Farther out, the forest splits
-evenly between distant firs and Poly Haven's lower-detail pines, which use the
+land mask and terrain slope. The 80 closest visible fir instances use the
+177,968-triangle Poly Haven cook; the remaining firs use the 3,000-triangle
+spatially sampled cook. Farther out, the forest splits evenly between distant
+firs and Poly Haven's lower-detail pines, which use the
 2,300-triangle `pine_tree_01_lod1` mesh. Twig textures use
 alpha cutout with linear 16× anisotropic filtering. The 18–20 m source trees
 use 2.0–2.5 scale, and scatter
