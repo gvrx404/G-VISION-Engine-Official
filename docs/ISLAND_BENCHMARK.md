@@ -113,9 +113,10 @@ to keep canopy coverage distributed. A real `island_tree_02` model is placed in
 the camera's left foreground at 100× scene scale, using a 449,984-triangle cook
 from its 1.60-million-triangle source with 4k bark, leaf, branch and leaf-alpha
 textures. Its wood albedo is warmed and darkened to keep bark readable under the
-benchmark lighting, beside 795 scattered broadleaf instances. The 24
+benchmark lighting, beside 1,077 scattered broadleaf instances scaled 4.5–6.0.
+The 24
 nearest broadleaf instances use the 89,984-triangle near cook; the remaining
-771 use the 21,000-triangle distant cook. The grass scatter excludes the beach
+1,053 use the 21,000-triangle distant cook. The grass scatter excludes the beach
 ring and includes 27,712
 instances of real `grass_medium_01` (833 triangles each),
 scaled to roughly 0.6–1.0 m from its 14 cm source mesh; its separate

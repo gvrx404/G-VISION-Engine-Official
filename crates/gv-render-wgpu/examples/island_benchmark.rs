@@ -809,11 +809,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let mut broadleaf_instances: Vec<MeshInstance> = instances
         .iter()
-        .step_by(8)
+        .step_by(6)
         .enumerate()
         .map(|(index, instance)| MeshInstance {
             position: instance.position,
-            scale: 4.0 + (index % 3) as f32,
+            scale: 4.5 + (index % 3) as f32 * 0.75,
             rotation: instance.rotation,
         })
         .collect();
