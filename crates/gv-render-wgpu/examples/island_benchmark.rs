@@ -832,8 +832,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             broadleaf_near_path.display()
         )
     })?;
-    let broadleaf_near_mesh = gv_assets::gltf_mesh::import_gltf(&broadleaf_near_source)
+    let mut broadleaf_near_mesh = gv_assets::gltf_mesh::import_gltf(&broadleaf_near_source)
         .map_err(|error| format!("{}: {error}", broadleaf_near_path.display()))?;
+    let broadleaf_leaves =
+        broadleaf_near_mesh.sections.get_mut(1).ok_or("broadleaf cook is missing its leaf section")?;
+    broadleaf_leaves.alpha_mode = gv_assets::mesh::AlphaMode::Mask;
     let near_broadleaf_triangles_each = broadleaf_near_mesh.indices.len() / 3;
     let near_broadleaf_forest = instanced_model_sections(
         &renderer.gpu,
@@ -841,18 +844,57 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &near_broadleaf_instances,
         FoliageWind { direction_xz: [0.4, 0.9], strength: 0.12, time_seconds: 1.2 },
     )?;
-    let broadleaf_far_path = asset_root.join("trees/island_tree_02/island_tree_02_lod_far.gltf");
-    let broadleaf_far_source = gv_assets::gltf_file::read_gltf_file(&broadleaf_far_path)
-        .map_err(|error| format!("{}: {error}; fetch island_tree_02", broadleaf_far_path.display()))?;
-    let broadleaf_far_mesh = gv_assets::gltf_mesh::import_gltf(&broadleaf_far_source)
-        .map_err(|error| format!("{}: {error}", broadleaf_far_path.display()))?;
-    let broadleaf_far_triangles_each = broadleaf_far_mesh.indices.len() / 3;
-    let far_broadleaf_forest = instanced_model_sections(
-        &renderer.gpu,
-        &broadleaf_far_mesh,
-        &far_broadleaf_instances,
-        FoliageWind { direction_xz: [0.4, 0.9], strength: 0.12, time_seconds: 1.2 },
-    )?;
+    let broadleaf_impostor_size = [256, 768];
+    let mut broadleaf_forest = Vec::with_capacity(IMPOSTOR_VIEWS);
+    for (view, source_yaw) in
+        (0..IMPOSTOR_VIEWS).map(|view| (view, view as f32 * std::f32::consts::TAU / IMPOSTOR_VIEWS as f32))
+    {
+        let (impostor_rgba, bounds) = bake_tree_impostor(
+            &broadleaf_near_mesh,
+            broadleaf_impostor_size[0],
+            broadleaf_impostor_size[1],
+            source_yaw,
+        )?;
+        let mut billboard_instances = Vec::new();
+        for instance in &far_broadleaf_instances {
+            let instance_yaw = glam::Quat::from_array(instance.rotation).to_euler(glam::EulerRot::YXZ).0;
+            let direction = camera_eye - Vec3::from_array(instance.position);
+            let billboard_yaw = direction.x.atan2(direction.z);
+            let relative_yaw = (billboard_yaw - instance_yaw).rem_euclid(std::f32::consts::TAU);
+            let selected =
+                ((relative_yaw / std::f32::consts::TAU * IMPOSTOR_VIEWS as f32).round() as usize) % IMPOSTOR_VIEWS;
+            if selected == view {
+                billboard_instances.push(MeshInstance {
+                    rotation: glam::Quat::from_rotation_y(billboard_yaw).to_array(),
+                    ..*instance
+                });
+            }
+        }
+        let vertices = [
+            InstanceVertex { position: [bounds[0], bounds[1], 0.], normal: [0., 0., 1.], color: [1.; 4], uv: [0., 1.] },
+            InstanceVertex { position: [bounds[2], bounds[1], 0.], normal: [0., 0., 1.], color: [1.; 4], uv: [1., 1.] },
+            InstanceVertex { position: [bounds[2], bounds[3], 0.], normal: [0., 0., 1.], color: [1.; 4], uv: [1., 0.] },
+            InstanceVertex { position: [bounds[0], bounds[3], 0.], normal: [0., 0., 1.], color: [1.; 4], uv: [0., 0.] },
+        ];
+        let mut billboard = InstancedMesh::new(
+            &renderer.gpu,
+            &vertices,
+            &[0, 1, 2, 0, 2, 3],
+            billboard_instances.len().max(1) as u32,
+            TextureFormat::Rgba16Float,
+            TextureFormat::Depth32Float,
+        )?;
+        billboard.upload(&renderer.gpu.queue, &billboard_instances)?;
+        billboard.set_texture(
+            &renderer.gpu,
+            broadleaf_impostor_size[0],
+            broadleaf_impostor_size[1],
+            &impostor_rgba,
+            0.08,
+        )?;
+        broadleaf_forest.push(billboard);
+    }
+    let broadleaf_far_triangles_each = 2;
     let mut rock_instances = Vec::new();
     let mut rock_random = 0xa317_45c9_u32;
     for _ in 0..320 {
@@ -1375,7 +1417,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     foliage.extend(near_pine_forest.iter());
     foliage.extend(near_fir_forest.iter());
     foliage.extend(near_broadleaf_forest.iter());
-    foliage.extend(far_broadleaf_forest.iter());
+    foliage.extend(broadleaf_forest.iter());
     for _ in 0..8 {
         let mut frame = renderer.frame(&view);
         frame.set_foliage(foliage.iter().copied())?;

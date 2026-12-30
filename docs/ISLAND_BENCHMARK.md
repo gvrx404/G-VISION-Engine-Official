@@ -68,7 +68,6 @@ python tools/assets/fetch_polyhaven.py --asset island_tree_02 --resolution 4k
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_1k.gltf assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_lod_ultra.gltf --mesh 0 --triangles-per-primitive 5000 --leaf-triangles-per-primitive 160000 --branch-triangles-per-primitive 8000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_1k.gltf assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_lod_impostor_source.gltf --mesh 0 --triangles-per-primitive 5000 --leaf-triangles-per-primitive 250000 --branch-triangles-per-primitive 8000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/island_tree_02/island_tree_02_1k.gltf assets/source/polyhaven/trees/island_tree_02/island_tree_02_lod_hero.gltf --mesh 0 --triangles-per-primitive 10000 --leaf-triangles-per-primitive 400000 --branch-triangles-per-primitive 40000 --keep-jpeg-color
-python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/island_tree_02/island_tree_02_lod0.gltf assets/source/polyhaven/trees/island_tree_02/island_tree_02_lod_far.gltf --mesh 0 --triangles-per-primitive 1500 --leaf-triangles-per-primitive 5000 --branch-triangles-per-primitive 1000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_1k.gltf assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_lod0.gltf --mesh 0 --triangles-per-primitive 833 --leaf-triangles-per-primitive 833 --branch-triangles-per-primitive 833
 cargo run --locked --release -p gv-render-wgpu --features voxel-surfaces --example island_benchmark
 ```
@@ -118,9 +117,11 @@ textures. Its wood albedo is warmed and darkened to keep bark readable under the
 benchmark lighting, beside 1,590 scattered broadleaf instances scaled 4.5–6.0.
 The 24
 nearest broadleaf instances use the 89,984-triangle near cook; the remaining
-1,566 use the 7,500-triangle distant cook. This raises broadleaf coverage by
-50% while reducing the distant-tree geometry budget from 21,000 to 7,500
-triangles per instance. The grass scatter excludes the beach
+1,566 use two-triangle billboards baked from that same real Poly Haven model
+at 256×768 in eight yaw views, with leaf alpha cutout preserved. Each billboard
+chooses a source view from its authored rotation relative to the fixed camera.
+This keeps the detailed geometry on the nearest trees while making distant
+canopies read as filled leaf masses. The grass scatter excludes the beach
 ring and includes 27,712
 instances of real `grass_medium_01` (833 triangles each),
 scaled to roughly 0.6–1.0 m from its 14 cm source mesh; its separate
