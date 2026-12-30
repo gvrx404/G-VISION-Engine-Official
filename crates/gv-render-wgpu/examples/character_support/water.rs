@@ -14,9 +14,17 @@ const WATER_HALF_EXTENT: f64 = 200.0;
 const CELLS: [u32; 2] = [512, 512];
 
 impl IslandWater {
+    #[allow(dead_code)] // Used by the separate character_view example.
     pub fn new() -> Option<Self> {
+        Self::at_level(-3.)
+    }
+
+    pub fn at_level(sea_level: f64) -> Option<Self> {
+        if !sea_level.is_finite() {
+            return None;
+        }
         let surface = WaterSurface::new(
-            -3.,
+            sea_level,
             vec![
                 Wave { direction: DVec2::new(1., 0.3), amplitude: 0.020, wavelength: 5.4, speed: 1.0, phase: 0. },
                 Wave { direction: DVec2::new(-0.4, 1.), amplitude: 0.007, wavelength: 3.6, speed: 1.4, phase: 1. },
@@ -30,7 +38,8 @@ impl IslandWater {
             .iter()
             .zip(&mesh.normals)
             .map(|(&position, &normal)| {
-                let depth = (-3. - crate::island::surface(position[0] as f64, position[2] as f64).height as f32)
+                let depth = (sea_level as f32
+                    - crate::island::surface(position[0] as f64, position[2] as f64).height as f32)
                     .clamp(0., 2.)
                     / 2.;
                 let color = glam::Vec3::new(0.10, 0.39, 0.34).lerp(glam::Vec3::new(0.018, 0.12, 0.17), depth);

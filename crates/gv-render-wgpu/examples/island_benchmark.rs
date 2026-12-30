@@ -1115,7 +1115,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|vertex| transform_imported_tree_vertex(vertex, tree_origin, tree_rotation, tree_scale))
         .collect();
     let ocean_source = {
-        let mut ocean = water::IslandWater::new().ok_or("island ocean mesh generation failed")?;
+        let mut ocean = water::IslandWater::at_level(0.0).ok_or("island ocean mesh generation failed")?;
         ocean.update(4.0).ok_or("island ocean update failed")?;
         ocean
     };

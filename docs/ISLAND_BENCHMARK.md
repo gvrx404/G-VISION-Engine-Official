@@ -49,7 +49,9 @@ to keep the headland, shoreline edge and tree in the same frame.
 It reuses the current island and analytic near-shore water surface through
 `ForwardRenderer`'s specialized water pass. The animated mesh spans 5 km with a
 512 × 512 grid; sampled terrain depths drive shoreline opacity and foam, with
-water absorption and reduced-strength reflections enabled. A deep flat ocean
+water absorption and reduced-strength reflections enabled. The benchmark uses
+sea level 0 to meet its raised outer terrain shelf; the character example keeps
+its separate -3 sea level. A deep flat ocean
 backdrop fills the horizon beyond the water mesh. Wave amplitudes account for
 the benchmark's 12.5× world scale to keep the distant swell subdued. The three
 analytic surface wavelengths are 5.4, 3.6 and 2.2 local units; screen-space and
