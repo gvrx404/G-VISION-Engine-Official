@@ -100,8 +100,9 @@ million-triangle source, beside the scattered broadleaf trees. The grass scatter
 23,494 instances of real `grass_medium_01` (833 triangles
 each), scaled to roughly 0.6–1.0 m from its 14 cm source mesh; its separate
 Poly Haven alpha map is merged into the decoded diffuse texture before upload.
-Fog density is tuned for the larger world because the original prototype
-setting fogged the ground into the sky. The 1 km heightfield now uses a
+Distance fog uses an exponential-squared density of 0.00000008 to add mid-range
+atmospheric perspective; stronger settings washed the terrain into the sky.
+The 1 km heightfield now uses a
 513×513 grid (263,169 vertices, 411,784 triangles), a flattened radial base,
 an offset multi-peak ridge, a full 40-unit shoreline blended to sea level,
 domain-warped multi-scale value noise, and slope
