@@ -137,7 +137,9 @@ ring and includes 27,712 instances of real `grass_medium_01`, scaled to roughly
 833-triangle cook. The next 5,000 use the 256-triangle cook as a mid-distance
 mesh LOD. The remaining 19,712 render as two-triangle billboards baked from
 that same spatially sampled cook in eight yaw views. This keeps the real clump
-silhouette while removing distant subpixel geometry. The separate
+silhouette while removing distant subpixel geometry. The mid-distance meshes
+fade from 160 to 320 m around the fixed benchmark camera to soften their
+transition into the billboard tier. The separate
 Poly Haven alpha map is merged into the decoded diffuse texture before baking
 and upload.
 Distance fog uses an exponential-squared density of 0.0000003 to soften distant

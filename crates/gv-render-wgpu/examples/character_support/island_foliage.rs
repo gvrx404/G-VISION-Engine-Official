@@ -47,6 +47,9 @@ pub(super) fn grass_lods(
     apply_external_alpha(&mut far_mesh, &alpha)?;
     let mid_triangles = far_mesh.indices.len() / 3;
     let mid = instanced_model_sections(gpu, &far_mesh, &mid_instances, wind)?;
+    for mesh in &mid {
+        mesh.set_distance_fade(&gpu.queue, Some(([camera.x, camera.z], 160.0, 320.0)))?;
+    }
     const VIEWS: usize = 8;
     let mut far_forest = Vec::with_capacity(VIEWS);
     for view in 0..VIEWS {
