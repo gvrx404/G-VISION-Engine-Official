@@ -523,8 +523,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let fir_alpha = texture(&fir_alpha_path, false)?;
     apply_external_alpha(&mut fir_mesh, &fir_alpha)?;
     let fir_triangles_each = fir_mesh.indices.len() / 3;
-    let camera_eye = Vec3::new(-500.0, 220.0, 260.0);
-    let camera_target = Vec3::new(300.0, 170.0, -200.0);
+    let camera_eye = Vec3::new(0.0, 220.0, 800.0);
+    let camera_target = Vec3::new(0.0, 170.0, 0.0);
     let view_forward = (camera_target - camera_eye).normalize_or_zero();
     let view_right = view_forward.cross(Vec3::Y).normalize_or_zero();
     let view_up = view_right.cross(view_forward).normalize_or_zero();
@@ -841,7 +841,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tree_triangles = tree_mesh.indices.len() / 3;
     let camera_forward_xz = Vec3::new(view_forward.x, 0.0, view_forward.z).normalize_or_zero();
     let foreground_tree_xz =
-        camera_eye + camera_forward_xz * 230.0 - Vec3::new(view_right.x, 0.0, view_right.z) * 120.0;
+        camera_eye + camera_forward_xz * 450.0 - Vec3::new(view_right.x, 0.0, view_right.z) * 120.0;
     let tree_origin = Vec3::new(
         foreground_tree_xz.x,
         landscape_height(foreground_tree_xz.x / WORLD_SCALE, foreground_tree_xz.z / WORLD_SCALE) * WORLD_SCALE,
