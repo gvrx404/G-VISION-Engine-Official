@@ -519,7 +519,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cliff_mr = texture(&cliff_root.join("rock_face_03_arm_4k.png"), false)?;
     let cliff_ao = texture(&cliff_root.join("rock_face_03_ao_4k.png"), false)?;
     let beach_root = asset_root.join("terrain/coast_sand_01");
-    let beach_color = texture(&beach_root.join("coast_sand_01_diff_2k.png"), true)?;
+    let mut beach_color = texture(&beach_root.join("coast_sand_01_diff_2k.png"), true)?;
+    for pixel in beach_color.rgba.chunks_exact_mut(4) {
+        pixel[0] = (f32::from(pixel[0]) * 1.08).min(255.0) as u8;
+        pixel[1] = (f32::from(pixel[1]) * 0.92).min(255.0) as u8;
+        pixel[2] = (f32::from(pixel[2]) * 0.72).min(255.0) as u8;
+    }
     let beach_normal = texture(&beach_root.join("coast_sand_01_nor_gl_2k.png"), false)?;
     let beach_mr = texture(&beach_root.join("coast_sand_01_arm_2k.png"), false)?;
     let beach_ao = texture(&beach_root.join("coast_sand_01_ao_2k.png"), false)?;
@@ -1336,7 +1341,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok_or("island shoreline depth sampling failed")?;
     let water_surface = renderer.water_surface(water_id).ok_or("island water surface registration failed")?;
     water_surface.set_shoreline_depths(&renderer.gpu.queue, &shoreline_depths, 2.5)?;
-    let foam: Vec<f32> = shoreline_depths.iter().map(|depth| (1.0 - depth / 2.5).clamp(0.0, 1.0)).collect();
+    let foam: Vec<f32> = shoreline_depths.iter().map(|depth| 0.4 * (1.0 - depth / 2.5).clamp(0.0, 1.0)).collect();
     water_surface.set_foam_mask(&renderer.gpu.queue, &foam)?;
     water_surface.set_reflections(
         &renderer.gpu.queue,

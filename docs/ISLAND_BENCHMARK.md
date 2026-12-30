@@ -128,9 +128,10 @@ for per-face material UVs (422,451 uploaded vertices total,
 an offset multi-peak ridge, a 10-unit coastal ramp from radius 24 to 34, and a
 4-unit Poly Haven sand ring beginning at radius 36. The ramp raises the outer
 shelf to about 0.6 units above the benchmark's zero sea level. Coast terrain
-detail fades across radii 28–36 to keep the exposed sand less broken up. Water
-shoreline opacity and foam fade over 2.5 world units to keep the visible foam
-edge close to the waterline.
+detail fades across radii 28–36 to keep the exposed sand less broken up. The
+coast-sand albedo is warmed slightly, and shoreline opacity and foam fade over
+2.5 world units with foam capped at 40% to keep the visible surf edge close to
+the waterline.
 Terrain also uses domain-warped multi-scale value noise and slope
 masks that route steep faces to Poly Haven rock and gentler ground to soil or
 grass. The grass vertex tint stays close to neutral so the Poly Haven albedo
