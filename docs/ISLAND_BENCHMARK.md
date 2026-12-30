@@ -110,8 +110,9 @@ masks that route steep faces to Poly Haven rock and
 gentler ground to soil or grass. PBR ground maps, ocean, and the Kloofendal
 48d HDR panorama are enabled. The outer terrain ring uses the separate Poly
 Haven coast-sand PBR
-maps. The rocky edge uses 205 instances of the real Poly Haven `boulder_01`, reduced
-from 66,122 to 6,000 triangles per rock. It remains an early
+maps. The outer shore band scatters 220 instances of the real Poly Haven
+`boulder_01`, reduced from 66,122 to 6,000 triangles per rock and scaled to
+6–12 m. It remains an early
 blockout: shoreline, tree shapes and sky
 composition remain far from the reference. No visual-equivalence or frame-time
 claim is made. The generated PNG and raw Poly Haven files stay under ignored

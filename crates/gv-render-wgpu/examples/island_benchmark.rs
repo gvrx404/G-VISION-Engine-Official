@@ -630,17 +630,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rock_random ^= rock_random << 13;
         rock_random ^= rock_random >> 17;
         rock_random ^= rock_random << 5;
-        let radius = 17.0 + ((rock_random & 0xffff) as f32 / 65535.0) * 11.0;
+        let radius = 25.0 + ((rock_random & 0xffff) as f32 / 65535.0) * 10.0;
         let x = angle.cos() * radius;
         let z = angle.sin() * radius;
         let surface = island::surface(f64::from(x), f64::from(z));
-        if surface.mask == 0.0 || surface.height < -5.8 {
+        if surface.mask == 0.0 || landscape_height(x, z) < -5.8 {
             continue;
         }
         rock_random ^= rock_random << 13;
         rock_random ^= rock_random >> 17;
         rock_random ^= rock_random << 5;
-        let scale = 4.0 + ((rock_random & 0xffff) as f32 / 65535.0) * 6.0;
+        let scale = 6.0 + ((rock_random & 0xffff) as f32 / 65535.0) * 6.0;
         rock_instances.push(MeshInstance {
             position: [x * WORLD_SCALE, landscape_height(x, z) * WORLD_SCALE, z * WORLD_SCALE],
             scale,
