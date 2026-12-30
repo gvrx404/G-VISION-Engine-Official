@@ -554,8 +554,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .collect();
     let gpu = GpuContext::headless()?;
     eprintln!("Adapter: {}", gpu.adapter_name());
-    let width = 1280;
-    let height = 720;
+    let width = 1680;
+    let height = 945;
     let sky_rotation = sky_width as usize * 3 / 8;
     for row in sky_pixels.chunks_exact_mut(sky_width as usize) {
         row.rotate_left(sky_rotation);
@@ -1434,7 +1434,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     renderer.gpu.device.poll(PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs(30)) })?;
 
-    let bytes_per_row = width * 4;
+    let tight_bytes_per_row = width * 4;
+    let row_alignment = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let bytes_per_row = tight_bytes_per_row.div_ceil(row_alignment) * row_alignment;
     let readback = renderer.gpu.device.create_buffer(&BufferDescriptor {
         label: Some("G-VISION island benchmark readback"),
         size: u64::from(bytes_per_row) * u64::from(height),
@@ -1461,7 +1463,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     renderer.gpu.device.poll(PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs(30)) })?;
     rx.recv_timeout(Duration::from_secs(30))??;
-    let pixels = readback.slice(..).get_mapped_range()?;
+    let padded_pixels = readback.slice(..).get_mapped_range()?;
+    let mut pixels = Vec::with_capacity((tight_bytes_per_row * height) as usize);
+    for row in padded_pixels.chunks_exact(bytes_per_row as usize) {
+        pixels.extend_from_slice(&row[..tight_bytes_per_row as usize]);
+    }
+    drop(padded_pixels);
     if let Some(parent) = output_path.parent().filter(|path| !path.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }

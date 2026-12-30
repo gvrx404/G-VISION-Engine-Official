@@ -73,7 +73,8 @@ python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/grass/grass_me
 cargo run --locked --release -p gv-render-wgpu --features voxel-surfaces --example island_benchmark
 ```
 
-The local capture runs on an NVIDIA GeForce RTX 3050 at 1280 × 720 and contains
+The local capture runs on an NVIDIA GeForce RTX 3050 at 1680 × 945, matching
+the supplied reference resolution, and contains
 6,561 reference terrain vertices and 12,800 reference terrain triangles. A
 separate voxel LOD probe uses the existing `gv-voxel` selector, stitched
 isosurface extraction and `VoxelBatch`; for this 80 m test shape it emits
