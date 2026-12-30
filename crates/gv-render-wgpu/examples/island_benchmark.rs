@@ -523,9 +523,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let beach_root = asset_root.join("terrain/coast_sand_01");
     let mut beach_color = texture(&beach_root.join("coast_sand_01_diff_2k.png"), true)?;
     for pixel in beach_color.rgba.chunks_exact_mut(4) {
-        pixel[0] = (f32::from(pixel[0]) * 1.20).min(255.0) as u8;
-        pixel[1] = (f32::from(pixel[1]) * 0.92).min(255.0) as u8;
-        pixel[2] = (f32::from(pixel[2]) * 0.62).min(255.0) as u8;
+        pixel[0] = (f32::from(pixel[0]) * 1.25).min(255.0) as u8;
+        pixel[1] = (f32::from(pixel[1]) * 1.10).min(255.0) as u8;
+        pixel[2] = (f32::from(pixel[2]) * 0.86).min(255.0) as u8;
     }
     let beach_normal = texture(&beach_root.join("coast_sand_01_nor_gl_2k.png"), false)?;
     let beach_mr = texture(&beach_root.join("coast_sand_01_arm_2k.png"), false)?;

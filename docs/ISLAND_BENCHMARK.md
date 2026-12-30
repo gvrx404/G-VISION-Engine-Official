@@ -140,7 +140,8 @@ an offset, broadened multi-peak ridge over a 0.12-weighted radial base, a
 shelf to about 0.6 units above the benchmark's zero sea level. Coast terrain
 detail fades across radii 28–36 to keep the exposed sand less broken up. The
 inland multi-scale noise has more amplitude to break up the smooth ridge. The
-coast-sand albedo is warmed slightly, and shoreline opacity and foam fade over
+coast-sand albedo is lightened and warmed with RGB multipliers of 1.25, 1.10
+and 0.86. Shoreline opacity and foam fade over
 2.5 world units with foam capped at 40% to keep the visible surf edge close to
 the waterline.
 Terrain also uses domain-warped multi-scale value noise and slope
