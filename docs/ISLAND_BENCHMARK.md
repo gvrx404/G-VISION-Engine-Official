@@ -134,9 +134,10 @@ frustum are omitted from the capture. This keeps more real leaf geometry in
 the midground while bounding the cost of the nearest trees. The grass scatter excludes the beach
 ring and includes 27,712 instances of real `grass_medium_01`, scaled to roughly
 0.6–1.0 m from its 14 cm source mesh. The nearest 3,000 instances keep the
-833-triangle cook. The other 24,712 render as two-triangle billboards baked
-from a 256-triangle spatially sampled cook in eight yaw views. This keeps the
-real clump silhouette while removing distant subpixel geometry. The separate
+833-triangle cook. The next 5,000 use the 256-triangle cook as a mid-distance
+mesh LOD. The remaining 19,712 render as two-triangle billboards baked from
+that same spatially sampled cook in eight yaw views. This keeps the real clump
+silhouette while removing distant subpixel geometry. The separate
 Poly Haven alpha map is merged into the decoded diffuse texture before baking
 and upload.
 Distance fog uses an exponential-squared density of 0.0000003 to soften distant

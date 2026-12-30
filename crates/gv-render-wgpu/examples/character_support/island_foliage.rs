@@ -13,7 +13,10 @@ pub(super) fn grass_lods(
     asset_root: &Path,
     instances: &[MeshInstance],
     camera: Vec3,
-) -> Result<(Vec<InstancedMesh>, Vec<InstancedMesh>, usize, usize, usize, usize), Box<dyn Error>> {
+) -> Result<
+    (Vec<InstancedMesh>, Vec<InstancedMesh>, Vec<InstancedMesh>, usize, usize, usize, usize, usize, usize),
+    Box<dyn Error>,
+> {
     let path = asset_root.join("grass/grass_medium_01/grass_medium_01_lod0.gltf");
     let source = gv_assets::gltf_file::read_gltf_file(&path)
         .map_err(|error| format!("{}: {error}; fetch grass_medium_01 and optimize it", path.display()))?;
@@ -30,7 +33,8 @@ pub(super) fn grass_lods(
             .distance_squared(camera)
             .total_cmp(&Vec3::from_array(right.position).distance_squared(camera))
     });
-    let far_instances = ordered.split_off(3000.min(ordered.len()));
+    let far_instances = ordered.split_off(8000.min(ordered.len()));
+    let mid_instances = ordered.split_off(3000.min(ordered.len()));
     let wind = FoliageWind { direction_xz: [0.6, 0.8], strength: 0.18, time_seconds: 1.2 };
     let near = instanced_model_sections(gpu, &near_mesh, &ordered, wind)?;
 
@@ -41,6 +45,8 @@ pub(super) fn grass_lods(
     let mut far_mesh =
         gv_assets::gltf_mesh::import_gltf(&far_source).map_err(|error| format!("{}: {error}", far_path.display()))?;
     apply_external_alpha(&mut far_mesh, &alpha)?;
+    let mid_triangles = far_mesh.indices.len() / 3;
+    let mid = instanced_model_sections(gpu, &far_mesh, &mid_instances, wind)?;
     const VIEWS: usize = 8;
     let mut far_forest = Vec::with_capacity(VIEWS);
     for view in 0..VIEWS {
@@ -76,5 +82,15 @@ pub(super) fn grass_lods(
         billboard.set_texture(gpu, 256, 384, &texture, 0.08)?;
         far_forest.push(billboard);
     }
-    Ok((near, far_forest, ordered.len(), far_instances.len(), near_triangles, 2))
+    Ok((
+        near,
+        mid,
+        far_forest,
+        ordered.len(),
+        mid_instances.len(),
+        far_instances.len(),
+        near_triangles,
+        mid_triangles,
+        2,
+    ))
 }

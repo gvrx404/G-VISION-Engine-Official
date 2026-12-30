@@ -1002,10 +1002,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let (
         near_grass_forest,
+        mid_grass_forest,
         far_grass_forest,
         near_grass_instances,
+        mid_grass_instances,
         far_grass_instances,
         near_grass_triangles_each,
+        mid_grass_triangles_each,
         far_grass_triangles_each,
     ) = island_foliage::grass_lods(&renderer.gpu, &asset_root, &grass_instances, camera_eye)?;
     let flower_path = asset_root.join("plants/celandine_01/celandine_01_2k.gltf");
@@ -1350,6 +1353,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     renderer.set_temporal_aa(Some(TemporalConfig::default()))?;
     let mut foliage: Vec<&InstancedMesh> = rocks.iter().chain(coastal_cliffs.iter()).collect();
     foliage.extend(near_grass_forest.iter());
+    foliage.extend(mid_grass_forest.iter());
     foliage.extend(far_grass_forest.iter());
     foliage.extend(flowers.iter());
     foliage.extend(ferns.iter());
@@ -1417,7 +1421,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     drop(pixels);
     readback.unmap();
     println!(
-        "{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"rock_slope_triangles\":{},\"cliff_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_fir_instances\":{},\"polyhaven_fir_triangles_each\":{fir_triangles_each},\"polyhaven_fir_near_instances\":{},\"polyhaven_fir_near_triangles_each\":{near_fir_triangles_each},\"polyhaven_fir_far_instances\":0,\"polyhaven_fir_far_triangles_each\":0,\"polyhaven_pine_instances\":{},\"polyhaven_pine_culled_instances\":{},\"polyhaven_pine_near_instances\":{},\"polyhaven_pine_near_triangles_each\":{near_pine_triangles_each},\"polyhaven_pine_mid_instances\":{},\"polyhaven_pine_mid_triangles_each\":{mid_pine_triangles_each},\"polyhaven_pine_far_instances\":{},\"polyhaven_pine_far_triangles_each\":{pine_triangles_each},\"polyhaven_pine_source_triangles\":{pine_source_triangles},\"polyhaven_rocks\":{},\"polyhaven_rock_triangles_each\":{rock_triangles_each},\"polyhaven_coastal_cliffs\":{},\"polyhaven_cliff_triangles_each\":{cliff_triangles_each},\"polyhaven_grass_01_instances\":{},\"polyhaven_grass_01_near_instances\":{},\"polyhaven_grass_01_near_triangles_each\":{near_grass_triangles_each},\"polyhaven_grass_01_far_instances\":{},\"polyhaven_grass_01_far_triangles_each\":{far_grass_triangles_each},\"polyhaven_celandine_instances\":{},\"polyhaven_celandine_triangles_each\":{flower_triangles_each},\"polyhaven_fern_02_instances\":{},\"polyhaven_fern_02_triangles_each\":{fern_triangles_each},\"polyhaven_shrub_02_instances\":{},\"polyhaven_shrub_02_triangles_each\":{shrub_triangles_each},\"polyhaven_grass_02_instances\":{},\"polyhaven_grass_02_triangles_each\":{grass02_triangles_each},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"polyhaven_broadleaf_instances\":{},\"polyhaven_broadleaf_culled_instances\":{},\"polyhaven_broadleaf_near_instances\":{},\"polyhaven_broadleaf_near_triangles_each\":{near_broadleaf_triangles_each},\"polyhaven_broadleaf_mid_instances\":{},\"polyhaven_broadleaf_mid_triangles_each\":{broadleaf_mid_triangles_each},\"polyhaven_broadleaf_far_instances\":{},\"polyhaven_broadleaf_far_triangles_each\":{broadleaf_far_triangles_each},\"fog_density\":{fog_density},\"asset\":\"Poly Haven fir_tree_01, pine_tree_01, grass_medium_01, grass_medium_02, celandine_01, fern_02, shrub_02, boulder_01, namaqualand_cliff_02, island_tree_02; grass_ground, forest_ground_04, rock_face_03, coast sand + Kloofendal 48d partly cloudy sky\",\"output\":\"{}\"}}",
+        "{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"rock_slope_triangles\":{},\"cliff_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_fir_instances\":{},\"polyhaven_fir_triangles_each\":{fir_triangles_each},\"polyhaven_fir_near_instances\":{},\"polyhaven_fir_near_triangles_each\":{near_fir_triangles_each},\"polyhaven_fir_far_instances\":0,\"polyhaven_fir_far_triangles_each\":0,\"polyhaven_pine_instances\":{},\"polyhaven_pine_culled_instances\":{},\"polyhaven_pine_near_instances\":{},\"polyhaven_pine_near_triangles_each\":{near_pine_triangles_each},\"polyhaven_pine_mid_instances\":{},\"polyhaven_pine_mid_triangles_each\":{mid_pine_triangles_each},\"polyhaven_pine_far_instances\":{},\"polyhaven_pine_far_triangles_each\":{pine_triangles_each},\"polyhaven_pine_source_triangles\":{pine_source_triangles},\"polyhaven_rocks\":{},\"polyhaven_rock_triangles_each\":{rock_triangles_each},\"polyhaven_coastal_cliffs\":{},\"polyhaven_cliff_triangles_each\":{cliff_triangles_each},\"polyhaven_grass_01_instances\":{},\"polyhaven_grass_01_near_instances\":{},\"polyhaven_grass_01_near_triangles_each\":{near_grass_triangles_each},\"polyhaven_grass_01_mid_instances\":{},\"polyhaven_grass_01_mid_triangles_each\":{mid_grass_triangles_each},\"polyhaven_grass_01_far_instances\":{},\"polyhaven_grass_01_far_triangles_each\":{far_grass_triangles_each},\"polyhaven_celandine_instances\":{},\"polyhaven_celandine_triangles_each\":{flower_triangles_each},\"polyhaven_fern_02_instances\":{},\"polyhaven_fern_02_triangles_each\":{fern_triangles_each},\"polyhaven_shrub_02_instances\":{},\"polyhaven_shrub_02_triangles_each\":{shrub_triangles_each},\"polyhaven_grass_02_instances\":{},\"polyhaven_grass_02_triangles_each\":{grass02_triangles_each},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"polyhaven_broadleaf_instances\":{},\"polyhaven_broadleaf_culled_instances\":{},\"polyhaven_broadleaf_near_instances\":{},\"polyhaven_broadleaf_near_triangles_each\":{near_broadleaf_triangles_each},\"polyhaven_broadleaf_mid_instances\":{},\"polyhaven_broadleaf_mid_triangles_each\":{broadleaf_mid_triangles_each},\"polyhaven_broadleaf_far_instances\":{},\"polyhaven_broadleaf_far_triangles_each\":{broadleaf_far_triangles_each},\"fog_density\":{fog_density},\"asset\":\"Poly Haven fir_tree_01, pine_tree_01, grass_medium_01, grass_medium_02, celandine_01, fern_02, shrub_02, boulder_01, namaqualand_cliff_02, island_tree_02; grass_ground, forest_ground_04, rock_face_03, coast sand + Kloofendal 48d partly cloudy sky\",\"output\":\"{}\"}}",
         renderer.gpu.adapter_name(),
         beach_end as usize / 3,
         (rock_end - terrain_end) as usize / 3,
@@ -1433,7 +1437,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         far_pine_instances.len(),
         rock_instances.len(),
         cliff_instances.len(),
-        grass_instances.len(), near_grass_instances, far_grass_instances,
+        grass_instances.len(), near_grass_instances, mid_grass_instances, far_grass_instances,
         flower_instances.len(),
         fern_instances.len(),
         shrub_instances.len(),
