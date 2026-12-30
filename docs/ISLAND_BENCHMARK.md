@@ -103,9 +103,9 @@ source JPEG diffuse maps to fit the importer's 32 MiB asset budget. The foliage
 cook selects complete twig components round-robin across a 4×4×4 spatial grid
 to keep canopy coverage distributed. A real `island_tree_02` model is placed in
 the camera's left foreground, using a 300,000-triangle cook from its 1.07
-million-triangle source, beside the scattered broadleaf trees. The grass scatter includes
-32,982 instances of real `grass_medium_01` (833 triangles
-each), scaled to roughly 0.6–1.0 m from its 14 cm source mesh; its separate
+million-triangle source, beside 793 scattered broadleaf instances. The grass
+scatter includes 32,982 instances of real `grass_medium_01` (833 triangles each),
+scaled to roughly 0.6–1.0 m from its 14 cm source mesh; its separate
 Poly Haven alpha map is merged into the decoded diffuse texture before upload.
 Distance fog uses an exponential-squared density of 0.00000008 to add mid-range
 atmospheric perspective; stronger settings washed the terrain into the sky.

@@ -803,7 +803,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|error| format!("{}: {error}", broadleaf_path.display()))?;
     let broadleaf_instances: Vec<MeshInstance> = instances
         .iter()
-        .step_by(12)
+        .step_by(8)
         .enumerate()
         .map(|(index, instance)| MeshInstance {
             position: instance.position,
