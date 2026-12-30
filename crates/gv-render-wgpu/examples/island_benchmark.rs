@@ -813,7 +813,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &near_fir_instances,
         FoliageWind { direction_xz: [0.8, 0.6], strength: 0.22, time_seconds: 1.2 },
     )?;
-    let mut broadleaf_instances: Vec<MeshInstance> = instances
+    let broadleaf_instances: Vec<MeshInstance> = instances
         .iter()
         .step_by(4)
         .enumerate()
@@ -823,14 +823,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             rotation: instance.rotation,
         })
         .collect();
-    broadleaf_instances.sort_by(|left, right| {
-        Vec3::from_array(left.position)
-            .distance_squared(camera_eye)
-            .total_cmp(&Vec3::from_array(right.position).distance_squared(camera_eye))
-    });
+    let mut visible_broadleaf_instances: Vec<(f32, MeshInstance)> = broadleaf_instances
+        .iter()
+        .copied()
+        .filter_map(|instance| {
+            let relative = Vec3::from_array(instance.position) - camera_eye;
+            let depth = relative.dot(view_forward);
+            let half_height = depth * tan_half_vertical;
+            let half_width = half_height * aspect;
+            (depth > 0.0 && relative.dot(view_right).abs() <= half_width && relative.dot(view_up).abs() <= half_height)
+                .then_some((depth, instance))
+        })
+        .collect();
+    visible_broadleaf_instances.sort_by(|(left, _), (right, _)| left.total_cmp(right));
+    visible_broadleaf_instances.truncate(64);
     let near_broadleaf_instances: Vec<MeshInstance> =
-        broadleaf_instances.drain(..64.min(broadleaf_instances.len())).collect();
-    let far_broadleaf_instances = broadleaf_instances;
+        visible_broadleaf_instances.into_iter().map(|(_, instance)| instance).collect();
+    let far_broadleaf_instances: Vec<MeshInstance> = broadleaf_instances
+        .into_iter()
+        .filter(|instance| !near_broadleaf_instances.iter().any(|near| near.position == instance.position))
+        .collect();
     let broadleaf_near_path = asset_root.join("trees/island_tree_02/island_tree_02_lod_near.gltf");
     let broadleaf_near_source = gv_assets::gltf_file::read_gltf_file(&broadleaf_near_path).map_err(|error| {
         format!(
