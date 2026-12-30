@@ -1,4 +1,5 @@
-use super::{apply_external_alpha, bake_tree_impostor, instanced_model_sections, texture};
+use super::island_impostor::bake_tree_impostor;
+use super::{apply_external_alpha, instanced_model_sections, texture};
 use glam::{Quat, Vec3};
 use gv_render_wgpu::{
     instanced_mesh::{FoliageWind, InstanceVertex, InstancedMesh, MeshInstance},
