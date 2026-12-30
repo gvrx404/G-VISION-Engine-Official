@@ -76,8 +76,10 @@ Keep the heightfield path for this prototype unless a measured camera route
 shows the voxel representation is a better fit. The renderer now scales the
 prototype to a 1 km terrain footprint. The forest mixes real Poly Haven
 `fir_tree_01` and `pine_tree_01` models through the existing instanced foliage
-path. The nearest 80 trees use the 177,968-triangle fir cook; distant firs use
-the 3,000-triangle spatially sampled cook. Farther out, the forest splits
+path. The seeded scatter tries 10,000 placements and filters them against the
+land mask and terrain slope. All fir instances use the 3,000-triangle spatially
+sampled cook at this camera distance; the 177,968-triangle fir cook remains
+available for close views. Farther out, the forest splits
 evenly between distant firs and Poly Haven's lower-detail pines, which use the
 2,300-triangle `pine_tree_01_lod1` mesh. Twig textures use
 alpha cutout with linear 16× anisotropic filtering. The 18–20 m source trees
@@ -89,8 +91,7 @@ PNG has no alpha channel. Transparent texels receive alpha cutout even when the
 source glTF leaves `alphaMode` implicit. Its source mesh has 4,176,819
 triangles; the checked local LOD recipe reduces it to about 178,000 triangles per
 tree, using denser spatially sampled leaf components while retaining the
-source JPEG diffuse maps to fit the importer's 32 MiB asset budget. The 80
-nearest visible trees use the same high-detail fir cook. The foliage
+source JPEG diffuse maps to fit the importer's 32 MiB asset budget. The foliage
 cook selects complete twig components round-robin across a 4×4×4 spatial grid
 to keep canopy coverage distributed. A real `island_tree_02` model is placed in
 the camera's left foreground, using a 280,000-triangle cook from its 1.07

@@ -486,7 +486,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let voxel_triangles = voxel.indices.len() / 3;
     let mut instances = Vec::new();
     let mut random = 0x71c3_95a7_u32;
-    for _ in 0..6500 {
+    for _ in 0..10000 {
         random ^= random << 13;
         random ^= random >> 17;
         random ^= random << 5;
@@ -584,7 +584,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &far_pine_instances,
         FoliageWind { direction_xz: [-0.6, 0.8], strength: 0.19, time_seconds: 1.2 },
     )?;
-    let near_fir_path = asset_root.join("trees/fir_tree_01/fir_tree_01_lod_ultra.gltf");
+    let near_fir_path = asset_root.join("trees/fir_tree_01/fir_tree_01_lod1_spatial.gltf");
     let near_fir_source = gv_assets::gltf_file::read_gltf_file(&near_fir_path).map_err(|error| {
         format!("{}: {error}; run the ultra fir-tree cook command in docs/ISLAND_BENCHMARK.md", near_fir_path.display())
     })?;
