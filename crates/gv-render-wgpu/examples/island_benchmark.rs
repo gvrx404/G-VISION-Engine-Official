@@ -987,16 +987,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let cliff_triangles_each = cliff_mesh.indices.len() / 3;
     let mut cliff_instances = Vec::new();
-    for theta in [-1.05_f32, -0.92, -0.79, -0.66, -0.53, -0.40, -0.27, -0.14] {
-        let x = 37.0 * theta.cos();
-        let z = 37.0 * theta.sin();
+    for (theta, radius, scale) in [
+        (-1.16_f32, 38.0, 5.2),
+        (-1.01, 37.3, 3.6),
+        (-0.86, 38.4, 4.8),
+        (-0.72, 37.1, 3.4),
+        (-0.55, 38.1, 5.4),
+        (-0.42, 37.4, 4.0),
+        (-0.27, 38.5, 3.8),
+        (-0.12, 37.6, 5.0),
+        (0.04, 38.2, 3.6),
+        (0.19, 37.2, 4.6),
+    ] {
+        let x = radius * theta.cos();
+        let z = radius * theta.sin();
         let surface = island::surface(f64::from(x), f64::from(z));
         if surface.mask == 0.0 || landscape_height(x, z) < -5.8 {
             continue;
         }
         cliff_instances.push(MeshInstance {
             position: [x * WORLD_SCALE, landscape_height(x, z) * WORLD_SCALE, z * WORLD_SCALE],
-            scale: 4.0,
+            scale,
             rotation: glam::Quat::from_rotation_y(theta + std::f32::consts::FRAC_PI_2).to_array(),
         });
     }
