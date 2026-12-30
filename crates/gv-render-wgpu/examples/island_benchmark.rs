@@ -220,6 +220,8 @@ fn terrain_value_noise(x: f32, z: f32) -> f32 {
 fn landscape_height(x: f32, z: f32) -> f32 {
     let radius = x.hypot(z);
     let edge_fade = ((40.0 - radius) / 12.0).clamp(0.0, 1.0);
+    let coast_t = ((radius - 28.0) / 12.0).clamp(0.0, 1.0);
+    let coast_sink = 3.12 * coast_t * coast_t * (3.0 - 2.0 * coast_t);
     let warp_x = x + terrain_value_noise(x * 0.09 + 11.0, z * 0.09 - 7.0) * 1.8;
     let warp_z = z + terrain_value_noise(x * 0.09 - 23.0, z * 0.09 + 17.0) * 1.8;
     let peak = |cx: f32, cz: f32, rx: f32, rz: f32, height: f32| {
@@ -235,7 +237,7 @@ fn landscape_height(x: f32, z: f32) -> f32 {
     let rolling_hills = 0.8 * terrain_value_noise(warp_x * 0.12, warp_z * 0.12)
         + 0.32 * terrain_value_noise(warp_x * 0.32 + 13.0, warp_z * 0.32 - 8.0)
         + 0.45 * (ridge_noise * ridge_noise - 0.24);
-    island::height(x, z) * 0.48
+    island::height(x, z) * 0.48 - coast_sink
         + edge_fade
             * 1.5
             * (mountain_range
@@ -330,7 +332,7 @@ fn terrain_mesh(scale: f32, cliff_displacement: &MaterialTexture) -> TerrainMesh
             let center_x = (x as f32 + 0.5 - (SIDE - 1) as f32 * 0.5) * (2.0 * EXTENT / (SIDE - 1) as f32);
             let center_z = (z as f32 + 0.5 - (SIDE - 1) as f32 * 0.5) * (2.0 * EXTENT / (SIDE - 1) as f32);
             let radius = center_x.hypot(center_z);
-            if radius > 36.0 {
+            if radius > 40.0 {
                 continue;
             }
             let slope =
@@ -503,7 +505,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         random ^= random >> 17;
         random ^= random << 5;
         let yaw = (random & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
-        let scale = 1.25 + ((random >> 16) & 0xffff) as f32 / 65535.0 * 0.5;
+        let scale = 2.0 + ((random >> 16) & 0xffff) as f32 / 65535.0 * 0.5;
         instances.push(MeshInstance {
             position: [x * WORLD_SCALE, landscape_height(x, z) * WORLD_SCALE, z * WORLD_SCALE],
             scale,

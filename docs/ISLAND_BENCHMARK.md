@@ -68,7 +68,7 @@ prototype to a 1 km terrain footprint. The forest mixes real Poly Haven
 path. The nearest 80 trees use the 177,968-triangle fir cook; distant firs use
 the 24,000-triangle spatially sampled cook. Farther out, one in seven trees
 uses Poly Haven's 2,300-triangle `pine_tree_01_lod1` mesh. Both twig textures
-use alpha cutout. The 18–20 m source trees use 1.25–1.75 scale, and scatter
+use alpha cutout. The 18–20 m source trees use 2.0–2.5 scale, and scatter
 filters sample the rendered heightfield and its local slope. The fir's separate
 `fir_tree_01_twig_alpha_1k.png` map is
 merged into the twig material before alpha cutout, because the source diffuse
@@ -88,8 +88,9 @@ each), scaled to roughly 0.6–1.0 m from its 14 cm source mesh; its separate
 Poly Haven alpha map is merged into the decoded diffuse texture before upload.
 Fog density is tuned for the larger world because the original prototype
 setting fogged the ground into the sky. The 1 km heightfield now uses a
-513×513 grid (263,169 vertices, 333,480 triangles), a flattened radial base,
-an offset multi-peak ridge, domain-warped multi-scale value noise, and slope
+513×513 grid (263,169 vertices, 411,784 triangles), a flattened radial base,
+an offset multi-peak ridge, a full 40-unit shoreline blended to sea level,
+domain-warped multi-scale value noise, and slope
 masks that route steep faces to Poly Haven rock and
 gentler ground to soil or grass. PBR ground maps, ocean, and the Kloofendal
 48d HDR panorama are enabled. The outer terrain ring uses the separate Poly
