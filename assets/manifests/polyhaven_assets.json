@@ -42,6 +42,7 @@
     {"id":"dead_tree_trunk_02","kind":"model","group":"rocks"},
     {"id":"dry_branches_medium_01","kind":"model","group":"rocks"},
     {"id":"kloofendal_48d_partly_cloudy_puresky","kind":"hdri","group":"sky"},
+    {"id":"kloppenheim_05_puresky","kind":"hdri","group":"sky"},
     {"id":"kloofendal_38d_partly_cloudy_puresky","kind":"hdri","group":"sky","optional":true},
     {"id":"kloofendal_28d_misty","kind":"hdri","group":"sky","optional":true},
     {"id":"kloofendal_overcast","kind":"hdri","group":"sky","optional":true}

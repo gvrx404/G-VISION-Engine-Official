@@ -46,7 +46,7 @@ the camera view.
 
 ```powershell
 python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k
-python tools/assets/fetch_polyhaven.py --asset kloofendal_48d_partly_cloudy_puresky --resolution 4k
+python tools/assets/fetch_polyhaven.py --asset kloppenheim_05_puresky --resolution 4k
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_1k.gltf assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_lod1.gltf --mesh 0 --triangles-per-primitive 2000 --leaf-triangles-per-primitive 18000 --branch-triangles-per-primitive 2000
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_1k.gltf assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_lod_near.gltf --mesh 0 --triangles-per-primitive 3000 --leaf-triangles-per-primitive 24000 --branch-triangles-per-primitive 3000
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/island_tree_02/island_tree_02_1k.gltf assets/source/polyhaven/trees/island_tree_02/island_tree_02_lod_dense.gltf --mesh 0 --triangles-per-primitive 10000 --leaf-triangles-per-primitive 250000 --branch-triangles-per-primitive 20000
