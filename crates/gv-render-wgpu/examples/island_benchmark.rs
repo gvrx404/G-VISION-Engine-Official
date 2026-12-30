@@ -554,7 +554,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("Adapter: {}", gpu.adapter_name());
     let width = 1280;
     let height = 720;
-    let sky_rotation = sky_width as usize / 4;
+    let sky_rotation = sky_width as usize * 3 / 8;
     for row in sky_pixels.chunks_exact_mut(sky_width as usize) {
         row.rotate_left(sky_rotation);
     }
