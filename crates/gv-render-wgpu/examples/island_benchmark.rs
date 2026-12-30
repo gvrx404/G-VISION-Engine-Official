@@ -680,11 +680,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut billboard_groups: [Vec<MeshInstance>; IMPOSTOR_VIEWS] = std::array::from_fn(|_| Vec::new());
     for instance in &far_pine_instances {
         let source_yaw = glam::Quat::from_array(instance.rotation).to_euler(glam::EulerRot::YXZ).0;
-        let view = ((source_yaw.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * IMPOSTOR_VIEWS as f32)
-            .round() as usize)
-            % IMPOSTOR_VIEWS;
         let direction = camera_eye - Vec3::from_array(instance.position);
         let billboard_yaw = direction.x.atan2(direction.z);
+        let relative_yaw = (billboard_yaw - source_yaw).rem_euclid(std::f32::consts::TAU);
+        let view = ((relative_yaw / std::f32::consts::TAU * IMPOSTOR_VIEWS as f32).round() as usize) % IMPOSTOR_VIEWS;
         billboard_groups[view]
             .push(MeshInstance { rotation: glam::Quat::from_rotation_y(billboard_yaw).to_array(), ..*instance });
     }

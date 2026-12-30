@@ -81,9 +81,10 @@ path. The seeded scatter tries 10,000 placements and filters them against the
 land mask and terrain slope. The 80 closest visible fir instances use the
 177,968-triangle Poly Haven cook. The far layer uses 3,127 two-triangle
 billboards baked from the 267,660-triangle `pine_tree_01` cook at 256×768 in
-eight yaw views. Each instance selects a view from its authored rotation and
-faces the fixed benchmark camera. This model-derived impostor removed the worst
-subpixel leaf speckling from the far canopy. Twig textures use
+eight yaw views. Each instance selects a view from its authored rotation
+relative to the fixed benchmark camera and faces that camera. This
+model-derived impostor removed the worst subpixel leaf speckling from the far
+canopy. Twig textures use
 alpha cutout with linear 16× anisotropic filtering. The 18–20 m source trees
 use 2.0–2.5 scale, and scatter
 filters sample the rendered heightfield and its local slope. The fir's separate
