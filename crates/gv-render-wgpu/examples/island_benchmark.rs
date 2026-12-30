@@ -70,7 +70,7 @@ fn transform_imported_tree_vertex(
         normal: (rotation * vertex.normal).normalize_or_zero().to_array(),
         material: [vertex.color.x, vertex.color.y, vertex.color.z, 1.0],
         uv: vertex.uv.to_array(),
-        alpha: [vertex.alpha[0], vertex.alpha[1].max(0.35)],
+        alpha: [vertex.alpha[0], vertex.alpha[1].max(0.08)],
         double_sided: u32::from(vertex.double_sided),
         emissive: vertex.emissive.to_array(),
         pbr: vertex.pbr,
