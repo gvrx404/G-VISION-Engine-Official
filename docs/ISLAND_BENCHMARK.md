@@ -47,7 +47,7 @@ the camera view.
 ```powershell
 python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k
 python tools/assets/fetch_polyhaven.py --asset kloofendal_48d_partly_cloudy_puresky --resolution 4k
-python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_1k.gltf assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_lod1.gltf --mesh 0 --triangles-per-primitive 1500 --leaf-triangles-per-primitive 9000 --branch-triangles-per-primitive 2000
+python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_1k.gltf assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_lod1.gltf --mesh 0 --triangles-per-primitive 2000 --leaf-triangles-per-primitive 18000 --branch-triangles-per-primitive 2000
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_1k.gltf assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_lod_near.gltf --mesh 0 --triangles-per-primitive 3000 --leaf-triangles-per-primitive 24000 --branch-triangles-per-primitive 3000
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/island_tree_02/island_tree_02_1k.gltf assets/source/polyhaven/trees/island_tree_02/island_tree_02_lod_dense.gltf --mesh 0 --triangles-per-primitive 10000 --leaf-triangles-per-primitive 250000 --branch-triangles-per-primitive 20000
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_1k.gltf assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_lod0.gltf --mesh 0 --triangles-per-primitive 833 --leaf-triangles-per-primitive 833 --branch-triangles-per-primitive 833
@@ -66,7 +66,7 @@ Keep the heightfield path for this prototype unless a measured camera route
 shows the voxel representation is a better fit. The renderer now scales the prototype to a 1 km terrain footprint and draws
 1,994 instances of the real Poly Haven `fir_tree_01` model through the existing
 instanced foliage path. Transparent texels receive alpha cutout even when the source glTF leaves `alphaMode` implicit. Its source mesh has 4,176,819 triangles; the checked local
-LOD recipe reduces it to 14,500 triangles per distant tree. The 80 nearest
+LOD recipe reduces it to 24,000 triangles per distant tree. The 80 nearest
 visible trees
 use a separate 33,000-triangle cook within the importer's 32 MiB geometry
 limit. One larger real
