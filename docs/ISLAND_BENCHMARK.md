@@ -115,10 +115,12 @@ Poly Haven alpha map is merged into the decoded diffuse texture before upload.
 Distance fog uses an exponential-squared density of 0.00000008 to add mid-range
 atmospheric perspective; stronger settings washed the terrain into the sky.
 The 1 km heightfield uses a
-513×513 grid (263,169 base vertices) plus 127,602 duplicated cliff vertices
-for per-face vertical rock-texture UVs (390,771 uploaded vertices total,
+513×513 grid (263,169 base vertices) plus 122,694 duplicated cliff vertices
+for per-face vertical rock-texture UVs (385,863 uploaded vertices total,
 411,784 triangles), a flattened radial base,
-an offset multi-peak ridge, a full 40-unit shoreline blended to sea level,
+an offset multi-peak ridge, a 10-unit coastal ramp from radius 24 to 34, and a
+10-unit Poly Haven sand ring beginning at radius 30. The ramp raises the outer
+shelf to about 0.6 units above the benchmark's zero sea level,
 domain-warped multi-scale value noise, and slope
 masks that route steep faces to Poly Haven rock and gentler ground to soil or
 grass. The grass vertex tint stays close to neutral so the Poly Haven albedo

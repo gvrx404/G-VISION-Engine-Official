@@ -336,8 +336,8 @@ fn landscape_height(x: f32, z: f32) -> f32 {
     let terrain_x = x * 0.72;
     let radius = terrain_x.hypot(z);
     let edge_fade = ((40.0 - radius) / 12.0).clamp(0.0, 1.0);
-    let coast_t = ((radius - 28.0) / 12.0).clamp(0.0, 1.0);
-    let coast_lift = 2.1 * coast_t * coast_t * (3.0 - 2.0 * coast_t);
+    let coast_t = ((radius - 24.0) / 10.0).clamp(0.0, 1.0);
+    let coast_lift = 2.4 * coast_t * coast_t * (3.0 - 2.0 * coast_t);
     let warp_x = x + terrain_value_noise(x * 0.09 + 11.0, z * 0.09 - 7.0) * 1.8;
     let warp_z = z + terrain_value_noise(x * 0.09 - 23.0, z * 0.09 + 17.0) * 1.8;
     let peak = |cx: f32, cz: f32, rx: f32, rz: f32, height: f32| {
