@@ -20,7 +20,7 @@ asset browser that relies on its live API.
 ```powershell
 python tools/assets/fetch_polyhaven.py --validate-only
 python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k
-python tools/assets/fetch_polyhaven.py --asset fir_sapling_medium --resolution 1k
+python tools/assets/fetch_polyhaven.py --asset fir_tree_01 --resolution 1k
 python tools/assets/fetch_polyhaven.py --asset grass_medium_01 --resolution 1k
 python tools/assets/fetch_polyhaven.py --asset boulder_01 --resolution 1k
 python tools/assets/fetch_polyhaven.py --asset island_tree_01 --resolution 1k
@@ -47,8 +47,8 @@ the camera view.
 ```powershell
 python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k
 python tools/assets/fetch_polyhaven.py --asset kloofendal_48d_partly_cloudy_puresky --resolution 4k
-python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_sapling_medium/fir_sapling_medium_1k.gltf assets/source/polyhaven/trees/fir_sapling_medium/fir_sapling_medium_lod1.gltf --mesh 0 --triangles-per-primitive 1000 --leaf-triangles-per-primitive 6000 --branch-triangles-per-primitive 1500
-python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_sapling_medium/fir_sapling_medium_1k.gltf assets/source/polyhaven/trees/fir_sapling_medium/fir_sapling_medium_lod_near.gltf --mesh 0 --triangles-per-primitive 1000 --leaf-triangles-per-primitive 24000 --branch-triangles-per-primitive 3000
+python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_1k.gltf assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_lod1.gltf --mesh 0 --triangles-per-primitive 1500 --leaf-triangles-per-primitive 9000 --branch-triangles-per-primitive 2000
+python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_1k.gltf assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_lod_near.gltf --mesh 0 --triangles-per-primitive 3000 --leaf-triangles-per-primitive 24000 --branch-triangles-per-primitive 3000
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/island_tree_02/island_tree_02_1k.gltf assets/source/polyhaven/trees/island_tree_02/island_tree_02_lod_dense.gltf --mesh 0 --triangles-per-primitive 10000 --leaf-triangles-per-primitive 250000 --branch-triangles-per-primitive 20000
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_1k.gltf assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_lod0.gltf --mesh 0 --triangles-per-primitive 833 --leaf-triangles-per-primitive 833 --branch-triangles-per-primitive 833
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/rocks/boulder_01/boulder_01_1k.gltf assets/source/polyhaven/rocks/boulder_01/boulder_01_lod0.gltf --mesh 0 --triangles-per-primitive 6000
@@ -64,11 +64,11 @@ diagnostic only: its coarse output is not used in the captured frame, and this
 count does not establish equal visual detail or a frame-time improvement.
 Keep the heightfield path for this prototype unless a measured camera route
 shows the voxel representation is a better fit. The renderer now scales the prototype to a 1 km terrain footprint and draws
-823 instances of the real Poly Haven `fir_sapling_medium` model through the existing
-instanced foliage path. Transparent texels receive alpha cutout even when the source glTF leaves `alphaMode` implicit. Its source mesh has 685,046 triangles; the checked local
-LOD recipe reduces it to 9,000 triangles per distant tree. The 80 nearest
+1,994 instances of the real Poly Haven `fir_tree_01` model through the existing
+instanced foliage path. Transparent texels receive alpha cutout even when the source glTF leaves `alphaMode` implicit. Its source mesh has 4,176,819 triangles; the checked local
+LOD recipe reduces it to 14,500 triangles per distant tree. The 80 nearest
 visible trees
-use a separate 28,810-triangle cook within the importer's 32 MiB geometry
+use a separate 33,000-triangle cook within the importer's 32 MiB geometry
 limit. One larger real
 `island_tree_02` broadleaf model is placed in the camera's left foreground,
 using a 280,000-triangle cook from the 1.07 million-triangle source, beside the
