@@ -1129,9 +1129,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &grass02_instances,
         FoliageWind { direction_xz: [0.4, 0.9], strength: 0.14, time_seconds: 1.2 },
     )?;
-    let hero_tree_path = asset_root.join("trees/island_tree_01/island_tree_01_lod_hero.gltf");
-    let hero_tree_source = gv_assets::gltf_file::read_gltf_file(&hero_tree_path)
-        .map_err(|error| format!("{}: {error}; fetch island_tree_01", hero_tree_path.display()))?;
+    let hero_tree_path = asset_root.join("trees/island_tree_01/island_tree_01_lod_dense.gltf");
+    let hero_tree_source = gv_assets::gltf_file::read_gltf_file(&hero_tree_path).map_err(|error| {
+        format!(
+            "{}: {error}; run the dense island-tree cook command in docs/ISLAND_BENCHMARK.md",
+            hero_tree_path.display()
+        )
+    })?;
     let mut tree_mesh = gv_assets::gltf_mesh::import_gltf(&hero_tree_source)
         .map_err(|error| format!("{}: {error}", hero_tree_path.display()))?;
     let tree_texture_root = asset_root.join("trees/island_tree_01/textures");
