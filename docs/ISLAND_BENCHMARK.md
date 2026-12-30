@@ -69,6 +69,7 @@ python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_1k.gltf assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_lod_impostor_source.gltf --mesh 0 --triangles-per-primitive 5000 --leaf-triangles-per-primitive 250000 --branch-triangles-per-primitive 8000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/island_tree_02/island_tree_02_1k.gltf assets/source/polyhaven/trees/island_tree_02/island_tree_02_lod_hero.gltf --mesh 0 --triangles-per-primitive 10000 --leaf-triangles-per-primitive 400000 --branch-triangles-per-primitive 40000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_1k.gltf assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_lod0.gltf --mesh 0 --triangles-per-primitive 833 --leaf-triangles-per-primitive 833 --branch-triangles-per-primitive 833
+python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_1k.gltf assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_lod_far.gltf --mesh 0 --triangles-per-primitive 96 --leaf-triangles-per-primitive 96 --branch-triangles-per-primitive 96
 cargo run --locked --release -p gv-render-wgpu --features voxel-surfaces --example island_benchmark
 ```
 
@@ -122,10 +123,11 @@ at 256×768 in eight yaw views, with leaf alpha cutout preserved. Each billboard
 chooses a source view from its authored rotation relative to the fixed camera.
 This keeps the detailed geometry on the nearest trees while making distant
 canopies read as filled leaf masses. The grass scatter excludes the beach
-ring and includes 27,712
-instances of real `grass_medium_01` (833 triangles each),
-scaled to roughly 0.6–1.0 m from its 14 cm source mesh; its separate
-Poly Haven alpha map is merged into the decoded diffuse texture before upload.
+ring and includes 27,712 instances of real `grass_medium_01`, scaled to roughly
+0.6–1.0 m from its 14 cm source mesh. The nearest 3,000 instances keep the
+833-triangle cook; the other 24,712 use a 96-triangle spatially sampled cook to
+reduce distant subpixel detail. Both use its separate Poly Haven alpha map
+merged into the decoded diffuse texture before upload.
 Distance fog uses an exponential-squared density of 0.00000008 to add mid-range
 atmospheric perspective; stronger settings washed the terrain into the sky.
 The 1 km heightfield uses a
