@@ -454,7 +454,7 @@ fn terrain_mesh(scale: f32, cliff_displacement: &MaterialTexture) -> TerrainMesh
             }
             let slope =
                 1.0 - [a, a + 1, b, b + 1].iter().map(|&index| vertices[index as usize].normal[1]).sum::<f32>() * 0.25;
-            let indices = if radius >= 36.0 {
+            let indices = if radius >= 34.0 {
                 &mut beach_indices
             } else if slope > 0.23 {
                 &mut cliff_indices
@@ -521,9 +521,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let beach_root = asset_root.join("terrain/coast_sand_01");
     let mut beach_color = texture(&beach_root.join("coast_sand_01_diff_2k.png"), true)?;
     for pixel in beach_color.rgba.chunks_exact_mut(4) {
-        pixel[0] = (f32::from(pixel[0]) * 1.08).min(255.0) as u8;
+        pixel[0] = (f32::from(pixel[0]) * 1.20).min(255.0) as u8;
         pixel[1] = (f32::from(pixel[1]) * 0.92).min(255.0) as u8;
-        pixel[2] = (f32::from(pixel[2]) * 0.72).min(255.0) as u8;
+        pixel[2] = (f32::from(pixel[2]) * 0.62).min(255.0) as u8;
     }
     let beach_normal = texture(&beach_root.join("coast_sand_01_nor_gl_2k.png"), false)?;
     let beach_mr = texture(&beach_root.join("coast_sand_01_arm_2k.png"), false)?;
