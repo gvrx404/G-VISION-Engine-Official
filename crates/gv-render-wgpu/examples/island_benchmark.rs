@@ -828,16 +828,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tree_alpha = texture(&tree_alpha_path, false)?;
     apply_external_alpha(&mut tree_mesh, &tree_alpha)?;
     let tree_triangles = tree_mesh.indices.len() / 3;
-    let foreground_tree_anchor =
-        near_fir_instances.first().map_or(Vec3::new(-250.0, 0.0, 0.0), |instance| Vec3::from_array(instance.position));
-    let foreground_tree_xz = foreground_tree_anchor - Vec3::new(view_right.x, 0.0, view_right.z) * 18.0;
+    let camera_forward_xz = Vec3::new(view_forward.x, 0.0, view_forward.z).normalize_or_zero();
+    let foreground_tree_xz =
+        camera_eye + camera_forward_xz * 230.0 - Vec3::new(view_right.x, 0.0, view_right.z) * 120.0;
     let tree_origin = Vec3::new(
         foreground_tree_xz.x,
         landscape_height(foreground_tree_xz.x / WORLD_SCALE, foreground_tree_xz.z / WORLD_SCALE) * WORLD_SCALE,
         foreground_tree_xz.z,
     );
     let tree_rotation = glam::Quat::from_rotation_y(-0.35);
-    let tree_scale = 45.0;
+    let tree_scale = 60.0;
     let imported_tree_vertices: Vec<MeshVertex> = tree_mesh
         .vertices
         .iter()
