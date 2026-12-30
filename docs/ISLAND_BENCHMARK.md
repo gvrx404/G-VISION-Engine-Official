@@ -110,9 +110,10 @@ tree, using denser spatially sampled leaf components while retaining the
 source JPEG diffuse maps to fit the importer's 32 MiB asset budget. The foliage
 cook selects complete twig components round-robin across a 4×4×4 spatial grid
 to keep canopy coverage distributed. A real `island_tree_02` model is placed in
-the camera's left foreground at 70× scene scale, using a 449,984-triangle cook
-from its 1.60-million-triangle source with 4k bark, leaf, branch and leaf-alpha textures,
-beside 795 scattered broadleaf instances. The 24
+the camera's left foreground at 100× scene scale, using a 449,984-triangle cook
+from its 1.60-million-triangle source with 4k bark, leaf, branch and leaf-alpha
+textures. Its wood albedo is warmed and darkened to keep bark readable under the
+benchmark lighting, beside 795 scattered broadleaf instances. The 24
 nearest broadleaf instances use the 89,984-triangle near cook; the remaining
 771 use the 21,000-triangle distant cook. The grass scatter excludes the beach
 ring and includes 27,712

@@ -1150,11 +1150,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tree_texture_root.join("island_tree_02_branches_diff_4k.png"),
     ];
     for (section_index, diffuse_path) in tree_diffuse_paths.iter().enumerate() {
+        let mut diffuse = texture(diffuse_path, true)?;
+        if section_index != 1 {
+            for pixel in diffuse.rgba.chunks_exact_mut(4) {
+                pixel[0] = (f32::from(pixel[0]) * 0.82).min(255.0) as u8;
+                pixel[1] = (f32::from(pixel[1]) * 0.66).min(255.0) as u8;
+                pixel[2] = (f32::from(pixel[2]) * 0.48).min(255.0) as u8;
+            }
+        }
         let section = tree_mesh
             .sections
             .get_mut(section_index)
             .ok_or("Poly Haven island_tree_02 hero tree is missing a material section")?;
-        section.base_color = Some(Arc::new(texture(diffuse_path, true)?));
+        section.base_color = Some(Arc::new(diffuse));
     }
     let tree_alpha_path = tree_texture_root.join("island_tree_02_leaves_alpha_4k.png");
     let tree_alpha = texture(&tree_alpha_path, false)?;
@@ -1169,7 +1177,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         foreground_tree_xz.z,
     );
     let tree_rotation = glam::Quat::from_rotation_y(-0.35);
-    let tree_scale = 70.0;
+    let tree_scale = 100.0;
     let imported_tree_vertices: Vec<MeshVertex> = tree_mesh
         .vertices
         .iter()
