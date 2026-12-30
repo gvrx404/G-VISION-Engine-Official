@@ -235,7 +235,7 @@ fn landscape_height(x: f32, z: f32) -> f32 {
     let rolling_hills = 0.8 * terrain_value_noise(warp_x * 0.12, warp_z * 0.12)
         + 0.32 * terrain_value_noise(warp_x * 0.32 + 13.0, warp_z * 0.32 - 8.0)
         + 0.45 * (ridge_noise * ridge_noise - 0.24);
-    island::height(x, z)
+    island::height(x, z) * 0.48
         + edge_fade
             * 1.5
             * (mountain_range
