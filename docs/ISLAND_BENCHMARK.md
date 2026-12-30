@@ -24,6 +24,7 @@ python tools/assets/fetch_polyhaven.py --asset fir_tree_01 --resolution 1k
 python tools/assets/fetch_polyhaven.py --asset grass_medium_01 --resolution 1k
 python tools/assets/fetch_polyhaven.py --asset boulder_01 --resolution 1k
 python tools/assets/fetch_polyhaven.py --asset island_tree_01 --resolution 1k
+python tools/assets/fetch_polyhaven.py --asset namaqualand_cliff_02 --resolution 1k
 ```
 
 The initial 4K grass-ground fetch downloaded six maps (AO, ARM, diffuse,
@@ -131,13 +132,13 @@ masks that route steep faces to Poly Haven rock and gentler ground to soil or
 grass. The grass vertex tint stays close to neutral so the Poly Haven albedo
 retains its green range. Cliff faces use per-triangle vertical UVs to keep the
 rock material from stretching across the ground plane. PBR ground maps, ocean,
-and the Kloofendal
-48d HDR panorama are enabled. The outer terrain ring uses the separate Poly
-Haven coast-sand PBR
-maps. The shore and lower hillside scatter 320 candidates plus up to six
-camera-side placements of the real Poly Haven `boulder_01` 1k mesh. The
-camera-frustum pass keeps the visible rocks at the full 66,122 triangles each
-and 9–16 m scale. It remains an early
+and the Kloofendal 48d HDR panorama are enabled. The outer terrain ring uses
+the separate Poly Haven coast-sand PBR maps. Four real Poly Haven
+`namaqualand_cliff_02` models (194,080 triangles each, 2.5× source scale) add
+rocky coastal silhouettes. The shore and lower hillside scatter 320 candidates
+plus up to six camera-side placements of the real Poly Haven `boulder_01` 1k
+mesh. The camera-frustum pass keeps the visible rocks at the full 66,122
+triangles each and 9–16 m scale. It remains an early
 blockout: shoreline, tree shapes and sky
 composition remain far from the reference. No visual-equivalence or frame-time
 claim is made. The generated PNG and raw Poly Haven files stay under ignored
