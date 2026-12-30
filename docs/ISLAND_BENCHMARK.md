@@ -163,10 +163,10 @@ and 0.86. Shoreline opacity and foam fade over
 2.5 world units with foam capped at 40% to keep the visible surf edge close to
 the waterline.
 Terrain also uses domain-warped multi-scale value noise and slope
-masks that route faces steeper than the 0.48 slope threshold to Poly Haven
+masks that route faces steeper than the 0.40 slope threshold to Poly Haven
 rock, mid slopes to forest ground, and gentle ground to grass. The green-biased
 grass vertex tint adds saturation to the Poly Haven albedo. The current capture
-contains 155,344 rock-slope triangles and 7,674 cliff triangles. Cliff faces
+contains 144,894 rock-slope triangles and 18,124 cliff triangles. Cliff faces
 use per-triangle vertical UVs at an 8 m
 repeat to keep the rock material from stretching or forming large visible
 texture diamonds. PBR ground maps, ocean, and the Kloofendal 48d HDR panorama
