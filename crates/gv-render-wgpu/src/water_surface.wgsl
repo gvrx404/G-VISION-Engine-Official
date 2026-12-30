@@ -199,6 +199,18 @@ fn water_color(in: Surface) -> vec4<f32> {
         let reflected = water_reflection(in.position, n, v);
         color = mix(color, reflected.rgb, clamp(reflected.a * reflection.x * fresnel, 0., 1.));
     }
+    if sky_inputs.cycle.w > 0. {
+        let ray = normalize(in.position - view.eye.xyz);
+        let horizon_uv = vec2f(fract(atan2(ray.x, ray.z) / 6.28318530718),
+            acos(clamp(ray.y, -1., 1.)) / 3.14159265359);
+        let horizon_a = reflected_sky(horizon_uv, i32(sky_inputs.cycle.x));
+        var horizon_sky = horizon_a;
+        if sky_inputs.cycle.x != sky_inputs.cycle.y {
+            horizon_sky = mix(horizon_a, reflected_sky(horizon_uv, i32(sky_inputs.cycle.y)), sky_inputs.cycle.z);
+        }
+        let aerial = smoothstep(450., 1400., length(delta)) * 0.7;
+        color = mix(color, horizon_sky, aerial);
+    }
     // Modulate the authored shoreline mask with moving, footprint-filtered foam.
     let foam_pattern = 0.5 + 0.25 * sin(dot(p, d1) * 5.1 - t * 1.4)
         + 0.25 * sin(dot(p, d2) * 8.3 + t * 1.1);

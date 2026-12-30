@@ -64,8 +64,10 @@ analytic surface wavelengths are 5.4, 3.6 and 2.2 local units. The shader adds
 three low-amplitude long swells around 35–57 m in world space, with slow
 directional modulation so distant water retains broad structure without relying
 on subpixel ripples. Screen-space and sky reflections use 0.30 strength to keep
-grazing water from washing out toward the sky color. The capture still shows
-stylized wave detail and foliage
+grazing water from washing out toward the sky color. The water samples the same
+sky panorama for distance haze over roughly 450–1,400 m, softening the color
+transition at the visible horizon while retaining the near-shore tint. The
+capture still shows stylized wave detail and foliage
 speckling, so both need further work.
 
 ```powershell
