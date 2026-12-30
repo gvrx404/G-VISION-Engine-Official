@@ -423,11 +423,9 @@ fn terrain_mesh(scale: f32, cliff_displacement: &MaterialTexture) -> TerrainMesh
             let grass = Vec3::new(0.92, 0.96, 0.84).lerp(Vec3::new(0.72, 0.86, 0.64), elevation * 0.35);
             let rock = Vec3::new(0.48, 0.46, 0.40);
             let snow = Vec3::splat(0.88);
-            let shore = ((x.hypot(z) / scale - 29.0) / 6.0).clamp(0.0, 1.0);
-            let color = grass
-                .lerp(rock, slope)
-                .lerp(snow, ((y - 72.0) / 26.0).clamp(0.0, 1.0))
-                .lerp(Vec3::new(0.72, 0.61, 0.43), shore);
+            let shore_t = ((x.hypot(z) / scale - 34.0) / 2.0).clamp(0.0, 1.0);
+            let shore = shore_t * shore_t * (3.0 - 2.0 * shore_t);
+            let color = grass.lerp(rock, slope).lerp(snow, ((y - 72.0) / 26.0).clamp(0.0, 1.0)).lerp(Vec3::ONE, shore);
             let uv = [x / 16.0, z / 16.0];
             vertices.push(MeshVertex {
                 position: [x, y, z],
@@ -456,7 +454,7 @@ fn terrain_mesh(scale: f32, cliff_displacement: &MaterialTexture) -> TerrainMesh
             }
             let slope =
                 1.0 - [a, a + 1, b, b + 1].iter().map(|&index| vertices[index as usize].normal[1]).sum::<f32>() * 0.25;
-            let indices = if radius >= 30.0 {
+            let indices = if radius >= 36.0 {
                 &mut beach_indices
             } else if slope > 0.23 {
                 &mut cliff_indices
@@ -1320,8 +1318,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .ok_or("island shoreline depth sampling failed")?;
     let water_surface = renderer.water_surface(water_id).ok_or("island water surface registration failed")?;
-    water_surface.set_shoreline_depths(&renderer.gpu.queue, &shoreline_depths, 14.0)?;
-    let foam: Vec<f32> = shoreline_depths.iter().map(|depth| (1.0 - depth / 10.0).clamp(0.0, 1.0)).collect();
+    water_surface.set_shoreline_depths(&renderer.gpu.queue, &shoreline_depths, 2.5)?;
+    let foam: Vec<f32> = shoreline_depths.iter().map(|depth| (1.0 - depth / 2.5).clamp(0.0, 1.0)).collect();
     water_surface.set_foam_mask(&renderer.gpu.queue, &foam)?;
     water_surface.set_reflections(
         &renderer.gpu.queue,
