@@ -638,12 +638,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let fir_alpha = texture(&fir_alpha_path, false)?;
     apply_external_alpha(&mut fir_mesh, &fir_alpha)?;
     let fir_triangles_each = fir_mesh.indices.len() / 3;
-    let camera_eye = Vec3::new(-220.0, 220.0, 800.0);
-    let camera_target = Vec3::new(0.0, 100.0, 0.0);
+    let camera_eye = Vec3::new(220.0, 220.0, 400.0);
+    let camera_target = Vec3::new(200.0, 120.0, -550.0);
     let view_forward = (camera_target - camera_eye).normalize_or_zero();
     let view_right = view_forward.cross(Vec3::Y).normalize_or_zero();
     let view_up = view_right.cross(view_forward).normalize_or_zero();
-    let tan_half_vertical = (0.85_f32 * 0.5).tan();
+    let tan_half_vertical = (1.05_f32 * 0.5).tan();
     let aspect = width as f32 / height as f32;
     let mut visible_fir_instances: Vec<(f32, MeshInstance)> = instances
         .iter()
@@ -761,7 +761,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let mut rock_instances = Vec::new();
     let mut rock_random = 0xa317_45c9_u32;
-    for _ in 0..220 {
+    for _ in 0..320 {
         rock_random ^= rock_random << 13;
         rock_random ^= rock_random >> 17;
         rock_random ^= rock_random << 5;
@@ -769,7 +769,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rock_random ^= rock_random << 13;
         rock_random ^= rock_random >> 17;
         rock_random ^= rock_random << 5;
-        let radius = 25.0 + ((rock_random & 0xffff) as f32 / 65535.0) * 10.0;
+        let radius = 18.0 + ((rock_random & 0xffff) as f32 / 65535.0) * 15.0;
         let x = angle.cos() * radius;
         let z = angle.sin() * radius;
         let surface = island::surface(f64::from(x), f64::from(z));
@@ -1172,7 +1172,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let target = camera_target;
     let camera = Camera {
         view: Mat4::look_at_rh(eye, target, Vec3::Y),
-        projection: Mat4::perspective_rh(0.85, width as f32 / height as f32, 1.0, 60_000.0),
+        projection: Mat4::perspective_rh(1.05, width as f32 / height as f32, 1.0, 60_000.0),
         position: eye,
     };
     renderer.set_temporal_aa(Some(TemporalConfig::default()))?;

@@ -75,7 +75,8 @@ diagnostic only: its coarse output is not used in the captured frame, and this
 count does not establish equal visual detail or a frame-time improvement.
 Keep the heightfield path for this prototype unless a measured camera route
 shows the voxel representation is a better fit. The renderer now scales the
-prototype to a 1 km terrain footprint. The forest mixes real Poly Haven
+prototype to a 1 km terrain footprint. The capture uses a fixed near-shore
+view with a 1.05-radian vertical field of view. The forest mixes real Poly Haven
 `fir_tree_01` and `pine_tree_01` models through the existing instanced foliage
 path. The seeded scatter tries 10,000 placements and filters them against the
 land mask and terrain slope. The 80 closest visible fir instances use the
@@ -113,7 +114,7 @@ masks that route steep faces to Poly Haven rock and
 gentler ground to soil or grass. PBR ground maps, ocean, and the Kloofendal
 48d HDR panorama are enabled. The outer terrain ring uses the separate Poly
 Haven coast-sand PBR
-maps. The outer shore band scatters 220 instances of the real Poly Haven
+maps. The shore and lower hillside scatter 320 instances of the real Poly Haven
 `boulder_01`, reduced from 66,122 to 6,000 triangles per rock and scaled to
 6–12 m. It remains an early
 blockout: shoreline, tree shapes and sky
