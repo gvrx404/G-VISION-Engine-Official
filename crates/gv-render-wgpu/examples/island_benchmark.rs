@@ -798,7 +798,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     vertices.extend(ocean_source.vertices.iter().map(|vertex| {
         let mut vertex = *vertex;
         vertex.position.iter_mut().for_each(|position| *position *= WORLD_SCALE);
-        vertex.position[1] = -6.0 * WORLD_SCALE;
+        vertex.position[1] = -6.0 * WORLD_SCALE + (vertex.position[1] + 3.0 * WORLD_SCALE);
         vertex.material = [0.015, 0.07, 0.18, 0.0];
         vertex.emissive = [0.0, 0.008, 0.035];
         vertex.pbr = [0.02, 0.28];
