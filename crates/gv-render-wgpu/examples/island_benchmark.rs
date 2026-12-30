@@ -339,9 +339,9 @@ fn terrain_mesh(scale: f32, cliff_displacement: &MaterialTexture) -> TerrainMesh
                 1.0 - [a, a + 1, b, b + 1].iter().map(|&index| vertices[index as usize].normal[1]).sum::<f32>() * 0.25;
             let indices = if radius >= 30.0 {
                 &mut beach_indices
-            } else if slope > 0.32 {
+            } else if slope > 0.23 {
                 &mut cliff_indices
-            } else if slope > 0.10 {
+            } else if slope > 0.07 {
                 &mut rock_indices
             } else {
                 &mut inland_indices
