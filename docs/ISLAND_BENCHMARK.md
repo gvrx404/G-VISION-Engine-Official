@@ -39,7 +39,8 @@ checked into Git.
 images into the existing `MaterialTexture` shape. The headless
 `island_benchmark` example uploads the 4K diffuse, OpenGL normal, ARM and AO
 maps through `ForwardRenderer::upload_mesh_draws`, loads the 4K Kloofendal HDRI
-into the existing sky panorama path, enables the renderer's temporal AA, and
+into the existing sky panorama path with a 2.2× saturation grade, enables the
+renderer's temporal AA, and
 accumulates eight static jitter samples before writing an actual WGPU-rendered
 image. This resolves subpixel foliage coverage in the fixed benchmark capture.
 The fixed camera looks diagonally down across the elongated ridge toward the

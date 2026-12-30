@@ -540,7 +540,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 pixel.0[2].clamp(0.0, 65_504.0),
             );
             let luminance = color.dot(Vec3::new(0.2126, 0.7152, 0.0722));
-            let saturated = Vec3::splat(luminance) + (color - Vec3::splat(luminance)) * 1.35;
+            let saturated = Vec3::splat(luminance) + (color - Vec3::splat(luminance)) * 2.2;
             [saturated.x.clamp(0.0, 65_504.0), saturated.y.clamp(0.0, 65_504.0), saturated.z.clamp(0.0, 65_504.0), 1.0]
         })
         .collect();
