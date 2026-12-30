@@ -779,14 +779,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rock_random ^= rock_random << 13;
         rock_random ^= rock_random >> 17;
         rock_random ^= rock_random << 5;
-        let scale = 6.0 + ((rock_random & 0xffff) as f32 / 65535.0) * 6.0;
+        let scale = 9.0 + ((rock_random & 0xffff) as f32 / 65535.0) * 7.0;
         rock_instances.push(MeshInstance {
             position: [x * WORLD_SCALE, landscape_height(x, z) * WORLD_SCALE, z * WORLD_SCALE],
             scale,
             rotation: glam::Quat::from_rotation_y(angle * 1.7).to_array(),
         });
     }
-    let rock_path = asset_root.join("rocks/boulder_01/boulder_01_lod0.gltf");
+    let camera_forward_xz = Vec3::new(view_forward.x, 0.0, view_forward.z).normalize_or_zero();
+    let camera_right_xz = Vec3::new(view_right.x, 0.0, view_right.z).normalize_or_zero();
+    for (index, (distance, lateral)) in
+        [(110.0, -70.0), (145.0, 65.0), (185.0, -105.0), (230.0, 90.0), (275.0, -145.0), (315.0, 120.0)]
+            .into_iter()
+            .enumerate()
+    {
+        let point = camera_eye + camera_forward_xz * distance + camera_right_xz * lateral;
+        let x = point.x / WORLD_SCALE;
+        let z = point.z / WORLD_SCALE;
+        let surface = island::surface(f64::from(x), f64::from(z));
+        let height = landscape_height(x, z);
+        if surface.mask == 0.0 || x.hypot(z) > 34.0 || height < -5.8 {
+            continue;
+        }
+        rock_instances.push(MeshInstance {
+            position: [point.x, height * WORLD_SCALE, point.z],
+            scale: 11.0 + index as f32,
+            rotation: glam::Quat::from_rotation_y(index as f32 * 1.71).to_array(),
+        });
+    }
+    let mut visible_rock_instances: Vec<(f32, MeshInstance)> = rock_instances
+        .into_iter()
+        .filter_map(|instance| {
+            let relative = Vec3::from_array(instance.position) - camera_eye;
+            let depth = relative.dot(view_forward);
+            let horizontal = relative.dot(view_right);
+            let vertical = relative.dot(view_up);
+            let half_height = depth * tan_half_vertical + instance.scale;
+            let half_width = half_height * aspect;
+            (depth > 0.0 && horizontal.abs() <= half_width && vertical.abs() <= half_height)
+                .then_some((relative.length_squared(), instance))
+        })
+        .collect();
+    visible_rock_instances.sort_by(|(left_distance, _), (right_distance, _)| left_distance.total_cmp(right_distance));
+    visible_rock_instances.truncate(200);
+    let rock_instances: Vec<MeshInstance> = visible_rock_instances.into_iter().map(|(_, instance)| instance).collect();
+    let rock_path = asset_root.join("rocks/boulder_01/boulder_01_1k.gltf");
     let rock_source = gv_assets::gltf_file::read_gltf_file(&rock_path)
         .map_err(|error| format!("{}: {error}; fetch boulder_01 and optimize it", rock_path.display()))?;
     let rock_mesh =

@@ -62,7 +62,6 @@ python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_1k.gltf assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_lod_impostor_source.gltf --mesh 0 --triangles-per-primitive 5000 --leaf-triangles-per-primitive 250000 --branch-triangles-per-primitive 8000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/island_tree_02/island_tree_02_1k.gltf assets/source/polyhaven/trees/island_tree_02/island_tree_02_lod_dense.gltf --mesh 0 --triangles-per-primitive 10000 --leaf-triangles-per-primitive 250000 --branch-triangles-per-primitive 20000
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_1k.gltf assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_lod0.gltf --mesh 0 --triangles-per-primitive 833 --leaf-triangles-per-primitive 833 --branch-triangles-per-primitive 833
-python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/rocks/boulder_01/boulder_01_1k.gltf assets/source/polyhaven/rocks/boulder_01/boulder_01_lod0.gltf --mesh 0 --triangles-per-primitive 6000
 cargo run --locked --release -p gv-render-wgpu --features voxel-surfaces --example island_benchmark
 ```
 
@@ -114,9 +113,10 @@ masks that route steep faces to Poly Haven rock and
 gentler ground to soil or grass. PBR ground maps, ocean, and the Kloofendal
 48d HDR panorama are enabled. The outer terrain ring uses the separate Poly
 Haven coast-sand PBR
-maps. The shore and lower hillside scatter 320 instances of the real Poly Haven
-`boulder_01`, reduced from 66,122 to 6,000 triangles per rock and scaled to
-6–12 m. It remains an early
+maps. The shore and lower hillside scatter 320 candidates plus up to six
+camera-side placements of the real Poly Haven `boulder_01` 1k mesh. The
+camera-frustum pass keeps the visible rocks at the full 66,122 triangles each
+and 9–16 m scale. It remains an early
 blockout: shoreline, tree shapes and sky
 composition remain far from the reference. No visual-equivalence or frame-time
 claim is made. The generated PNG and raw Poly Haven files stay under ignored
