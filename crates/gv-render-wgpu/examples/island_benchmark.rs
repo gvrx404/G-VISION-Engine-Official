@@ -554,7 +554,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .filter(|instance| !near_fir_instances.iter().any(|near| near.position == instance.position))
         .collect();
     let (far_pine_indexed, far_fir_indexed): (Vec<_>, Vec<_>) =
-        far_instances.into_iter().enumerate().partition(|(index, _)| index % 7 == 0);
+        far_instances.into_iter().enumerate().partition(|(index, _)| index % 2 == 0);
     let far_pine_instances: Vec<MeshInstance> = far_pine_indexed.into_iter().map(|(_, instance)| instance).collect();
     let far_fir_instances: Vec<MeshInstance> = far_fir_indexed.into_iter().map(|(_, instance)| instance).collect();
     let far_fir_path = asset_root.join("trees/fir_tree_01/fir_tree_01_lod1_spatial.gltf");
