@@ -128,7 +128,7 @@ fn instanced_model_sections(
             vertices
                 .iter()
                 .map(|vertex| InstanceVertex {
-                    color: [vertex.color[0] * 2.0, vertex.color[1] * 2.4, vertex.color[2] * 1.5, vertex.color[3]],
+                    color: [vertex.color[0] * 1.3, vertex.color[1] * 1.45, vertex.color[2] * 1.05, vertex.color[3]],
                     ..*vertex
                 })
                 .collect::<Vec<_>>()
