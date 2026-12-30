@@ -118,8 +118,9 @@ for per-face vertical rock-texture UVs (390,771 uploaded vertices total,
 an offset multi-peak ridge, a full 40-unit shoreline blended to sea level,
 domain-warped multi-scale value noise, and slope
 masks that route steep faces to Poly Haven rock and gentler ground to soil or
-grass. Cliff faces use per-triangle vertical UVs to keep the rock material
-from stretching across the ground plane. The outer shelf rises to the waterline
+grass. The grass vertex tint stays close to neutral so the Poly Haven albedo
+retains its green range. Cliff faces use per-triangle vertical UVs to keep the
+rock material from stretching across the ground plane. The outer shelf rises to the waterline
 to expose the shore band. PBR ground maps, ocean, and the Kloofendal
 48d HDR panorama are enabled. The outer terrain ring uses the separate Poly
 Haven coast-sand PBR

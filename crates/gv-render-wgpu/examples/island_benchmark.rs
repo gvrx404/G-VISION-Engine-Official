@@ -418,7 +418,7 @@ fn terrain_mesh(scale: f32, cliff_displacement: &MaterialTexture) -> TerrainMesh
             .normalize();
             let slope = ((1.0 - normal.y) * 2.2).clamp(0.0, 1.0);
             let elevation = ((y + 70.0) / 100.0).clamp(0.0, 1.0);
-            let grass = Vec3::new(0.58, 0.72, 0.34).lerp(Vec3::new(0.36, 0.52, 0.28), elevation * 0.35);
+            let grass = Vec3::new(0.92, 0.96, 0.84).lerp(Vec3::new(0.72, 0.86, 0.64), elevation * 0.35);
             let rock = Vec3::new(0.48, 0.46, 0.40);
             let snow = Vec3::splat(0.88);
             let shore = ((x.hypot(z) / scale - 29.0) / 6.0).clamp(0.0, 1.0);
