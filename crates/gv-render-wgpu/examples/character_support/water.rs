@@ -10,17 +10,17 @@ pub struct IslandWater {
     pub indices: Vec<u32>,
 }
 
-const WATER_HALF_EXTENT: f64 = 100.0;
-const CELLS: [u32; 2] = [256, 256];
+const WATER_HALF_EXTENT: f64 = 200.0;
+const CELLS: [u32; 2] = [512, 512];
 
 impl IslandWater {
     pub fn new() -> Option<Self> {
         let surface = WaterSurface::new(
             -3.,
             vec![
-                Wave { direction: DVec2::new(1., 0.3), amplitude: 0.20, wavelength: 7., speed: 1.5, phase: 0. },
-                Wave { direction: DVec2::new(-0.4, 1.), amplitude: 0.08, wavelength: 3.5, speed: 1.9, phase: 1. },
-                Wave { direction: DVec2::new(0.7, 1.), amplitude: 0.035, wavelength: 1.8, speed: 2.3, phase: 0.7 },
+                Wave { direction: DVec2::new(1., 0.3), amplitude: 0.10, wavelength: 8.5, speed: 1.0, phase: 0. },
+                Wave { direction: DVec2::new(-0.4, 1.), amplitude: 0.035, wavelength: 4.2, speed: 1.4, phase: 1. },
+                Wave { direction: DVec2::new(0.7, 1.), amplitude: 0.012, wavelength: 2.4, speed: 1.8, phase: 0.7 },
             ],
         )?;
         let mesh =

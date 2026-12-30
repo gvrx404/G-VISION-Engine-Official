@@ -45,9 +45,13 @@ image. This resolves subpixel foliage coverage in the fixed benchmark capture.
 The fixed camera faces across the elongated ridge, with the real broadleaf
 anchored on the near island slope to keep the coastal headland and foreground
 tree in the same frame.
-It reuses the current island and analytic near-shore water mesh, with a large
-flat ocean backdrop underneath so the square water-grid boundary stays outside
-the camera view.
+It reuses the current island and analytic near-shore water surface through
+`ForwardRenderer`'s specialized water pass. The animated mesh spans 5 km with a
+512 × 512 grid; sampled terrain depths drive shoreline opacity and foam, with
+water absorption and reduced-strength reflections enabled. A deep flat ocean
+backdrop fills the horizon beyond the water mesh. The current capture still
+shows a visibly stylized, banded wave pattern and needs further water shading
+and foliage aliasing work.
 
 ```powershell
 python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k

@@ -13,6 +13,7 @@ use gv_render::{Camera, RenderBackend, RenderGraph};
 use gv_render_wgpu::{
     instanced_mesh::{FoliageWind, InstanceVertex, InstancedMesh, MeshInstance},
     voxel_surface::{VoxelBatch, VoxelMaterial},
+    water_surface::WaterReflectionConfig,
     ForwardRenderer, GpuContext, GpuError, MeshDraw, MeshTexture, MeshVertex, TemporalConfig,
 };
 use gv_voxel::surface::{mesh_stitched_indexed, select_lod, stitch_plan, LodChunk};
@@ -859,18 +860,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ocean.update(4.0).ok_or("island ocean update failed")?;
         ocean
     };
+    let water_mesh = gv_terrain::water::WaterMesh {
+        positions: ocean_source
+            .vertices
+            .iter()
+            .map(|vertex| vertex.position.map(|position| position * WORLD_SCALE))
+            .collect(),
+        normals: ocean_source.vertices.iter().map(|vertex| vertex.normal).collect(),
+        indices: ocean_source.indices.clone(),
+    };
     let terrain_vertex_count = terrain_vertices.len();
-    let water_offset = terrain_vertex_count;
     let mut vertices = terrain_vertices;
-    vertices.extend(ocean_source.vertices.iter().map(|vertex| {
-        let mut vertex = *vertex;
-        vertex.position.iter_mut().for_each(|position| *position *= WORLD_SCALE);
-        vertex.position[1] = -6.0 * WORLD_SCALE + (vertex.position[1] + 3.0 * WORLD_SCALE);
-        vertex.material = [0.015, 0.07, 0.18, 0.0];
-        vertex.emissive = [0.0, 0.008, 0.035];
-        vertex.pbr = [0.02, 0.28];
-        vertex
-    }));
     let ocean_backdrop_offset = vertices.len() as u32;
     let ocean_extent = 100_000.0;
     let ocean_depth = -6.0 * WORLD_SCALE - 0.5;
@@ -911,7 +911,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ocean_backdrop_offset + 3,
         ocean_backdrop_offset + 2,
     ]);
-    indices.extend(ocean_source.indices.iter().map(|&index| index + water_offset as u32));
     let ocean_end = indices.len() as u32;
     let tree_index_offset = ocean_end;
     indices.extend(tree_mesh.indices.iter().map(|index| index + tree_vertex_offset));
@@ -1010,6 +1009,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     renderer.upload_mesh_draws(&vertices, &indices, draws)?;
+    let water_id = renderer.add_water(&water_mesh, [0.025, 0.14, 0.22, 0.98], 3.0)?;
+    renderer.set_water_absorption(water_id, Some([0.018, 0.008, 0.003]))?;
+    let shoreline_depths = water_mesh
+        .shoreline_depths(DVec3::ZERO, |x, z| {
+            let x = x as f32 / WORLD_SCALE;
+            let z = z as f32 / WORLD_SCALE;
+            let ground = if x.abs() <= 40.0 && z.abs() <= 40.0 { landscape_height(x, z) * WORLD_SCALE } else { -75.0 };
+            Some(f64::from(ground))
+        })
+        .ok_or("island shoreline depth sampling failed")?;
+    let water_surface = renderer.water_surface(water_id).ok_or("island water surface registration failed")?;
+    water_surface.set_shoreline_depths(&renderer.gpu.queue, &shoreline_depths, 14.0)?;
+    let foam: Vec<f32> = shoreline_depths.iter().map(|depth| (1.0 - depth / 10.0).clamp(0.0, 1.0)).collect();
+    water_surface.set_foam_mask(&renderer.gpu.queue, &foam)?;
+    water_surface.set_reflections(
+        &renderer.gpu.queue,
+        Some(WaterReflectionConfig { strength: 0.45, ..WaterReflectionConfig::default() }),
+    )?;
+    renderer.set_environment_time(4.0)?;
 
     let eye = camera_eye;
     let target = camera_target;
