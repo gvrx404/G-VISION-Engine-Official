@@ -165,8 +165,8 @@ detail fades across radii 28–36 to keep the exposed sand less broken up. The
 inland multi-scale noise has more amplitude to break up the smooth ridge. The
 coast-sand albedo is lightened and warmed with RGB multipliers of 1.25, 1.10
 and 0.86. Shoreline opacity and foam fade over
-2.5 world units with foam capped at 40% to keep the visible surf edge close to
-the waterline.
+10 world units with foam capped at 45%; this spans the roughly 9.8 m water-grid
+spacing and produces a continuous visible surf band at the coast.
 Terrain also uses domain-warped multi-scale value noise and slope
 masks that route faces steeper than the 0.40 slope threshold to Poly Haven
 rock, mid slopes to forest ground, and gentle ground to grass. The green-biased

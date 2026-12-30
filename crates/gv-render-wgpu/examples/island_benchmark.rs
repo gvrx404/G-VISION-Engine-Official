@@ -1334,8 +1334,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .ok_or("island shoreline depth sampling failed")?;
     let water_surface = renderer.water_surface(water_id).ok_or("island water surface registration failed")?;
-    water_surface.set_shoreline_depths(&renderer.gpu.queue, &shoreline_depths, 2.5)?;
-    let foam: Vec<f32> = shoreline_depths.iter().map(|depth| 0.4 * (1.0 - depth / 2.5).clamp(0.0, 1.0)).collect();
+    water_surface.set_shoreline_depths(&renderer.gpu.queue, &shoreline_depths, 10.0)?;
+    let foam: Vec<f32> = shoreline_depths.iter().map(|depth| 0.45 * (1.0 - depth / 10.0).clamp(0.0, 1.0)).collect();
     water_surface.set_foam_mask(&renderer.gpu.queue, &foam)?;
     water_surface.set_reflections(
         &renderer.gpu.queue,
