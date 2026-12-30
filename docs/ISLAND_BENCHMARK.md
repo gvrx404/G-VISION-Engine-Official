@@ -122,12 +122,13 @@ from its 1,072,213-triangle source with 4k bark, leaf, branch diffuse, normal,
 ARM and leaf-alpha maps. Its wood albedo is warmed and darkened to keep bark readable under the
 benchmark lighting, beside 1,590 scattered broadleaf instances scaled 4.5–6.0.
 The 64 nearest visible broadleaf instances use the 89,984-triangle near cook;
-the remaining
-1,526 use two-triangle billboards baked from that same real Poly Haven model
-at 256×768 in eight yaw views, with leaf alpha cutout preserved. Each billboard
-chooses a source view from its authored rotation relative to the fixed camera.
-This keeps the detailed geometry on the nearest trees while making distant
-canopies read as filled leaf masses. The grass scatter excludes the beach
+the next 192 use the 7,500-triangle Poly Haven far cook as an intermediate
+mesh LOD. The other 502 visible broadleaf instances use two-triangle billboards
+baked from the near cook at 256×768 in eight yaw views, with leaf alpha cutout
+preserved. Each billboard chooses a source view from its authored rotation
+relative to the fixed camera. Broadleaf instances outside the fixed camera
+frustum are omitted from the capture. This keeps more real leaf geometry in
+the midground while bounding the cost of the nearest trees. The grass scatter excludes the beach
 ring and includes 27,712 instances of real `grass_medium_01`, scaled to roughly
 0.6–1.0 m from its 14 cm source mesh. The nearest 3,000 instances keep the
 833-triangle cook. The other 24,712 render as two-triangle billboards baked
