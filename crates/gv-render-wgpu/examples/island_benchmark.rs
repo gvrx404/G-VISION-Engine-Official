@@ -465,6 +465,29 @@ fn terrain_mesh(scale: f32, cliff_displacement: &MaterialTexture) -> TerrainMesh
             indices.extend([a, b + 1, b, a, a + 1, b + 1]);
         }
     }
+    let source_cliff_indices = std::mem::take(&mut cliff_indices);
+    let mut projected_cliff_indices = Vec::with_capacity(source_cliff_indices.len());
+    for triangle in source_cliff_indices.chunks_exact(3) {
+        let face_normal = triangle
+            .iter()
+            .filter_map(|index| vertices.get(*index as usize))
+            .fold(Vec3::ZERO, |sum, vertex| sum + Vec3::from_array(vertex.normal))
+            .normalize_or_zero();
+        let project_x = face_normal.x.abs() > face_normal.z.abs();
+        for index in triangle {
+            let Some(mut vertex) = vertices.get(*index as usize).copied() else { continue };
+            let uv = if project_x {
+                [vertex.position[2] / 16.0, vertex.position[1] / 16.0]
+            } else {
+                [vertex.position[0] / 16.0, vertex.position[1] / 16.0]
+            };
+            vertex.uv = uv;
+            vertex.uv_normal = uv;
+            projected_cliff_indices.push(vertices.len() as u32);
+            vertices.push(vertex);
+        }
+    }
+    cliff_indices = projected_cliff_indices;
     TerrainMesh { vertices, inland_indices, beach_indices, rock_indices, cliff_indices }
 }
 

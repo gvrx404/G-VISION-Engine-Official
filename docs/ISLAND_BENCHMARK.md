@@ -108,12 +108,15 @@ each), scaled to roughly 0.6–1.0 m from its 14 cm source mesh; its separate
 Poly Haven alpha map is merged into the decoded diffuse texture before upload.
 Distance fog uses an exponential-squared density of 0.00000008 to add mid-range
 atmospheric perspective; stronger settings washed the terrain into the sky.
-The 1 km heightfield now uses a
-513×513 grid (263,169 vertices, 411,784 triangles), a flattened radial base,
+The 1 km heightfield uses a
+513×513 grid (263,169 base vertices) plus 127,836 duplicated cliff vertices
+for per-face vertical rock-texture UVs (391,005 uploaded vertices total,
+411,784 triangles), a flattened radial base,
 an offset multi-peak ridge, a full 40-unit shoreline blended to sea level,
 domain-warped multi-scale value noise, and slope
-masks that route steep faces to Poly Haven rock and
-gentler ground to soil or grass. PBR ground maps, ocean, and the Kloofendal
+masks that route steep faces to Poly Haven rock and gentler ground to soil or
+grass. Cliff faces use per-triangle vertical UVs to keep the rock material
+from stretching across the ground plane. PBR ground maps, ocean, and the Kloofendal
 48d HDR panorama are enabled. The outer terrain ring uses the separate Poly
 Haven coast-sand PBR
 maps. The shore and lower hillside scatter 320 candidates plus up to six
