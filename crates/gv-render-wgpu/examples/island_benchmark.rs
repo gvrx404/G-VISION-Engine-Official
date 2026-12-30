@@ -13,7 +13,7 @@ use gv_render::{Camera, RenderBackend, RenderGraph};
 use gv_render_wgpu::{
     instanced_mesh::{FoliageWind, InstanceVertex, InstancedMesh, MeshInstance},
     voxel_surface::{VoxelBatch, VoxelMaterial},
-    ForwardRenderer, GpuContext, GpuError, MeshDraw, MeshTexture, MeshVertex,
+    ForwardRenderer, GpuContext, GpuError, MeshDraw, MeshTexture, MeshVertex, TemporalConfig,
 };
 use gv_voxel::surface::{mesh_stitched_indexed, select_lod, stitch_plan, LodChunk};
 use std::{io::BufWriter, path::Path, sync::Arc, time::Duration};
@@ -1018,7 +1018,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         projection: Mat4::perspective_rh(0.85, width as f32 / height as f32, 1.0, 60_000.0),
         position: eye,
     };
-    let mut frame = renderer.frame(&view);
+    renderer.set_temporal_aa(Some(TemporalConfig::default()))?;
     let mut foliage: Vec<&InstancedMesh> = rocks.iter().collect();
     foliage.extend(grass_forest.iter());
     foliage.extend(flowers.iter());
@@ -1029,10 +1029,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     foliage.extend(pine_forest.iter());
     foliage.extend(near_pine_forest.iter());
     foliage.extend(broadleaf_forest.iter());
-    frame.set_foliage(foliage)?;
-    frame.begin_frame(camera)?;
-    frame.execute(&RenderGraph::forward())?;
-    frame.end_frame()?;
+    for _ in 0..8 {
+        let mut frame = renderer.frame(&view);
+        frame.set_foliage(foliage.iter().copied())?;
+        frame.begin_frame(camera)?;
+        frame.execute(&RenderGraph::forward())?;
+        frame.end_frame()?;
+    }
     renderer.gpu.device.poll(PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs(30)) })?;
 
     let bytes_per_row = width * 4;
