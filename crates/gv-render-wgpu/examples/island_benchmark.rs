@@ -1284,7 +1284,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     water_surface.set_foam_mask(&renderer.gpu.queue, &foam)?;
     water_surface.set_reflections(
         &renderer.gpu.queue,
-        Some(WaterReflectionConfig { strength: 0.45, ..WaterReflectionConfig::default() }),
+        Some(WaterReflectionConfig { strength: 0.3, ..WaterReflectionConfig::default() }),
     )?;
     renderer.set_environment_time(4.0)?;
 
