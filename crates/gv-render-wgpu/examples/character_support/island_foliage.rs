@@ -1,10 +1,11 @@
-use super::{apply_external_alpha, instanced_model_sections, texture};
-use glam::Vec3;
+use super::{apply_external_alpha, bake_tree_impostor, instanced_model_sections, texture};
+use glam::{Quat, Vec3};
 use gv_render_wgpu::{
-    instanced_mesh::{FoliageWind, InstancedMesh, MeshInstance},
+    instanced_mesh::{FoliageWind, InstanceVertex, InstancedMesh, MeshInstance},
     GpuContext,
 };
 use std::{error::Error, path::Path};
+use wgpu::{TextureFormat, TextureFormat::Depth32Float};
 
 pub(super) fn grass_lods(
     gpu: &GpuContext,
@@ -39,7 +40,40 @@ pub(super) fn grass_lods(
     let mut far_mesh =
         gv_assets::gltf_mesh::import_gltf(&far_source).map_err(|error| format!("{}: {error}", far_path.display()))?;
     apply_external_alpha(&mut far_mesh, &alpha)?;
-    let far_triangles = far_mesh.indices.len() / 3;
-    let far = instanced_model_sections(gpu, &far_mesh, &far_instances, wind)?;
-    Ok((near, far, ordered.len(), far_instances.len(), near_triangles, far_triangles))
+    const VIEWS: usize = 8;
+    let mut far_forest = Vec::with_capacity(VIEWS);
+    for view in 0..VIEWS {
+        let azimuth = view as f32 * std::f32::consts::TAU / VIEWS as f32;
+        let (texture, bounds) = bake_tree_impostor(&far_mesh, 256, 384, azimuth, [1.0; 3])?;
+        let mut billboard_instances = Vec::new();
+        for instance in &far_instances {
+            let source_yaw = Quat::from_array(instance.rotation).to_euler(glam::EulerRot::YXZ).0;
+            let direction = camera - Vec3::from_array(instance.position);
+            let billboard_yaw = direction.x.atan2(direction.z);
+            let relative = (billboard_yaw - source_yaw).rem_euclid(std::f32::consts::TAU);
+            let selected = ((relative / std::f32::consts::TAU * VIEWS as f32).round() as usize) % VIEWS;
+            if selected == view {
+                billboard_instances
+                    .push(MeshInstance { rotation: Quat::from_rotation_y(billboard_yaw).to_array(), ..*instance });
+            }
+        }
+        let vertices = [
+            InstanceVertex { position: [bounds[0], bounds[1], 0.], normal: [0., 0., 1.], color: [1.; 4], uv: [0., 1.] },
+            InstanceVertex { position: [bounds[2], bounds[1], 0.], normal: [0., 0., 1.], color: [1.; 4], uv: [1., 1.] },
+            InstanceVertex { position: [bounds[2], bounds[3], 0.], normal: [0., 0., 1.], color: [1.; 4], uv: [1., 0.] },
+            InstanceVertex { position: [bounds[0], bounds[3], 0.], normal: [0., 0., 1.], color: [1.; 4], uv: [0., 0.] },
+        ];
+        let mut billboard = InstancedMesh::new(
+            gpu,
+            &vertices,
+            &[0, 1, 2, 0, 2, 3],
+            billboard_instances.len().max(1) as u32,
+            TextureFormat::Rgba16Float,
+            Depth32Float,
+        )?;
+        billboard.upload(&gpu.queue, &billboard_instances)?;
+        billboard.set_texture(gpu, 256, 384, &texture, 0.08)?;
+        far_forest.push(billboard);
+    }
+    Ok((near, far_forest, ordered.len(), far_instances.len(), near_triangles, 2))
 }

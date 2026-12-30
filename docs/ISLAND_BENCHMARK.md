@@ -126,9 +126,11 @@ This keeps the detailed geometry on the nearest trees while making distant
 canopies read as filled leaf masses. The grass scatter excludes the beach
 ring and includes 27,712 instances of real `grass_medium_01`, scaled to roughly
 0.6–1.0 m from its 14 cm source mesh. The nearest 3,000 instances keep the
-833-triangle cook; the other 24,712 use a 256-triangle spatially sampled cook to
-reduce distant subpixel detail. Both use its separate Poly Haven alpha map
-merged into the decoded diffuse texture before upload.
+833-triangle cook. The other 24,712 render as two-triangle billboards baked
+from a 256-triangle spatially sampled cook in eight yaw views. This keeps the
+real clump silhouette while removing distant subpixel geometry. The separate
+Poly Haven alpha map is merged into the decoded diffuse texture before baking
+and upload.
 Distance fog uses an exponential-squared density of 0.00000008 to add mid-range
 atmospheric perspective; stronger settings washed the terrain into the sky.
 The 1 km heightfield uses a

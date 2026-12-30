@@ -184,6 +184,7 @@ fn bake_tree_impostor(
     width: u32,
     height: u32,
     azimuth: f32,
+    tint: [f32; 3],
 ) -> Result<(Vec<u8>, [f32; 4]), Box<dyn std::error::Error>> {
     let mut minimum = Vec3::splat(f32::INFINITY);
     let mut maximum = Vec3::splat(f32::NEG_INFINITY);
@@ -267,7 +268,6 @@ fn bake_tree_impostor(
                     if alpha < 0.08 {
                         continue;
                     }
-                    let tint = [1.25, 1.8, 1.25];
                     for channel in 0..3 {
                         color[channel] = (f32::from(color[channel]) * vertex_color[channel] * tint[channel])
                             .round()
@@ -573,7 +573,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let view = output.create_view(&Default::default());
     let mut renderer = ForwardRenderer::new(gpu, TextureFormat::Rgba8UnormSrgb, width, height)?;
     renderer.set_sun_light(Vec3::new(0.45, 0.78, 0.42).normalize(), Vec3::new(3.0, 2.8, 2.4))?;
-    renderer.set_ambient_intensity(2.4)?;
+    renderer.set_ambient_intensity(3.2)?;
     renderer.set_exposure_ev(0.0)?;
     renderer.set_distance_fog_density(0.00000008)?;
     renderer.set_sky_panorama([sky_width, sky_height], &sky_pixels)?;
@@ -761,7 +761,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut pine_forest = Vec::with_capacity(IMPOSTOR_VIEWS);
     for (view, billboard_instances) in billboard_groups.into_iter().enumerate() {
         let azimuth = view as f32 * std::f32::consts::TAU / IMPOSTOR_VIEWS as f32;
-        let (pine_impostor, pine_bounds) = bake_tree_impostor(&pine_mesh, impostor_size[0], impostor_size[1], azimuth)?;
+        let (pine_impostor, pine_bounds) =
+            bake_tree_impostor(&pine_mesh, impostor_size[0], impostor_size[1], azimuth, [1.25, 1.8, 1.25])?;
         let vertices = [
             InstanceVertex {
                 position: [pine_bounds[0], pine_bounds[1], 0.],
@@ -856,6 +857,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             broadleaf_impostor_size[0],
             broadleaf_impostor_size[1],
             source_yaw,
+            [1.25, 1.8, 1.25],
         )?;
         let mut billboard_instances = Vec::new();
         for instance in &far_broadleaf_instances {
