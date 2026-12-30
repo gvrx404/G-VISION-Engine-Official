@@ -943,17 +943,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let cliff_triangles_each = cliff_mesh.indices.len() / 3;
     let mut cliff_instances = Vec::new();
-    for theta in [-0.60_f32, -0.50, -0.40, -0.30] {
-        let x = 35.0 * theta.cos();
-        let z = 35.0 * theta.sin();
+    for theta in [-1.05_f32, -0.92, -0.79, -0.66, -0.53, -0.40, -0.27, -0.14] {
+        let x = 37.0 * theta.cos();
+        let z = 37.0 * theta.sin();
         let surface = island::surface(f64::from(x), f64::from(z));
         if surface.mask == 0.0 || landscape_height(x, z) < -5.8 {
             continue;
         }
         cliff_instances.push(MeshInstance {
             position: [x * WORLD_SCALE, landscape_height(x, z) * WORLD_SCALE, z * WORLD_SCALE],
-            scale: 2.5,
-            rotation: glam::Quat::from_rotation_y(-1.1).to_array(),
+            scale: 4.0,
+            rotation: glam::Quat::from_rotation_y(theta + std::f32::consts::FRAC_PI_2).to_array(),
         });
     }
     let coastal_cliffs = instanced_model_sections(
