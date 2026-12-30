@@ -23,7 +23,7 @@ python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k
 python tools/assets/fetch_polyhaven.py --asset fir_tree_01 --resolution 1k
 python tools/assets/fetch_polyhaven.py --asset grass_medium_01 --resolution 1k
 python tools/assets/fetch_polyhaven.py --asset boulder_01 --resolution 1k
-python tools/assets/fetch_polyhaven.py --asset island_tree_01 --resolution 1k
+python tools/assets/fetch_polyhaven.py --asset island_tree_01 --resolution 4k
 python tools/assets/fetch_polyhaven.py --asset namaqualand_cliff_02 --resolution 1k
 ```
 
@@ -73,6 +73,7 @@ python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_1k.gltf assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_lod_impostor_source.gltf --mesh 0 --triangles-per-primitive 5000 --leaf-triangles-per-primitive 250000 --branch-triangles-per-primitive 8000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_1k.gltf assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_lod_dense.gltf --mesh 0 --triangles-per-primitive 1000 --leaf-triangles-per-primitive 5000 --branch-triangles-per-primitive 1000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/island_tree_02/island_tree_02_1k.gltf assets/source/polyhaven/trees/island_tree_02/island_tree_02_lod_hero.gltf --mesh 0 --triangles-per-primitive 10000 --leaf-triangles-per-primitive 400000 --branch-triangles-per-primitive 40000 --keep-jpeg-color
+python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/island_tree_01/island_tree_01_1k.gltf assets/source/polyhaven/trees/island_tree_01/island_tree_01_lod_hero.gltf --mesh 0 --triangles-per-primitive 10000 --leaf-triangles-per-primitive 400000 --branch-triangles-per-primitive 40000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_1k.gltf assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_lod0.gltf --mesh 0 --triangles-per-primitive 833 --leaf-triangles-per-primitive 833 --branch-triangles-per-primitive 833
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_1k.gltf assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_lod_far.gltf --mesh 0 --triangles-per-primitive 256 --leaf-triangles-per-primitive 256 --branch-triangles-per-primitive 256
 cargo run --locked --release -p gv-render-wgpu --features voxel-surfaces --example island_benchmark
@@ -121,11 +122,12 @@ triangles; the checked local LOD recipe reduces it to about 178,000 triangles pe
 tree, using denser spatially sampled leaf components while retaining the
 source JPEG diffuse maps to fit the importer's 32 MiB asset budget. The foliage
 cook selects complete twig components round-robin across a 4×4×4 spatial grid
-to keep canopy coverage distributed. A real `island_tree_02` model is placed in
-the camera's left foreground at 100× scene scale, using a 449,984-triangle cook
-from its 1,072,213-triangle source with 4k bark, leaf, branch diffuse, normal,
-ARM and leaf-alpha maps. Its wood albedo is warmed and darkened to keep bark readable under the
-benchmark lighting, beside 1,590 scattered broadleaf instances scaled 4.5–6.0.
+to keep canopy coverage distributed. A real `island_tree_01` model is placed in
+the camera's left foreground at 100× scene scale, using its 449,984-triangle
+hero cook with 4k bark, leaf, branch diffuse, normal, ARM and leaf-alpha maps.
+Its wood albedo is warmed and darkened to keep bark readable under the
+benchmark lighting, beside 1,590 scattered `island_tree_02` broadleaf instances
+scaled 4.5–6.0.
 The 64 nearest visible broadleaf instances use the 89,984-triangle near cook;
 the next 192 use the 7,500-triangle Poly Haven far cook as an intermediate
 mesh LOD. The other 502 visible broadleaf instances use two-triangle billboards
