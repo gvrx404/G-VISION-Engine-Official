@@ -312,7 +312,7 @@ fn terrain_mesh(scale: f32, cliff_displacement: &MaterialTexture) -> TerrainMesh
             .normalize();
             let slope = ((1.0 - normal.y) * 2.2).clamp(0.0, 1.0);
             let elevation = ((y + 70.0) / 100.0).clamp(0.0, 1.0);
-            let grass = Vec3::new(0.92, 0.96, 0.84).lerp(Vec3::new(0.72, 0.86, 0.64), elevation * 0.35);
+            let grass = Vec3::new(0.68, 0.92, 0.45).lerp(Vec3::new(0.52, 0.78, 0.30), elevation * 0.5);
             let rock = Vec3::new(0.48, 0.46, 0.40);
             let snow = Vec3::splat(0.88);
             let shore_t = ((x.hypot(z) / scale - 34.0) / 2.0).clamp(0.0, 1.0);
@@ -348,7 +348,7 @@ fn terrain_mesh(scale: f32, cliff_displacement: &MaterialTexture) -> TerrainMesh
                 1.0 - [a, a + 1, b, b + 1].iter().map(|&index| vertices[index as usize].normal[1]).sum::<f32>() * 0.25;
             let indices = if radius >= 34.0 {
                 &mut beach_indices
-            } else if slope > 0.35 {
+            } else if slope > 0.48 {
                 &mut cliff_indices
             } else if slope > 0.07 {
                 &mut rock_indices
