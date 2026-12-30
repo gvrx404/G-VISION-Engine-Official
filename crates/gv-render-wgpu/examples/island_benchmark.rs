@@ -202,19 +202,39 @@ fn voxel_terrain(camera: DVec3) -> Result<VoxelBatch, Box<dyn std::error::Error>
     .ok_or_else(|| "voxel terrain batch conversion failed".into())
 }
 
+fn terrain_value_noise(x: f32, z: f32) -> f32 {
+    let lattice = |x: i32, z: i32| {
+        let mut value = (x as u32).wrapping_mul(0x8da6_b343) ^ (z as u32).wrapping_mul(0xd816_3841);
+        value = (value ^ (value >> 13)).wrapping_mul(0x85eb_ca6b);
+        value ^= value >> 16;
+        (value & 0x00ff_ffff) as f32 / 8_388_607.5 - 1.0
+    };
+    let smooth = |value: f32| value * value * (3.0 - 2.0 * value);
+    let (x0, z0) = (x.floor() as i32, z.floor() as i32);
+    let (u, v) = (smooth(x - x.floor()), smooth(z - z.floor()));
+    let low = lattice(x0, z0) + (lattice(x0 + 1, z0) - lattice(x0, z0)) * u;
+    let high = lattice(x0, z0 + 1) + (lattice(x0 + 1, z0 + 1) - lattice(x0, z0 + 1)) * u;
+    low + (high - low) * v
+}
+
 fn landscape_height(x: f32, z: f32) -> f32 {
     let radius = x.hypot(z);
     let edge_fade = ((40.0 - radius) / 12.0).clamp(0.0, 1.0);
+    let warp_x = x + terrain_value_noise(x * 0.09 + 11.0, z * 0.09 - 7.0) * 1.8;
+    let warp_z = z + terrain_value_noise(x * 0.09 - 23.0, z * 0.09 + 17.0) * 1.8;
     let peak = |cx: f32, cz: f32, rx: f32, rz: f32, height: f32| {
-        height * (-((x - cx) / rx).powi(2) - ((z - cz) / rz).powi(2)).exp()
+        height * (-((warp_x - cx) / rx).powi(2) - ((warp_z - cz) / rz).powi(2)).exp()
     };
     let mountain_range =
         peak(4.0, -14.0, 8.0, 9.0, 4.5) + peak(17.0, -14.0, 9.0, 9.0, 6.5) + peak(28.0, -12.0, 8.0, 8.0, 4.2);
-    let mountain_roughness = 1.4 * (x * 0.12).sin() + 0.9 * (x * 0.27 + z * 0.04).cos();
-    let lower_ridge_profile = (-((z + 10.0 + 2.0 * (x * 0.11).sin()) / 8.0).powi(2)).exp();
-    let lower_ridge = 3.4 + 0.8 * (x * 0.21 + 0.5).cos();
-    let rolling_hills = 1.4 * (x * 0.11 + z * 0.04).sin() * (z * 0.09).cos()
-        + 0.45 * (x * 0.31 - z * 0.13).sin() * (z * 0.22 + 0.6).cos();
+    let mountain_roughness = 1.1 * terrain_value_noise(warp_x * 0.22, warp_z * 0.22)
+        + 0.55 * terrain_value_noise(warp_x * 0.48 + 5.0, warp_z * 0.48 - 3.0);
+    let ridge_noise = 1.0 - terrain_value_noise(warp_x * 0.16 - 9.0, warp_z * 0.16 + 4.0).abs();
+    let lower_ridge_profile = (-((warp_z + 10.0 + 2.0 * (warp_x * 0.11).sin()) / 8.0).powi(2)).exp();
+    let lower_ridge = 3.0 + 0.7 * terrain_value_noise(warp_x * 0.2, warp_z * 0.12);
+    let rolling_hills = 0.8 * terrain_value_noise(warp_x * 0.12, warp_z * 0.12)
+        + 0.32 * terrain_value_noise(warp_x * 0.32 + 13.0, warp_z * 0.32 - 8.0)
+        + 0.45 * (ridge_noise * ridge_noise - 0.24);
     island::height(x, z)
         + edge_fade
             * 1.5
@@ -233,7 +253,7 @@ struct TerrainMesh {
 }
 
 fn terrain_mesh(scale: f32, cliff_displacement: &MaterialTexture) -> TerrainMesh {
-    const SIDE: u32 = 257;
+    const SIDE: u32 = 513;
     const EXTENT: f32 = 40.0;
     let mut vertices = Vec::with_capacity((SIDE * SIDE) as usize);
     let mut inland_indices = Vec::with_capacity(((SIDE - 1) * (SIDE - 1) * 6) as usize);
@@ -307,12 +327,12 @@ fn terrain_mesh(scale: f32, cliff_displacement: &MaterialTexture) -> TerrainMesh
                 continue;
             }
             let slope =
-                [a, a + 1, b, b + 1].iter().map(|&index| vertices[index as usize].normal[1]).sum::<f32>() * 0.25;
+                1.0 - [a, a + 1, b, b + 1].iter().map(|&index| vertices[index as usize].normal[1]).sum::<f32>() * 0.25;
             let indices = if radius >= 30.0 {
                 &mut beach_indices
-            } else if slope < 0.80 {
+            } else if slope > 0.32 {
                 &mut cliff_indices
-            } else if slope < 0.92 {
+            } else if slope > 0.10 {
                 &mut rock_indices
             } else {
                 &mut inland_indices
