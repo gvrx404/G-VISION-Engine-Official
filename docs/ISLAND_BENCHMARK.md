@@ -150,9 +150,10 @@ the waterline.
 Terrain also uses domain-warped multi-scale value noise and slope
 masks that route steep faces to Poly Haven rock and gentler ground to soil or
 grass. The grass vertex tint stays close to neutral so the Poly Haven albedo
-retains its green range. Cliff faces use per-triangle vertical UVs to keep the
-rock material from stretching across the ground plane. PBR ground maps, ocean,
-and the Kloofendal 48d HDR panorama are enabled. The outer terrain ring uses
+retains its green range. Cliff faces use per-triangle vertical UVs at an 8 m
+repeat to keep the rock material from stretching or forming large visible
+texture diamonds. PBR ground maps, ocean, and the Kloofendal 48d HDR panorama
+are enabled with ambient intensity 3.2. The outer terrain ring uses
 the separate Poly Haven coast-sand PBR maps. Ten real Poly Haven
 `namaqualand_cliff_02` models (194,080 triangles each, 3.4–5.4× source scale)
 break up the visible outer coast arc with varied spacing and size. The shore
