@@ -48,6 +48,10 @@ image. This resolves subpixel foliage coverage in the fixed benchmark capture.
 The fixed camera looks diagonally across the elongated ridge toward the
 right-hand ocean, with the real broadleaf anchored in the upper-left foreground
 to keep the headland, shoreline edge and tree in the same frame.
+Its current benchmark eye is (220, 160, 400) and target is (500, 50, -400),
+using a 1.2-radian vertical field of view. This puts the horizon near the
+upper two-fifths of the 1680 × 945 capture while keeping the near tree and the
+coastline visible together.
 It reuses the current island and analytic near-shore water surface through
 `ForwardRenderer`'s specialized water pass. The animated mesh spans 5 km with a
 512 × 512 grid; sampled terrain depths drive shoreline opacity and foam, with
@@ -134,9 +138,9 @@ and upload.
 Distance fog uses an exponential-squared density of 0.0000003 to soften distant
 foliage and add mid-range atmospheric perspective.
 The 1 km heightfield uses a
-513×513 grid (263,169 base vertices) plus 171,654 duplicated section vertices
-for per-face material UVs (434,823 uploaded vertices total,
-411,784 triangles), a flattened radial base,
+513×513 grid (263,169 base vertices) plus section vertices for per-face
+material UVs (344,337 heightfield vertices and 411,784 triangles in the
+current capture), a flattened radial base,
 an offset, broadened multi-peak ridge over a 0.12-weighted radial base, a
 10-unit coastal ramp from radius 24 to 34, and a
 6-unit Poly Haven sand ring beginning at radius 34. The ramp raises the outer
