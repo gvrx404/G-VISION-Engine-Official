@@ -49,9 +49,10 @@ It reuses the current island and analytic near-shore water surface through
 `ForwardRenderer`'s specialized water pass. The animated mesh spans 5 km with a
 512 × 512 grid; sampled terrain depths drive shoreline opacity and foam, with
 water absorption and reduced-strength reflections enabled. A deep flat ocean
-backdrop fills the horizon beyond the water mesh. The current capture still
-shows a visibly stylized, banded wave pattern and needs further water shading
-and foliage aliasing work.
+backdrop fills the horizon beyond the water mesh. Wave amplitudes account for
+the benchmark's 12.5× world scale to keep the distant swell subdued. The current
+capture still shows stylized wave bands and foliage speckling, so both need
+further work.
 
 ```powershell
 python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k
