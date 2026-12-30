@@ -524,7 +524,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let fir_alpha = texture(&fir_alpha_path, false)?;
     apply_external_alpha(&mut fir_mesh, &fir_alpha)?;
     let fir_triangles_each = fir_mesh.indices.len() / 3;
-    let camera_eye = Vec3::new(0.0, 220.0, 800.0);
+    let camera_eye = Vec3::new(-400.0, 220.0, 700.0);
     let camera_target = Vec3::new(0.0, 170.0, 0.0);
     let view_forward = (camera_target - camera_eye).normalize_or_zero();
     let view_right = view_forward.cross(Vec3::Y).normalize_or_zero();
