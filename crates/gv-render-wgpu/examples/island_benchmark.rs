@@ -337,14 +337,14 @@ fn landscape_height(x: f32, z: f32) -> f32 {
     let radius = terrain_x.hypot(z);
     let edge_fade = ((40.0 - radius) / 12.0).clamp(0.0, 1.0);
     let coast_t = ((radius - 24.0) / 10.0).clamp(0.0, 1.0);
-    let coast_lift = 2.4 * coast_t * coast_t * (3.0 - 2.0 * coast_t);
+    let coast_lift = 1.3 * coast_t * coast_t * (3.0 - 2.0 * coast_t);
     let warp_x = x + terrain_value_noise(x * 0.09 + 11.0, z * 0.09 - 7.0) * 1.8;
     let warp_z = z + terrain_value_noise(x * 0.09 - 23.0, z * 0.09 + 17.0) * 1.8;
     let peak = |cx: f32, cz: f32, rx: f32, rz: f32, height: f32| {
         height * (-((warp_x - cx) / rx).powi(2) - ((warp_z - cz) / rz).powi(2)).exp()
     };
     let mountain_range =
-        peak(12.0, -16.0, 13.0, 9.0, 4.0) + peak(25.0, -16.0, 16.0, 9.0, 5.0) + peak(34.0, -14.0, 11.0, 8.0, 3.5);
+        peak(12.0, -16.0, 18.0, 11.0, 3.5) + peak(25.0, -16.0, 22.0, 12.0, 4.2) + peak(37.0, -14.0, 15.0, 10.0, 3.0);
     let mountain_roughness = 1.1 * terrain_value_noise(warp_x * 0.22, warp_z * 0.22)
         + 0.55 * terrain_value_noise(warp_x * 0.48 + 5.0, warp_z * 0.48 - 3.0);
     let ridge_noise = 1.0 - terrain_value_noise(warp_x * 0.16 - 9.0, warp_z * 0.16 + 4.0).abs();
@@ -362,7 +362,7 @@ fn landscape_height(x: f32, z: f32) -> f32 {
             + mountain_roughness * mountain_range / 10.0
             + lower_ridge_profile * lower_ridge
             + rolling_hills);
-    island::height(terrain_x, z) * 0.30 + coast_lift + terrain_detail
+    island::height(terrain_x, z) * 0.12 + coast_lift + terrain_detail
 }
 
 fn landscape_normal_y(x: f32, z: f32) -> f32 {
