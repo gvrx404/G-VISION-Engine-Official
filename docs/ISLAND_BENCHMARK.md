@@ -62,18 +62,21 @@ isosurface extraction and `VoxelBatch`; for this 80 m test shape it emits
 diagnostic only: its coarse output is not used in the captured frame, and this
 count does not establish equal visual detail or a frame-time improvement.
 Keep the heightfield path for this prototype unless a measured camera route
-shows the voxel representation is a better fit. The renderer now scales the prototype to a 1 km terrain footprint and draws
-1,994 instances of the real Poly Haven `fir_tree_01` model through the existing
-instanced foliage path at 177,968 triangles each (about 355 million submitted
-fir triangles for this one-frame Ultra capture). Its separate
+shows the voxel representation is a better fit. The renderer now scales the
+prototype to a 1 km terrain footprint. The forest mixes real Poly Haven
+`fir_tree_01` and `pine_tree_01` models through the existing instanced foliage
+path. The nearest 80 trees use the 177,968-triangle fir cook; distant firs use
+the 24,000-triangle spatially sampled cook. Farther out, one in seven trees
+uses Poly Haven's 2,300-triangle `pine_tree_01_lod1` mesh. Both twig textures
+use alpha cutout. The fir's separate
 `fir_tree_01_twig_alpha_1k.png` map is
 merged into the twig material before alpha cutout, because the source diffuse
 PNG has no alpha channel. Transparent texels receive alpha cutout even when the
 source glTF leaves `alphaMode` implicit. Its source mesh has 4,176,819
-triangles; the checked local LOD recipe reduces it to 178,000 triangles per
+triangles; the checked local LOD recipe reduces it to about 178,000 triangles per
 tree, using denser spatially sampled leaf components while retaining the
 source JPEG diffuse maps to fit the importer's 32 MiB asset budget. The 80
-nearest visible trees currently use the same high-detail cook. The foliage
+nearest visible trees use the same high-detail fir cook. The foliage
 cook selects complete twig components round-robin across a 4×4×4 spatial grid
 to keep canopy coverage distributed. One larger real
 `island_tree_02` broadleaf model is placed in the camera's left foreground,
