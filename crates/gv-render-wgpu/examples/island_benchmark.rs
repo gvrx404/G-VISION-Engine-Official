@@ -699,6 +699,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|error| format!("{}: {error}; fetch the pine_tree_01 model from Poly Haven", pine_path.display()))?;
     let mut pine_mesh =
         gv_assets::gltf_mesh::import_gltf(&pine_source).map_err(|error| format!("{}: {error}", pine_path.display()))?;
+    // The deterministic Poly Haven cook retains twig leaves as the third section.
+    let pine_twig_section = pine_mesh.sections.get_mut(2).ok_or("pine cook is missing its twig material section")?;
+    pine_twig_section.alpha_mode = gv_assets::mesh::AlphaMode::Mask;
+    let pine_alpha_path = asset_root.join("trees/pine_tree_01/textures/pine_tree_01_twig_alpha_1k.png");
+    let pine_alpha = texture(&pine_alpha_path, false)?;
+    apply_external_alpha(&mut pine_mesh, &pine_alpha)?;
     let pine_ground_offset = pine_mesh.vertices.iter().map(|vertex| vertex.position.y).fold(f32::INFINITY, f32::min);
     if !pine_ground_offset.is_finite() {
         return Err("pine impostor source has invalid vertical bounds".into());

@@ -89,8 +89,11 @@ from the `pine_tree_01` cook at 256×768 in eight yaw views. Each billboard
 selects a view from its authored rotation relative to the fixed benchmark
 camera and faces that camera. This
 model-derived impostor removed the worst subpixel leaf speckling from the far
-canopy. The pine mesh is shifted by its measured source-base offset before
-near-tree instancing and impostor baking, so both LODs meet the terrain.
+canopy. The cook's twig material has no glTF alpha mode and uses a JPEG color
+map; its separate Poly Haven twig-alpha map is merged and cut out before both
+full-mesh rendering and impostor baking. The pine mesh is shifted by its
+measured source-base offset before near-tree instancing and impostor baking,
+so both LODs meet the terrain.
 Twig textures use
 alpha cutout with linear 16× anisotropic filtering. The 18–20 m source trees
 use 2.0–2.5 scale, and scatter
