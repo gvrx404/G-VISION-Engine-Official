@@ -142,7 +142,14 @@ fn water_color(in: Surface) -> vec4<f32> {
     let d1 = normalize(vec2f(1., 0.35));
     let d2 = normalize(vec2f(-0.4, 1.));
     let d3 = normalize(vec2f(0.8, -0.7));
-    let slope = d1 * (0.13 * cos(dot(p, d1) * 3.2 - t * 2.1)) * medium
+    let d0 = normalize(vec2f(0.93, 0.36));
+    let d4 = normalize(vec2f(-0.25, 0.97));
+    let d5 = normalize(vec2f(0.73, -0.68));
+    let swell_modulation = 0.82 + 0.18 * sin(dot(p, normalize(vec2f(0.3, 0.95))) * 0.045 + t * 0.23);
+    let swell = swell_modulation * (d0 * (0.032 * cos(dot(p, d0) * 0.11 - t * 0.52))
+        + d4 * (0.024 * cos(dot(p, d4) * 0.18 + t * 0.37))
+        + d5 * (0.015 * cos(dot(p, d5) * 0.14 - t * 0.29)));
+    let slope = swell + d1 * (0.13 * cos(dot(p, d1) * 3.2 - t * 2.1)) * medium
         + d2 * (0.085 * cos(dot(p, d2) * 7.1 - t * 3.0)) * fine
         + d3 * (0.045 * cos(dot(p, d3) * 12.3 - t * 4.2)) * fine;
     let n = normalize(in.normal + vec3f(slope.x, 0., slope.y));

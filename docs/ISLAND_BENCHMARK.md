@@ -60,9 +60,12 @@ sea level 0 to meet its raised outer terrain shelf; the character example keeps
 its separate -3 sea level. A deep flat ocean
 backdrop fills the horizon beyond the water mesh. Wave amplitudes account for
 the benchmark's 12.5× world scale to keep the distant swell subdued. The three
-analytic surface wavelengths are 5.4, 3.6 and 2.2 local units; screen-space and
-sky reflections use 0.30 strength to keep grazing water from washing out toward
-the sky color. The capture still shows stylized wave detail and foliage
+analytic surface wavelengths are 5.4, 3.6 and 2.2 local units. The shader adds
+three low-amplitude long swells around 35–57 m in world space, with slow
+directional modulation so distant water retains broad structure without relying
+on subpixel ripples. Screen-space and sky reflections use 0.30 strength to keep
+grazing water from washing out toward the sky color. The capture still shows
+stylized wave detail and foliage
 speckling, so both need further work.
 
 ```powershell
