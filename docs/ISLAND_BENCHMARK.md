@@ -88,7 +88,8 @@ filters sample the rendered heightfield and its local slope. The fir's separate
 `fir_tree_01_twig_alpha_1k.png` map is
 merged into the twig material before alpha cutout, because the source diffuse
 PNG has no alpha channel. Transparent texels receive alpha cutout even when the
-source glTF leaves `alphaMode` implicit. Its source mesh has 4,176,819
+source glTF leaves `alphaMode` implicit; alpha-textured sections also receive
+the foliage vertex-color treatment. Its source mesh has 4,176,819
 triangles; the checked local LOD recipe reduces it to about 178,000 triangles per
 tree, using denser spatially sampled leaf components while retaining the
 source JPEG diffuse maps to fit the importer's 32 MiB asset budget. The foliage

@@ -125,7 +125,12 @@ fn instanced_model_sections(
         .collect();
     let mut sections = Vec::with_capacity(mesh.sections.len());
     for section in &mesh.sections {
-        let foliage_vertices = section.alpha_mode.eq(&gv_assets::mesh::AlphaMode::Blend).then(|| {
+        let has_transparent_texels = section
+            .base_color
+            .as_ref()
+            .is_some_and(|texture| texture.rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[3] < 255));
+        let is_foliage = section.alpha_mode == gv_assets::mesh::AlphaMode::Blend || has_transparent_texels;
+        let foliage_vertices = is_foliage.then(|| {
             vertices
                 .iter()
                 .map(|vertex| InstanceVertex {
@@ -146,17 +151,12 @@ fn instanced_model_sections(
         )?;
         foliage.upload(&gpu.queue, instances)?;
         if let Some(base_color) = &section.base_color {
-            let has_transparent_texels = base_color.rgba.as_chunks::<4>().0.iter().any(|pixel| pixel[3] < 255);
             foliage.set_texture(
                 gpu,
                 base_color.size[0],
                 base_color.size[1],
                 &base_color.rgba,
-                if section.alpha_mode == gv_assets::mesh::AlphaMode::Blend || has_transparent_texels {
-                    0.08
-                } else {
-                    0.0
-                },
+                if is_foliage { 0.08 } else { 0.0 },
             )?;
         }
         if let Some(normal) = &section.normal_map {
