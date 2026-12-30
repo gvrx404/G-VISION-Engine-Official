@@ -117,9 +117,9 @@ the camera's left foreground at 100× scene scale, using a 449,984-triangle cook
 from its 1,072,213-triangle source with 4k bark, leaf, branch diffuse, normal,
 ARM and leaf-alpha maps. Its wood albedo is warmed and darkened to keep bark readable under the
 benchmark lighting, beside 1,590 scattered broadleaf instances scaled 4.5–6.0.
-The 24
+The 64
 nearest broadleaf instances use the 89,984-triangle near cook; the remaining
-1,566 use two-triangle billboards baked from that same real Poly Haven model
+1,526 use two-triangle billboards baked from that same real Poly Haven model
 at 256×768 in eight yaw views, with leaf alpha cutout preserved. Each billboard
 chooses a source view from its authored rotation relative to the fixed camera.
 This keeps the detailed geometry on the nearest trees while making distant

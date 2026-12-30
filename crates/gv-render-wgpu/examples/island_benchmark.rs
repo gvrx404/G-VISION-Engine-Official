@@ -829,7 +829,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .total_cmp(&Vec3::from_array(right.position).distance_squared(camera_eye))
     });
     let near_broadleaf_instances: Vec<MeshInstance> =
-        broadleaf_instances.drain(..24.min(broadleaf_instances.len())).collect();
+        broadleaf_instances.drain(..64.min(broadleaf_instances.len())).collect();
     let far_broadleaf_instances = broadleaf_instances;
     let broadleaf_near_path = asset_root.join("trees/island_tree_02/island_tree_02_lod_near.gltf");
     let broadleaf_near_source = gv_assets::gltf_file::read_gltf_file(&broadleaf_near_path).map_err(|error| {
