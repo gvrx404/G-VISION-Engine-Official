@@ -809,7 +809,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let mut broadleaf_instances: Vec<MeshInstance> = instances
         .iter()
-        .step_by(6)
+        .step_by(4)
         .enumerate()
         .map(|(index, instance)| MeshInstance {
             position: instance.position,
@@ -841,7 +841,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &near_broadleaf_instances,
         FoliageWind { direction_xz: [0.4, 0.9], strength: 0.12, time_seconds: 1.2 },
     )?;
-    let broadleaf_far_path = asset_root.join("trees/island_tree_02/island_tree_02_lod0.gltf");
+    let broadleaf_far_path = asset_root.join("trees/island_tree_02/island_tree_02_lod_far.gltf");
     let broadleaf_far_source = gv_assets::gltf_file::read_gltf_file(&broadleaf_far_path)
         .map_err(|error| format!("{}: {error}; fetch island_tree_02", broadleaf_far_path.display()))?;
     let broadleaf_far_mesh = gv_assets::gltf_mesh::import_gltf(&broadleaf_far_source)
