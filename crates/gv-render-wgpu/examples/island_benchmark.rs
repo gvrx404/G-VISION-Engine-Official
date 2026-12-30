@@ -668,7 +668,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .copied()
         .filter(|instance| !near_fir_instances.iter().any(|near| near.position == instance.position))
         .collect();
-    let far_pine_instances: Vec<MeshInstance> = far_instances.iter().step_by(2).copied().collect();
+    let far_pine_instances = far_instances;
     let pine_path = asset_root.join("trees/pine_tree_01/pine_tree_01_lod_impostor_source.gltf");
     let pine_source = gv_assets::gltf_file::read_gltf_file(&pine_path)
         .map_err(|error| format!("{}: {error}; fetch the pine_tree_01 model from Poly Haven", pine_path.display()))?;
