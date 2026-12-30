@@ -722,7 +722,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .collect();
     visible_pine_instances.sort_by(|(left_depth, _), (right_depth, _)| left_depth.total_cmp(right_depth));
-    visible_pine_instances.truncate(24);
+    visible_pine_instances.truncate(48);
     let near_pine_instances: Vec<MeshInstance> =
         visible_pine_instances.into_iter().map(|(_, instance)| instance).collect();
     let far_pine_instances: Vec<MeshInstance> = far_instances

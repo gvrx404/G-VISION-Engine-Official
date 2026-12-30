@@ -83,7 +83,7 @@ view with a 1.2-radian vertical field of view. The forest mixes real Poly Haven
 `fir_tree_01` and `pine_tree_01` models through the existing instanced foliage
 path. The seeded scatter tries 10,000 placements and filters them against the
 land mask and terrain slope. The 80 closest visible fir instances use the
-177,968-triangle Poly Haven cook. The 24 closest visible pines use full
+177,968-triangle Poly Haven cook. The 48 closest visible pines use full
 267,657-triangle geometry. Remaining pines use two-triangle billboards baked
 from the `pine_tree_01` cook at 256×768 in eight yaw views. Each billboard
 selects a view from its authored rotation relative to the fixed benchmark
