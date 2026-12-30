@@ -882,7 +882,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         grass_random ^= grass_random << 5;
         let z = (grass_random & 0xffff) as f32 / 65535.0 * 64.0 - 32.0;
         let surface = island::surface(f64::from(x), f64::from(z));
-        if x > 12.0 || x.hypot(z) < 8.0 || x.hypot(z) > 32.0 || surface.mask == 0.0 || surface.normal_y < 0.86 {
+        if x.hypot(z) < 8.0 || x.hypot(z) > 32.0 || surface.mask == 0.0 || surface.normal_y < 0.86 {
             continue;
         }
         grass_random ^= grass_random << 13;
