@@ -764,7 +764,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &grass02_instances,
         FoliageWind { direction_xz: [0.4, 0.9], strength: 0.14, time_seconds: 1.2 },
     )?;
-    let optimized_tree_path = asset_root.join("trees/island_tree_02/island_tree_02_lod_near.gltf");
+    let optimized_tree_path = asset_root.join("trees/island_tree_02/island_tree_02_lod_dense.gltf");
     let optimized_tree_source = gv_assets::gltf_file::read_gltf_file(&optimized_tree_path)
         .map_err(|error| format!("{}: {error}; fetch island_tree_02", optimized_tree_path.display()))?;
     let mut tree_mesh = gv_assets::gltf_mesh::import_gltf(&optimized_tree_source)

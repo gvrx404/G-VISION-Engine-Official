@@ -49,7 +49,7 @@ python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k
 python tools/assets/fetch_polyhaven.py --asset kloofendal_48d_partly_cloudy_puresky --resolution 4k
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_sapling_medium/fir_sapling_medium_1k.gltf assets/source/polyhaven/trees/fir_sapling_medium/fir_sapling_medium_lod1.gltf --mesh 0 --triangles-per-primitive 1000 --leaf-triangles-per-primitive 6000 --branch-triangles-per-primitive 1500
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_sapling_medium/fir_sapling_medium_1k.gltf assets/source/polyhaven/trees/fir_sapling_medium/fir_sapling_medium_lod_near.gltf --mesh 0 --triangles-per-primitive 1000 --leaf-triangles-per-primitive 24000 --branch-triangles-per-primitive 3000
-python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/island_tree_02/island_tree_02_1k.gltf assets/source/polyhaven/trees/island_tree_02/island_tree_02_lod_near.gltf --mesh 0 --triangles-per-primitive 10000 --leaf-triangles-per-primitive 70000 --branch-triangles-per-primitive 10000
+python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/island_tree_02/island_tree_02_1k.gltf assets/source/polyhaven/trees/island_tree_02/island_tree_02_lod_dense.gltf --mesh 0 --triangles-per-primitive 10000 --leaf-triangles-per-primitive 250000 --branch-triangles-per-primitive 20000
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_1k.gltf assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_lod0.gltf --mesh 0 --triangles-per-primitive 833 --leaf-triangles-per-primitive 833 --branch-triangles-per-primitive 833
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/rocks/boulder_01/boulder_01_1k.gltf assets/source/polyhaven/rocks/boulder_01/boulder_01_lod0.gltf --mesh 0 --triangles-per-primitive 6000
 cargo run --locked --release -p gv-render-wgpu --features voxel-surfaces --example island_benchmark
@@ -71,7 +71,7 @@ visible trees
 use a separate 28,810-triangle cook within the importer's 32 MiB geometry
 limit. One larger real
 `island_tree_02` broadleaf model is placed in the camera's left foreground,
-using a 90,000-triangle cook from the 1.07 million-triangle source, beside the
+using a 280,000-triangle cook from the 1.07 million-triangle source, beside the
 existing scattered broadleaf trees. The
 foreground scatters 9,393 instances of real `grass_medium_01` (833 triangles
 each), scaled to roughly 0.6–1.0 m from its 14 cm source mesh; its separate
