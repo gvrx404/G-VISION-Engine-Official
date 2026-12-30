@@ -106,27 +106,29 @@ source JPEG diffuse maps to fit the importer's 32 MiB asset budget. The foliage
 cook selects complete twig components round-robin across a 4×4×4 spatial grid
 to keep canopy coverage distributed. A real `island_tree_02` model is placed in
 the camera's left foreground, using a 450,000-triangle cook from its 1.07
-million-triangle source, beside 793 scattered broadleaf instances. The 24
+million-triangle source, beside 795 scattered broadleaf instances. The 24
 nearest broadleaf instances use the 89,984-triangle near cook; the remaining
-769 use the 21,000-triangle distant cook. The grass scatter includes 32,982
+771 use the 21,000-triangle distant cook. The grass scatter excludes the beach
+ring and includes 27,712
 instances of real `grass_medium_01` (833 triangles each),
 scaled to roughly 0.6–1.0 m from its 14 cm source mesh; its separate
 Poly Haven alpha map is merged into the decoded diffuse texture before upload.
 Distance fog uses an exponential-squared density of 0.00000008 to add mid-range
 atmospheric perspective; stronger settings washed the terrain into the sky.
 The 1 km heightfield uses a
-513×513 grid (263,169 base vertices) plus 122,694 duplicated cliff vertices
-for per-face vertical rock-texture UVs (385,863 uploaded vertices total,
+513×513 grid (263,169 base vertices) plus 122,958 duplicated cliff vertices
+for per-face vertical rock-texture UVs (386,127 uploaded vertices total,
 411,784 triangles), a flattened radial base,
 an offset multi-peak ridge, a 10-unit coastal ramp from radius 24 to 34, and a
 10-unit Poly Haven sand ring beginning at radius 30. The ramp raises the outer
-shelf to about 0.6 units above the benchmark's zero sea level,
-domain-warped multi-scale value noise, and slope
+shelf to about 0.6 units above the benchmark's zero sea level. Coast terrain
+detail fades across radii 28–36 to keep the exposed sand less broken up.
+Terrain also uses domain-warped multi-scale value noise and slope
 masks that route steep faces to Poly Haven rock and gentler ground to soil or
 grass. The grass vertex tint stays close to neutral so the Poly Haven albedo
 retains its green range. Cliff faces use per-triangle vertical UVs to keep the
-rock material from stretching across the ground plane. The outer shelf rises to the waterline
-to expose the shore band. PBR ground maps, ocean, and the Kloofendal
+rock material from stretching across the ground plane. PBR ground maps, ocean,
+and the Kloofendal
 48d HDR panorama are enabled. The outer terrain ring uses the separate Poly
 Haven coast-sand PBR
 maps. The shore and lower hillside scatter 320 candidates plus up to six

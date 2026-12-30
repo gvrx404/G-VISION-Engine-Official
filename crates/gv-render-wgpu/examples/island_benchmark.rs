@@ -353,14 +353,16 @@ fn landscape_height(x: f32, z: f32) -> f32 {
     let rolling_hills = 0.8 * terrain_value_noise(warp_x * 0.12, warp_z * 0.12)
         + 0.32 * terrain_value_noise(warp_x * 0.32 + 13.0, warp_z * 0.32 - 8.0)
         + 0.45 * (ridge_noise * ridge_noise - 0.24);
-    island::height(terrain_x, z) * 0.30
-        + coast_lift
-        + edge_fade
-            * 1.5
-            * (mountain_range
-                + mountain_roughness * mountain_range / 10.0
-                + lower_ridge_profile * lower_ridge
-                + rolling_hills)
+    let coast_detail_t = ((radius - 28.0) / 8.0).clamp(0.0, 1.0);
+    let coast_detail_fade = 1.0 - coast_detail_t * coast_detail_t * (3.0 - 2.0 * coast_detail_t);
+    let terrain_detail = edge_fade
+        * coast_detail_fade
+        * 1.5
+        * (mountain_range
+            + mountain_roughness * mountain_range / 10.0
+            + lower_ridge_profile * lower_ridge
+            + rolling_hills);
+    island::height(terrain_x, z) * 0.30 + coast_lift + terrain_detail
 }
 
 fn landscape_normal_y(x: f32, z: f32) -> f32 {
@@ -930,7 +932,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         grass_random ^= grass_random << 5;
         let z = (grass_random & 0xffff) as f32 / 65535.0 * 64.0 - 32.0;
         let surface = island::surface(f64::from(x), f64::from(z));
-        if x.hypot(z) < 8.0 || x.hypot(z) > 32.0 || surface.mask == 0.0 || surface.normal_y < 0.86 {
+        if x.hypot(z) < 8.0 || x.hypot(z) > 29.5 || surface.mask == 0.0 || surface.normal_y < 0.86 {
             continue;
         }
         grass_random ^= grass_random << 13;
@@ -1061,7 +1063,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         grass02_random ^= grass02_random << 5;
         let z = (grass02_random & 0xffff) as f32 / 65535.0 * 64.0 - 32.0;
         let surface = island::surface(f64::from(x), f64::from(z));
-        if x > 12.0 || x.hypot(z) < 8.0 || x.hypot(z) > 32.0 || surface.mask == 0.0 || surface.normal_y < 0.86 {
+        if x > 12.0 || x.hypot(z) < 8.0 || x.hypot(z) > 29.5 || surface.mask == 0.0 || surface.normal_y < 0.86 {
             continue;
         }
         grass02_random ^= grass02_random << 13;
