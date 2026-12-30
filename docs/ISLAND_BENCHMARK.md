@@ -51,8 +51,9 @@ It reuses the current island and analytic near-shore water surface through
 water absorption and reduced-strength reflections enabled. A deep flat ocean
 backdrop fills the horizon beyond the water mesh. Wave amplitudes account for
 the benchmark's 12.5× world scale to keep the distant swell subdued. The current
-capture still shows stylized wave bands and foliage speckling, so both need
-further work.
+reflection strength scales both sky Fresnel and screen-space reflections, which
+keeps grazing water from washing out toward the sky color. The capture still
+shows stylized wave bands and foliage speckling, so both need further work.
 
 ```powershell
 python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k

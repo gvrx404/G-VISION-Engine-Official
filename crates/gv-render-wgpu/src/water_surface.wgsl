@@ -161,7 +161,7 @@ fn water_color(in: Surface) -> vec4<f32> {
         sky = mix(a, b, sky_inputs.cycle.z);
     }
 
-    var color = mix(view.tint.rgb, sky, fresnel);
+    var color = mix(view.tint.rgb, sky, fresnel * clamp(reflection.x, 0., 1.));
     if any(refraction.yzw > vec3<f32>(0.)) {
         let size = vec2<i32>(textureDimensions(opaque_scene));
         let pixel = clamp(vec2<i32>(in.clip.xy), vec2<i32>(0), size - vec2<i32>(1));
@@ -177,7 +177,7 @@ fn water_color(in: Surface) -> vec4<f32> {
         let background = textureSampleLevel(opaque_scene, scene_sampler, uv, 0.).rgb;
         let transmission = exp(-refraction.yzw * water_thickness(pixel, size, in.position));
         let scattered = background * transmission + view.tint.rgb * (1. - transmission);
-        color = mix(scattered, sky, fresnel);
+        color = mix(scattered, sky, fresnel * clamp(reflection.x, 0., 1.));
     } else if refraction.x > 0.0 {
         let size = vec2<f32>(textureDimensions(opaque_scene));
         let projected_normal = (view.view_projection * vec4<f32>(n, 0.0)).xy;

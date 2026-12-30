@@ -32,7 +32,7 @@ pub struct WaterMotionCamera {
     pub jitter: glam::Vec2,
 }
 
-/// Screen-space reflection settings for the water surface.
+/// Environment and screen-space reflection settings for the water surface.
 #[derive(Clone, Copy, Debug)]
 pub struct WaterReflectionConfig {
     pub strength: f32,
