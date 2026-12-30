@@ -18,9 +18,9 @@ impl IslandWater {
         let surface = WaterSurface::new(
             -3.,
             vec![
-                Wave { direction: DVec2::new(1., 0.3), amplitude: 0.10, wavelength: 7., speed: 1.5, phase: 0. },
-                Wave { direction: DVec2::new(-0.4, 1.), amplitude: 0.045, wavelength: 3.5, speed: 1.9, phase: 1. },
-                Wave { direction: DVec2::new(0.7, 1.), amplitude: 0.018, wavelength: 1.8, speed: 2.3, phase: 0.7 },
+                Wave { direction: DVec2::new(1., 0.3), amplitude: 0.20, wavelength: 7., speed: 1.5, phase: 0. },
+                Wave { direction: DVec2::new(-0.4, 1.), amplitude: 0.08, wavelength: 3.5, speed: 1.9, phase: 1. },
+                Wave { direction: DVec2::new(0.7, 1.), amplitude: 0.035, wavelength: 1.8, speed: 2.3, phase: 0.7 },
             ],
         )?;
         let mesh =
