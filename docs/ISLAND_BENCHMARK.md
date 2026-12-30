@@ -131,8 +131,8 @@ from a 256-triangle spatially sampled cook in eight yaw views. This keeps the
 real clump silhouette while removing distant subpixel geometry. The separate
 Poly Haven alpha map is merged into the decoded diffuse texture before baking
 and upload.
-Distance fog uses an exponential-squared density of 0.00000008 to add mid-range
-atmospheric perspective; stronger settings washed the terrain into the sky.
+Distance fog uses an exponential-squared density of 0.0000003 to soften distant
+foliage and add mid-range atmospheric perspective.
 The 1 km heightfield uses a
 513×513 grid (263,169 base vertices) plus 171,654 duplicated section vertices
 for per-face material UVs (434,823 uploaded vertices total,
