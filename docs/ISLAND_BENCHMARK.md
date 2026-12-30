@@ -42,9 +42,9 @@ maps through `ForwardRenderer::upload_mesh_draws`, loads the 4K Kloofendal HDRI
 into the existing sky panorama path, enables the renderer's temporal AA, and
 accumulates eight static jitter samples before writing an actual WGPU-rendered
 image. This resolves subpixel foliage coverage in the fixed benchmark capture.
-The fixed camera looks diagonally across the elongated ridge toward the right
-coast, with the real broadleaf anchored on the near island slope to keep the
-headland, shoreline and foreground tree in the same frame.
+The fixed camera looks diagonally down across the elongated ridge toward the
+right coast, with the real broadleaf anchored left of center to keep the
+headland, near shoreline and foreground tree in the same frame.
 It reuses the current island and analytic near-shore water surface through
 `ForwardRenderer`'s specialized water pass. The animated mesh spans 5 km with a
 512 × 512 grid; sampled terrain depths drive shoreline opacity and foam, with
