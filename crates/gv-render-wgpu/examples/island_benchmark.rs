@@ -481,12 +481,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             rotation: glam::Quat::from_rotation_y(yaw).to_array(),
         });
     }
-    let fir_path = asset_root.join("trees/fir_tree_01/fir_tree_01_lod_dense.gltf");
+    let fir_path = asset_root.join("trees/fir_tree_01/fir_tree_01_lod_ultra.gltf");
     let fir_source = gv_assets::gltf_file::read_gltf_file(&fir_path).map_err(|error| {
-        format!("{}: {error}; run the dense fir-tree cook command in docs/ISLAND_BENCHMARK.md", fir_path.display())
+        format!("{}: {error}; run the ultra fir-tree cook command in docs/ISLAND_BENCHMARK.md", fir_path.display())
     })?;
-    let fir_mesh =
+    let mut fir_mesh =
         gv_assets::gltf_mesh::import_gltf(&fir_source).map_err(|error| format!("{}: {error}", fir_path.display()))?;
+    let fir_alpha_path = asset_root.join("trees/fir_tree_01/textures/fir_tree_01_twig_alpha_1k.png");
+    let fir_alpha = texture(&fir_alpha_path, false)?;
+    apply_external_alpha(&mut fir_mesh, &fir_alpha)?;
     let fir_triangles_each = fir_mesh.indices.len() / 3;
     let camera_eye = Vec3::new(-370.0, 180.0, 160.0);
     let camera_target = Vec3::new(280.0, 85.0, -160.0);
@@ -524,12 +527,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &far_fir_instances,
         FoliageWind { direction_xz: [0.8, 0.6], strength: 0.22, time_seconds: 1.2 },
     )?;
-    let near_fir_path = asset_root.join("trees/fir_tree_01/fir_tree_01_lod_near.gltf");
+    let near_fir_path = asset_root.join("trees/fir_tree_01/fir_tree_01_lod_ultra.gltf");
     let near_fir_source = gv_assets::gltf_file::read_gltf_file(&near_fir_path).map_err(|error| {
-        format!("{}: {error}; run the near fir-tree cook command in docs/ISLAND_BENCHMARK.md", near_fir_path.display())
+        format!("{}: {error}; run the ultra fir-tree cook command in docs/ISLAND_BENCHMARK.md", near_fir_path.display())
     })?;
-    let near_fir_mesh = gv_assets::gltf_mesh::import_gltf(&near_fir_source)
+    let mut near_fir_mesh = gv_assets::gltf_mesh::import_gltf(&near_fir_source)
         .map_err(|error| format!("{}: {error}", near_fir_path.display()))?;
+    apply_external_alpha(&mut near_fir_mesh, &fir_alpha)?;
     let near_fir_triangles_each = near_fir_mesh.indices.len() / 3;
     let near_pine_forest = instanced_model_sections(
         &renderer.gpu,

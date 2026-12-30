@@ -47,9 +47,7 @@ the camera view.
 ```powershell
 python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k
 python tools/assets/fetch_polyhaven.py --asset kloppenheim_05_puresky --resolution 4k
-python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_1k.gltf assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_lod1.gltf --mesh 0 --triangles-per-primitive 2000 --leaf-triangles-per-primitive 18000 --branch-triangles-per-primitive 2000
-python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_1k.gltf assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_lod_dense.gltf --mesh 0 --triangles-per-primitive 3000 --leaf-triangles-per-primitive 36000 --branch-triangles-per-primitive 3000
-python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_1k.gltf assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_lod_near.gltf --mesh 0 --triangles-per-primitive 3000 --leaf-triangles-per-primitive 24000 --branch-triangles-per-primitive 3000
+python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_1k.gltf assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_lod_ultra.gltf --mesh 0 --triangles-per-primitive 5000 --leaf-triangles-per-primitive 160000 --branch-triangles-per-primitive 8000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/island_tree_02/island_tree_02_1k.gltf assets/source/polyhaven/trees/island_tree_02/island_tree_02_lod_dense.gltf --mesh 0 --triangles-per-primitive 10000 --leaf-triangles-per-primitive 250000 --branch-triangles-per-primitive 20000
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_1k.gltf assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_lod0.gltf --mesh 0 --triangles-per-primitive 833 --leaf-triangles-per-primitive 833 --branch-triangles-per-primitive 833
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/rocks/boulder_01/boulder_01_1k.gltf assets/source/polyhaven/rocks/boulder_01/boulder_01_lod0.gltf --mesh 0 --triangles-per-primitive 6000
@@ -66,13 +64,18 @@ count does not establish equal visual detail or a frame-time improvement.
 Keep the heightfield path for this prototype unless a measured camera route
 shows the voxel representation is a better fit. The renderer now scales the prototype to a 1 km terrain footprint and draws
 1,994 instances of the real Poly Haven `fir_tree_01` model through the existing
-instanced foliage path. Transparent texels receive alpha cutout even when the source glTF leaves `alphaMode` implicit. Its source mesh has 4,176,819 triangles; the checked local
-LOD recipe reduces it to 45,000 triangles per distant tree, using a denser
-spatially sampled leaf canopy. The 80 nearest
-visible trees
-use a separate 33,000-triangle cook within the importer's 32 MiB geometry
-limit. The foliage cook selects complete twig components round-robin across a
-4×4×4 spatial grid to keep canopy coverage distributed. One larger real
+instanced foliage path at 177,968 triangles each (about 355 million submitted
+fir triangles for this one-frame Ultra capture). Its separate
+`fir_tree_01_twig_alpha_1k.png` map is
+merged into the twig material before alpha cutout, because the source diffuse
+PNG has no alpha channel. Transparent texels receive alpha cutout even when the
+source glTF leaves `alphaMode` implicit. Its source mesh has 4,176,819
+triangles; the checked local LOD recipe reduces it to 178,000 triangles per
+tree, using denser spatially sampled leaf components while retaining the
+source JPEG diffuse maps to fit the importer's 32 MiB asset budget. The 80
+nearest visible trees currently use the same high-detail cook. The foliage
+cook selects complete twig components round-robin across a 4×4×4 spatial grid
+to keep canopy coverage distributed. One larger real
 `island_tree_02` broadleaf model is placed in the camera's left foreground,
 using a 280,000-triangle cook from the 1.07 million-triangle source, beside the
 existing scattered broadleaf trees (167 instances). The grass scatter includes
