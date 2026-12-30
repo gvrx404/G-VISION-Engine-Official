@@ -481,9 +481,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             rotation: glam::Quat::from_rotation_y(yaw).to_array(),
         });
     }
-    let fir_path = asset_root.join("trees/fir_tree_01/fir_tree_01_lod1.gltf");
+    let fir_path = asset_root.join("trees/fir_tree_01/fir_tree_01_lod_dense.gltf");
     let fir_source = gv_assets::gltf_file::read_gltf_file(&fir_path).map_err(|error| {
-        format!("{}: {error}; run the fir-tree cook command in docs/ISLAND_BENCHMARK.md", fir_path.display())
+        format!("{}: {error}; run the dense fir-tree cook command in docs/ISLAND_BENCHMARK.md", fir_path.display())
     })?;
     let fir_mesh =
         gv_assets::gltf_mesh::import_gltf(&fir_source).map_err(|error| format!("{}: {error}", fir_path.display()))?;
