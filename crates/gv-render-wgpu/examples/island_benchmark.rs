@@ -345,14 +345,14 @@ fn landscape_height(x: f32, z: f32) -> f32 {
     };
     let mountain_range =
         peak(12.0, -16.0, 18.0, 11.0, 3.5) + peak(25.0, -16.0, 22.0, 12.0, 4.2) + peak(37.0, -14.0, 15.0, 10.0, 3.0);
-    let mountain_roughness = 1.1 * terrain_value_noise(warp_x * 0.22, warp_z * 0.22)
-        + 0.55 * terrain_value_noise(warp_x * 0.48 + 5.0, warp_z * 0.48 - 3.0);
+    let mountain_roughness = 1.3 * terrain_value_noise(warp_x * 0.22, warp_z * 0.22)
+        + 0.70 * terrain_value_noise(warp_x * 0.48 + 5.0, warp_z * 0.48 - 3.0);
     let ridge_noise = 1.0 - terrain_value_noise(warp_x * 0.16 - 9.0, warp_z * 0.16 + 4.0).abs();
     let lower_ridge_profile = (-((warp_z + 10.0 + 2.0 * (warp_x * 0.11).sin()) / 8.0).powi(2)).exp();
-    let lower_ridge = 3.0 + 0.7 * terrain_value_noise(warp_x * 0.2, warp_z * 0.12);
-    let rolling_hills = 0.8 * terrain_value_noise(warp_x * 0.12, warp_z * 0.12)
-        + 0.32 * terrain_value_noise(warp_x * 0.32 + 13.0, warp_z * 0.32 - 8.0)
-        + 0.45 * (ridge_noise * ridge_noise - 0.24);
+    let lower_ridge = 3.0 + 0.9 * terrain_value_noise(warp_x * 0.2, warp_z * 0.12);
+    let rolling_hills = 1.0 * terrain_value_noise(warp_x * 0.12, warp_z * 0.12)
+        + 0.40 * terrain_value_noise(warp_x * 0.32 + 13.0, warp_z * 0.32 - 8.0)
+        + 0.55 * (ridge_noise * ridge_noise - 0.24);
     let coast_detail_t = ((radius - 28.0) / 8.0).clamp(0.0, 1.0);
     let coast_detail_fade = 1.0 - coast_detail_t * coast_detail_t * (3.0 - 2.0 * coast_detail_t);
     let terrain_detail = edge_fade

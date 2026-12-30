@@ -113,10 +113,10 @@ to keep canopy coverage distributed. A real `island_tree_02` model is placed in
 the camera's left foreground at 100× scene scale, using a 449,984-triangle cook
 from its 1.60-million-triangle source with 4k bark, leaf, branch and leaf-alpha
 textures. Its wood albedo is warmed and darkened to keep bark readable under the
-benchmark lighting, beside 1,077 scattered broadleaf instances scaled 4.5–6.0.
+benchmark lighting, beside 1,060 scattered broadleaf instances scaled 4.5–6.0.
 The 24
 nearest broadleaf instances use the 89,984-triangle near cook; the remaining
-1,053 use the 21,000-triangle distant cook. The grass scatter excludes the beach
+1,036 use the 21,000-triangle distant cook. The grass scatter excludes the beach
 ring and includes 27,712
 instances of real `grass_medium_01` (833 triangles each),
 scaled to roughly 0.6–1.0 m from its 14 cm source mesh; its separate
@@ -124,14 +124,15 @@ Poly Haven alpha map is merged into the decoded diffuse texture before upload.
 Distance fog uses an exponential-squared density of 0.00000008 to add mid-range
 atmospheric perspective; stronger settings washed the terrain into the sky.
 The 1 km heightfield uses a
-513×513 grid (263,169 base vertices) plus 161,922 duplicated section vertices
-for per-face material UVs (425,091 uploaded vertices total,
+513×513 grid (263,169 base vertices) plus 185,898 duplicated section vertices
+for per-face material UVs (449,067 uploaded vertices total,
 411,784 triangles), a flattened radial base,
 an offset, broadened multi-peak ridge over a 0.12-weighted radial base, a
 10-unit coastal ramp from radius 24 to 34, and a
 4-unit Poly Haven sand ring beginning at radius 36. The ramp raises the outer
 shelf to about 0.6 units above the benchmark's zero sea level. Coast terrain
 detail fades across radii 28–36 to keep the exposed sand less broken up. The
+inland multi-scale noise has more amplitude to break up the smooth ridge. The
 coast-sand albedo is warmed slightly, and shoreline opacity and foam fade over
 2.5 world units with foam capped at 40% to keep the visible surf edge close to
 the waterline.
