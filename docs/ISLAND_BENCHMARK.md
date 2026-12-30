@@ -71,6 +71,7 @@ python tools/assets/fetch_polyhaven.py --asset kloofendal_48d_partly_cloudy_pure
 python tools/assets/fetch_polyhaven.py --asset island_tree_02 --resolution 4k
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_1k.gltf assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_lod_ultra.gltf --mesh 0 --triangles-per-primitive 5000 --leaf-triangles-per-primitive 160000 --branch-triangles-per-primitive 8000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_1k.gltf assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_lod_impostor_source.gltf --mesh 0 --triangles-per-primitive 5000 --leaf-triangles-per-primitive 250000 --branch-triangles-per-primitive 8000 --keep-jpeg-color
+python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_1k.gltf assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_lod_dense.gltf --mesh 0 --triangles-per-primitive 1000 --leaf-triangles-per-primitive 5000 --branch-triangles-per-primitive 1000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/island_tree_02/island_tree_02_1k.gltf assets/source/polyhaven/trees/island_tree_02/island_tree_02_lod_hero.gltf --mesh 0 --triangles-per-primitive 10000 --leaf-triangles-per-primitive 400000 --branch-triangles-per-primitive 40000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_1k.gltf assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_lod0.gltf --mesh 0 --triangles-per-primitive 833 --leaf-triangles-per-primitive 833 --branch-triangles-per-primitive 833
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_1k.gltf assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_lod_far.gltf --mesh 0 --triangles-per-primitive 256 --leaf-triangles-per-primitive 256 --branch-triangles-per-primitive 256
@@ -93,16 +94,18 @@ view with a 1.2-radian vertical field of view. The forest mixes real Poly Haven
 path. The seeded scatter tries 10,000 placements and filters them against the
 land mask and terrain slope. The 80 closest visible fir instances use the
 177,968-triangle Poly Haven cook. The 128 closest visible pines use full
-267,657-triangle geometry. Remaining pines use two-triangle billboards baked
-from the `pine_tree_01` cook at 256×768 in eight yaw views. Each billboard
+267,657-triangle geometry. The next 256 use an 8,000-triangle Poly Haven
+mid-distance cook; remaining visible pines use two-triangle billboards baked
+from the `pine_tree_01` cook at 256×768 in eight yaw views. Pine instances
+outside the fixed camera frustum are omitted from the capture. Each billboard
 selects a view from its authored rotation relative to the fixed benchmark
 camera and faces that camera. This
 model-derived impostor removed the worst subpixel leaf speckling from the far
 canopy. The cook's twig material has no glTF alpha mode and uses a JPEG color
 map; its separate Poly Haven twig-alpha map is merged and cut out before both
 full-mesh rendering and impostor baking. The pine mesh is shifted by its
-measured source-base offset before near-tree instancing and impostor baking,
-so both LODs meet the terrain.
+measured source-base offset before near- and mid-tree instancing and impostor
+baking, so all three LODs meet the terrain.
 Twig textures use
 alpha cutout with linear 16× anisotropic filtering. The 18–20 m source trees
 use 2.0–2.5 scale, and scatter
