@@ -59,6 +59,7 @@ shows stylized wave bands and foliage speckling, so both need further work.
 python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k
 python tools/assets/fetch_polyhaven.py --asset kloofendal_48d_partly_cloudy_puresky --resolution 4k
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_1k.gltf assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_lod_ultra.gltf --mesh 0 --triangles-per-primitive 5000 --leaf-triangles-per-primitive 160000 --branch-triangles-per-primitive 8000 --keep-jpeg-color
+python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_1k.gltf assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_lod_impostor_source.gltf --mesh 0 --triangles-per-primitive 5000 --leaf-triangles-per-primitive 250000 --branch-triangles-per-primitive 8000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/island_tree_02/island_tree_02_1k.gltf assets/source/polyhaven/trees/island_tree_02/island_tree_02_lod_dense.gltf --mesh 0 --triangles-per-primitive 10000 --leaf-triangles-per-primitive 250000 --branch-triangles-per-primitive 20000
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_1k.gltf assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_lod0.gltf --mesh 0 --triangles-per-primitive 833 --leaf-triangles-per-primitive 833 --branch-triangles-per-primitive 833
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/rocks/boulder_01/boulder_01_1k.gltf assets/source/polyhaven/rocks/boulder_01/boulder_01_lod0.gltf --mesh 0 --triangles-per-primitive 6000
@@ -78,10 +79,11 @@ prototype to a 1 km terrain footprint. The forest mixes real Poly Haven
 `fir_tree_01` and `pine_tree_01` models through the existing instanced foliage
 path. The seeded scatter tries 10,000 placements and filters them against the
 land mask and terrain slope. The 80 closest visible fir instances use the
-177,968-triangle Poly Haven cook. Farther out, all placements use Poly Haven's
-2,300-triangle `pine_tree_01_lod1` mesh; a spatially sampled fir LOD caused
-visible foliage speckling in the benchmark capture, so it is no longer used.
-Twig textures use
+177,968-triangle Poly Haven cook. The far layer uses 3,127 two-triangle
+billboards baked from the 267,660-triangle `pine_tree_01` cook at 256×768 in
+eight yaw views. Each instance selects a view from its authored rotation and
+faces the fixed benchmark camera. This model-derived impostor removed the worst
+subpixel leaf speckling from the far canopy. Twig textures use
 alpha cutout with linear 16× anisotropic filtering. The 18–20 m source trees
 use 2.0–2.5 scale, and scatter
 filters sample the rendered heightfield and its local slope. The fir's separate

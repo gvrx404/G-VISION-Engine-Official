@@ -177,6 +177,120 @@ fn instanced_model_sections(
     Ok(sections)
 }
 
+fn bake_tree_impostor(
+    mesh: &gv_assets::mesh::Mesh,
+    width: u32,
+    height: u32,
+    azimuth: f32,
+) -> Result<(Vec<u8>, [f32; 4]), Box<dyn std::error::Error>> {
+    let mut minimum = Vec3::splat(f32::INFINITY);
+    let mut maximum = Vec3::splat(f32::NEG_INFINITY);
+    let (sin, cos) = azimuth.sin_cos();
+    for vertex in &mesh.vertices {
+        let rotated = Vec3::new(
+            cos * vertex.position.x + sin * vertex.position.z,
+            vertex.position.y,
+            -sin * vertex.position.x + cos * vertex.position.z,
+        );
+        minimum = minimum.min(rotated);
+        maximum = maximum.max(rotated);
+    }
+    if !minimum.is_finite() || !maximum.is_finite() || maximum.x <= minimum.x || maximum.y <= minimum.y {
+        return Err("pine impostor source has invalid bounds".into());
+    }
+    let pixel_count = usize::try_from(u64::from(width) * u64::from(height))?;
+    let mut rgba = vec![0; pixel_count * 4];
+    let mut depth = vec![f32::NEG_INFINITY; pixel_count];
+    let sx = (width.saturating_sub(1)) as f32 / (maximum.x - minimum.x);
+    let sy = (height.saturating_sub(1)) as f32 / (maximum.y - minimum.y);
+    let edge = |a: [f32; 2], b: [f32; 2], p: [f32; 2]| (p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0]);
+    for section in &mesh.sections {
+        let source = section.base_color.as_deref();
+        let start = section.indices.start as usize;
+        let end = section.indices.end as usize;
+        for triangle in (start..end).step_by(3) {
+            let Some(indices) = mesh.indices.get(triangle..triangle + 3) else { continue };
+            let Some(v0) = mesh.vertices.get(indices[0] as usize) else { continue };
+            let Some(v1) = mesh.vertices.get(indices[1] as usize) else { continue };
+            let Some(v2) = mesh.vertices.get(indices[2] as usize) else { continue };
+            let vertices = [v0, v1, v2];
+            let project = |vertex: &ImportedVertex| {
+                let x = cos * vertex.position.x + sin * vertex.position.z;
+                [(x - minimum.x) * sx, (maximum.y - vertex.position.y) * sy]
+            };
+            let p = [project(vertices[0]), project(vertices[1]), project(vertices[2])];
+            let area = edge(p[0], p[1], p[2]);
+            if area.abs() < 1e-5 {
+                continue;
+            }
+            let min_x = p.iter().map(|point| point[0]).fold(f32::INFINITY, f32::min).floor().max(0.) as u32;
+            let max_x =
+                p.iter().map(|point| point[0]).fold(f32::NEG_INFINITY, f32::max).ceil().min(width as f32 - 1.) as u32;
+            let min_y = p.iter().map(|point| point[1]).fold(f32::INFINITY, f32::min).floor().max(0.) as u32;
+            let max_y =
+                p.iter().map(|point| point[1]).fold(f32::NEG_INFINITY, f32::max).ceil().min(height as f32 - 1.) as u32;
+            for y in min_y..=max_y {
+                for x in min_x..=max_x {
+                    let point = [x as f32 + 0.5, y as f32 + 0.5];
+                    let weights = [
+                        edge(p[1], p[2], point) / area,
+                        edge(p[2], p[0], point) / area,
+                        edge(p[0], p[1], point) / area,
+                    ];
+                    if weights.iter().any(|weight| *weight < 0.) {
+                        continue;
+                    }
+                    let z = (0..3)
+                        .map(|i| (-sin * vertices[i].position.x + cos * vertices[i].position.z) * weights[i])
+                        .sum::<f32>();
+                    let pixel = y as usize * width as usize + x as usize;
+                    if z <= depth[pixel] {
+                        continue;
+                    }
+                    let uv = (0..3).fold(glam::Vec2::ZERO, |sum, i| sum + vertices[i].uv * weights[i]);
+                    let vertex_color = (0..3).fold(Vec3::ZERO, |sum, i| sum + vertices[i].color * weights[i]);
+                    let vertex_alpha = (0..3).map(|i| vertices[i].alpha[0] * weights[i]).sum::<f32>();
+                    let mut color = [255u8; 4];
+                    if let Some(texture) = source {
+                        let u = uv.x.rem_euclid(1.);
+                        let v = uv.y.rem_euclid(1.);
+                        let tx = (u * texture.size[0].saturating_sub(1) as f32) as u32;
+                        let ty = (v * texture.size[1].saturating_sub(1) as f32) as u32;
+                        let offset = (ty as usize * texture.size[0] as usize + tx as usize) * 4;
+                        if let Some(sample) = texture.rgba.get(offset..offset + 4) {
+                            color.copy_from_slice(sample);
+                        }
+                    }
+                    let alpha = f32::from(color[3]) / 255. * vertex_alpha;
+                    if alpha < 0.08 {
+                        continue;
+                    }
+                    let tint = [1.25, 1.8, 1.25];
+                    for channel in 0..3 {
+                        color[channel] = (f32::from(color[channel]) * vertex_color[channel] * tint[channel])
+                            .round()
+                            .clamp(0., 255.) as u8;
+                    }
+                    depth[pixel] = z;
+                    let offset = pixel * 4;
+                    rgba[offset..offset + 3].copy_from_slice(&color[..3]);
+                    rgba[offset + 3] = 255;
+                }
+            }
+        }
+    }
+    for y in 0..height {
+        let from_ground = (height.saturating_sub(1 + y)) as f32 / height.saturating_sub(1).max(1) as f32;
+        let fade = ((from_ground - 0.06) / 0.40).clamp(0., 1.);
+        let fade = fade * fade * (3. - 2. * fade);
+        for x in 0..width {
+            let alpha = &mut rgba[(y as usize * width as usize + x as usize) * 4 + 3];
+            *alpha = (f32::from(*alpha) * fade).round() as u8;
+        }
+    }
+    Ok((rgba, [minimum.x, minimum.y, maximum.x, maximum.y]))
+}
+
 fn voxel_terrain(camera: DVec3) -> Result<VoxelBatch, Box<dyn std::error::Error>> {
     const CELLS: u32 = 16;
     let mut meshes = Vec::new();
@@ -554,18 +668,69 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .copied()
         .filter(|instance| !near_fir_instances.iter().any(|near| near.position == instance.position))
         .collect();
-    let pine_path = asset_root.join("trees/pine_tree_01/pine_tree_01_lod1.gltf");
+    let far_pine_instances: Vec<MeshInstance> = far_instances.iter().step_by(2).copied().collect();
+    let pine_path = asset_root.join("trees/pine_tree_01/pine_tree_01_lod_impostor_source.gltf");
     let pine_source = gv_assets::gltf_file::read_gltf_file(&pine_path)
         .map_err(|error| format!("{}: {error}; fetch the pine_tree_01 model from Poly Haven", pine_path.display()))?;
     let pine_mesh =
         gv_assets::gltf_mesh::import_gltf(&pine_source).map_err(|error| format!("{}: {error}", pine_path.display()))?;
-    let pine_triangles_each = pine_mesh.indices.len() / 3;
-    let pine_forest = instanced_model_sections(
-        &renderer.gpu,
-        &pine_mesh,
-        &far_instances,
-        FoliageWind { direction_xz: [-0.6, 0.8], strength: 0.19, time_seconds: 1.2 },
-    )?;
+    let pine_source_triangles = pine_mesh.indices.len() / 3;
+    let impostor_size = [256, 768];
+    const IMPOSTOR_VIEWS: usize = 8;
+    let mut billboard_groups: [Vec<MeshInstance>; IMPOSTOR_VIEWS] = std::array::from_fn(|_| Vec::new());
+    for instance in &far_pine_instances {
+        let source_yaw = glam::Quat::from_array(instance.rotation).to_euler(glam::EulerRot::YXZ).0;
+        let view = ((source_yaw.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU * IMPOSTOR_VIEWS as f32)
+            .round() as usize)
+            % IMPOSTOR_VIEWS;
+        let direction = camera_eye - Vec3::from_array(instance.position);
+        let billboard_yaw = direction.x.atan2(direction.z);
+        billboard_groups[view]
+            .push(MeshInstance { rotation: glam::Quat::from_rotation_y(billboard_yaw).to_array(), ..*instance });
+    }
+    let mut pine_forest = Vec::with_capacity(IMPOSTOR_VIEWS);
+    for (view, billboard_instances) in billboard_groups.into_iter().enumerate() {
+        let azimuth = view as f32 * std::f32::consts::TAU / IMPOSTOR_VIEWS as f32;
+        let (pine_impostor, pine_bounds) = bake_tree_impostor(&pine_mesh, impostor_size[0], impostor_size[1], azimuth)?;
+        let vertices = [
+            InstanceVertex {
+                position: [pine_bounds[0], pine_bounds[1], 0.],
+                normal: [0., 0., 1.],
+                color: [1.; 4],
+                uv: [0., 1.],
+            },
+            InstanceVertex {
+                position: [pine_bounds[2], pine_bounds[1], 0.],
+                normal: [0., 0., 1.],
+                color: [1.; 4],
+                uv: [1., 1.],
+            },
+            InstanceVertex {
+                position: [pine_bounds[2], pine_bounds[3], 0.],
+                normal: [0., 0., 1.],
+                color: [1.; 4],
+                uv: [1., 0.],
+            },
+            InstanceVertex {
+                position: [pine_bounds[0], pine_bounds[3], 0.],
+                normal: [0., 0., 1.],
+                color: [1.; 4],
+                uv: [0., 0.],
+            },
+        ];
+        let mut billboard = InstancedMesh::new(
+            &renderer.gpu,
+            &vertices,
+            &[0, 1, 2, 0, 2, 3],
+            billboard_instances.len().max(1) as u32,
+            TextureFormat::Rgba16Float,
+            TextureFormat::Depth32Float,
+        )?;
+        billboard.upload(&renderer.gpu.queue, &billboard_instances)?;
+        billboard.set_texture(&renderer.gpu, impostor_size[0], impostor_size[1], &pine_impostor, 0.08)?;
+        pine_forest.push(billboard);
+    }
+    let pine_triangles_each = 2;
     let near_fir_triangles_each = fir_mesh.indices.len() / 3;
     let near_fir_forest = instanced_model_sections(
         &renderer.gpu,
@@ -1069,7 +1234,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     drop(pixels);
     readback.unmap();
     println!(
-        "{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"rock_slope_triangles\":{},\"cliff_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_fir_instances\":{},\"polyhaven_fir_triangles_each\":{fir_triangles_each},\"polyhaven_fir_near_instances\":{},\"polyhaven_fir_near_triangles_each\":{near_fir_triangles_each},\"polyhaven_fir_far_instances\":0,\"polyhaven_fir_far_triangles_each\":0,\"polyhaven_pine_instances\":{},\"polyhaven_pine_triangles_each\":{pine_triangles_each},\"polyhaven_rocks\":{},\"polyhaven_rock_triangles_each\":{rock_triangles_each},\"polyhaven_grass_01_instances\":{},\"polyhaven_grass_01_triangles_each\":{grass_triangles_each},\"polyhaven_celandine_instances\":{},\"polyhaven_celandine_triangles_each\":{flower_triangles_each},\"polyhaven_fern_02_instances\":{},\"polyhaven_fern_02_triangles_each\":{fern_triangles_each},\"polyhaven_shrub_02_instances\":{},\"polyhaven_shrub_02_triangles_each\":{shrub_triangles_each},\"polyhaven_grass_02_instances\":{},\"polyhaven_grass_02_triangles_each\":{grass02_triangles_each},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"polyhaven_broadleaf_instances\":{},\"polyhaven_broadleaf_triangles_each\":{broadleaf_triangles_each},\"fog_density\":0.00000008,\"asset\":\"Poly Haven fir_tree_01, pine_tree_01, grass_medium_01, grass_medium_02, celandine_01, fern_02, shrub_02, boulder_01, island_tree_02; grass_ground, forest_ground_04, rock_face_03, coast sand + Kloofendal 48d partly cloudy sky\",\"output\":\"{}\"}}",
+        "{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"rock_slope_triangles\":{},\"cliff_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_fir_instances\":{},\"polyhaven_fir_triangles_each\":{fir_triangles_each},\"polyhaven_fir_near_instances\":{},\"polyhaven_fir_near_triangles_each\":{near_fir_triangles_each},\"polyhaven_fir_far_instances\":0,\"polyhaven_fir_far_triangles_each\":0,\"polyhaven_pine_instances\":{},\"polyhaven_pine_source_triangles\":{pine_source_triangles},\"polyhaven_pine_triangles_each\":{pine_triangles_each},\"polyhaven_rocks\":{},\"polyhaven_rock_triangles_each\":{rock_triangles_each},\"polyhaven_grass_01_instances\":{},\"polyhaven_grass_01_triangles_each\":{grass_triangles_each},\"polyhaven_celandine_instances\":{},\"polyhaven_celandine_triangles_each\":{flower_triangles_each},\"polyhaven_fern_02_instances\":{},\"polyhaven_fern_02_triangles_each\":{fern_triangles_each},\"polyhaven_shrub_02_instances\":{},\"polyhaven_shrub_02_triangles_each\":{shrub_triangles_each},\"polyhaven_grass_02_instances\":{},\"polyhaven_grass_02_triangles_each\":{grass02_triangles_each},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"polyhaven_broadleaf_instances\":{},\"polyhaven_broadleaf_triangles_each\":{broadleaf_triangles_each},\"fog_density\":0.00000008,\"asset\":\"Poly Haven fir_tree_01, pine_tree_01, grass_medium_01, grass_medium_02, celandine_01, fern_02, shrub_02, boulder_01, island_tree_02; grass_ground, forest_ground_04, rock_face_03, coast sand + Kloofendal 48d partly cloudy sky\",\"output\":\"{}\"}}",
         renderer.gpu.adapter_name(),
         beach_end as usize / 3,
         (rock_end - terrain_end) as usize / 3,
@@ -1078,7 +1243,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         voxel.chunks.len(),
         near_fir_instances.len(),
         near_fir_instances.len(),
-        far_instances.len(),
+        far_pine_instances.len(),
         rock_instances.len(),
         grass_instances.len(),
         flower_instances.len(),
