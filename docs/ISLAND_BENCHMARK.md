@@ -69,7 +69,8 @@ instanced foliage path. Transparent texels receive alpha cutout even when the so
 LOD recipe reduces it to 24,000 triangles per distant tree. The 80 nearest
 visible trees
 use a separate 33,000-triangle cook within the importer's 32 MiB geometry
-limit. One larger real
+limit. The foliage cook selects complete twig components round-robin across a
+4×4×4 spatial grid to keep canopy coverage distributed. One larger real
 `island_tree_02` broadleaf model is placed in the camera's left foreground,
 using a 280,000-triangle cook from the 1.07 million-triangle source, beside the
 existing scattered broadleaf trees (167 instances). The grass scatter includes

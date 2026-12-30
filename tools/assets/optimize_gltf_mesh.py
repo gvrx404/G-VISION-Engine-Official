@@ -198,10 +198,43 @@ def optimize(
             for vertex in first_vertices:
                 root = find(vertex)
                 component_sizes[root] = component_sizes.get(root, 0) + 1
-            ordered_components = sorted(
-                component_sizes,
-                key=lambda root: ((root + 0x9E3779B9) * 0x85EBCA6B & 0xFFFFFFFF, root),
+            component_sums: dict[int, list[float]] = {}
+            for vertex in first_vertices:
+                root = find(vertex)
+                position = positions.read(int(vertex))
+                total = component_sums.setdefault(root, [0.0, 0.0, 0.0, 0.0])
+                total[0] += position[0]
+                total[1] += position[1]
+                total[2] += position[2]
+                total[3] += 1.0
+            component_centers = {
+                root: tuple(total[axis] / total[3] for axis in range(3)) for root, total in component_sums.items()
+            }
+            minima = tuple(min(center[axis] for center in component_centers.values()) for axis in range(3))
+            maxima = tuple(max(center[axis] for center in component_centers.values()) for axis in range(3))
+            grid_size = 4
+            cells: dict[tuple[int, int, int], list[int]] = {}
+            for root, center in component_centers.items():
+                cell = tuple(
+                    min(grid_size - 1, int((center[axis] - minima[axis]) / max(maxima[axis] - minima[axis], 1e-9) * grid_size))
+                    for axis in range(3)
+                )
+                cells.setdefault(cell, []).append(root)
+            ordered_cells = sorted(
+                cells,
+                key=lambda cell: ((cell[0] * 73856093) ^ (cell[1] * 19349663) ^ (cell[2] * 83492791)) & 0xFFFFFFFF,
             )
+            for roots in cells.values():
+                roots.sort(key=lambda root: ((root + 0x9E3779B9) * 0x85EBCA6B & 0xFFFFFFFF, root))
+            ordered_components: list[int] = []
+            while ordered_cells:
+                next_cells = []
+                for cell in ordered_cells:
+                    roots = cells[cell]
+                    ordered_components.append(roots.pop())
+                    if roots:
+                        next_cells.append(cell)
+                ordered_cells = next_cells
             selected_components: set[int] = set()
             selected_count = 0
             for component in ordered_components:
