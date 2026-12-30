@@ -61,7 +61,7 @@ python tools/assets/fetch_polyhaven.py --asset grass_ground --resolution 4k
 python tools/assets/fetch_polyhaven.py --asset kloofendal_48d_partly_cloudy_puresky --resolution 4k
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_1k.gltf assets/source/polyhaven/trees/fir_tree_01/fir_tree_01_lod_ultra.gltf --mesh 0 --triangles-per-primitive 5000 --leaf-triangles-per-primitive 160000 --branch-triangles-per-primitive 8000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_1k.gltf assets/source/polyhaven/trees/pine_tree_01/pine_tree_01_lod_impostor_source.gltf --mesh 0 --triangles-per-primitive 5000 --leaf-triangles-per-primitive 250000 --branch-triangles-per-primitive 8000 --keep-jpeg-color
-python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/island_tree_02/island_tree_02_1k.gltf assets/source/polyhaven/trees/island_tree_02/island_tree_02_lod_ultra.gltf --mesh 0 --triangles-per-primitive 10000 --leaf-triangles-per-primitive 260000 --branch-triangles-per-primitive 30000
+python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/trees/island_tree_02/island_tree_02_1k.gltf assets/source/polyhaven/trees/island_tree_02/island_tree_02_lod_hero.gltf --mesh 0 --triangles-per-primitive 10000 --leaf-triangles-per-primitive 400000 --branch-triangles-per-primitive 40000 --keep-jpeg-color
 python tools/assets/optimize_gltf_mesh.py assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_1k.gltf assets/source/polyhaven/grass/grass_medium_01/grass_medium_01_lod0.gltf --mesh 0 --triangles-per-primitive 833 --leaf-triangles-per-primitive 833 --branch-triangles-per-primitive 833
 cargo run --locked --release -p gv-render-wgpu --features voxel-surfaces --example island_benchmark
 ```
@@ -102,7 +102,7 @@ tree, using denser spatially sampled leaf components while retaining the
 source JPEG diffuse maps to fit the importer's 32 MiB asset budget. The foliage
 cook selects complete twig components round-robin across a 4×4×4 spatial grid
 to keep canopy coverage distributed. A real `island_tree_02` model is placed in
-the camera's left foreground, using a 300,000-triangle cook from its 1.07
+the camera's left foreground, using a 450,000-triangle cook from its 1.07
 million-triangle source, beside 793 scattered broadleaf instances. The 24
 nearest broadleaf instances use the 89,984-triangle near cook; the remaining
 769 use the 21,000-triangle distant cook. The grass scatter includes 32,982
