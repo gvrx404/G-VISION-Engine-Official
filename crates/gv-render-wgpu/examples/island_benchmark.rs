@@ -796,12 +796,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &near_fir_instances,
         FoliageWind { direction_xz: [0.8, 0.6], strength: 0.22, time_seconds: 1.2 },
     )?;
-    let broadleaf_path = asset_root.join("trees/island_tree_02/island_tree_02_lod0.gltf");
-    let broadleaf_source = gv_assets::gltf_file::read_gltf_file(&broadleaf_path)
-        .map_err(|error| format!("{}: {error}; fetch island_tree_02", broadleaf_path.display()))?;
-    let broadleaf_mesh = gv_assets::gltf_mesh::import_gltf(&broadleaf_source)
-        .map_err(|error| format!("{}: {error}", broadleaf_path.display()))?;
-    let broadleaf_instances: Vec<MeshInstance> = instances
+    let mut broadleaf_instances: Vec<MeshInstance> = instances
         .iter()
         .step_by(8)
         .enumerate()
@@ -811,11 +806,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             rotation: instance.rotation,
         })
         .collect();
-    let broadleaf_triangles_each = broadleaf_mesh.indices.len() / 3;
-    let broadleaf_forest = instanced_model_sections(
+    broadleaf_instances.sort_by(|left, right| {
+        Vec3::from_array(left.position)
+            .distance_squared(camera_eye)
+            .total_cmp(&Vec3::from_array(right.position).distance_squared(camera_eye))
+    });
+    let near_broadleaf_instances: Vec<MeshInstance> =
+        broadleaf_instances.drain(..24.min(broadleaf_instances.len())).collect();
+    let far_broadleaf_instances = broadleaf_instances;
+    let broadleaf_near_path = asset_root.join("trees/island_tree_02/island_tree_02_lod_near.gltf");
+    let broadleaf_near_source = gv_assets::gltf_file::read_gltf_file(&broadleaf_near_path).map_err(|error| {
+        format!(
+            "{}: {error}; run the near island-tree cook command in docs/ISLAND_BENCHMARK.md",
+            broadleaf_near_path.display()
+        )
+    })?;
+    let broadleaf_near_mesh = gv_assets::gltf_mesh::import_gltf(&broadleaf_near_source)
+        .map_err(|error| format!("{}: {error}", broadleaf_near_path.display()))?;
+    let near_broadleaf_triangles_each = broadleaf_near_mesh.indices.len() / 3;
+    let near_broadleaf_forest = instanced_model_sections(
         &renderer.gpu,
-        &broadleaf_mesh,
-        &broadleaf_instances,
+        &broadleaf_near_mesh,
+        &near_broadleaf_instances,
+        FoliageWind { direction_xz: [0.4, 0.9], strength: 0.12, time_seconds: 1.2 },
+    )?;
+    let broadleaf_far_path = asset_root.join("trees/island_tree_02/island_tree_02_lod0.gltf");
+    let broadleaf_far_source = gv_assets::gltf_file::read_gltf_file(&broadleaf_far_path)
+        .map_err(|error| format!("{}: {error}; fetch island_tree_02", broadleaf_far_path.display()))?;
+    let broadleaf_far_mesh = gv_assets::gltf_mesh::import_gltf(&broadleaf_far_source)
+        .map_err(|error| format!("{}: {error}", broadleaf_far_path.display()))?;
+    let broadleaf_far_triangles_each = broadleaf_far_mesh.indices.len() / 3;
+    let far_broadleaf_forest = instanced_model_sections(
+        &renderer.gpu,
+        &broadleaf_far_mesh,
+        &far_broadleaf_instances,
         FoliageWind { direction_xz: [0.4, 0.9], strength: 0.12, time_seconds: 1.2 },
     )?;
     let mut rock_instances = Vec::new();
@@ -1281,7 +1305,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     foliage.extend(pine_forest.iter());
     foliage.extend(near_pine_forest.iter());
     foliage.extend(near_fir_forest.iter());
-    foliage.extend(broadleaf_forest.iter());
+    foliage.extend(near_broadleaf_forest.iter());
+    foliage.extend(far_broadleaf_forest.iter());
     for _ in 0..8 {
         let mut frame = renderer.frame(&view);
         frame.set_foliage(foliage.iter().copied())?;
@@ -1330,7 +1355,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     drop(pixels);
     readback.unmap();
     println!(
-        "{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"rock_slope_triangles\":{},\"cliff_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_fir_instances\":{},\"polyhaven_fir_triangles_each\":{fir_triangles_each},\"polyhaven_fir_near_instances\":{},\"polyhaven_fir_near_triangles_each\":{near_fir_triangles_each},\"polyhaven_fir_far_instances\":0,\"polyhaven_fir_far_triangles_each\":0,\"polyhaven_pine_instances\":{},\"polyhaven_pine_near_instances\":{},\"polyhaven_pine_near_triangles_each\":{near_pine_triangles_each},\"polyhaven_pine_far_instances\":{},\"polyhaven_pine_far_triangles_each\":{pine_triangles_each},\"polyhaven_pine_source_triangles\":{pine_source_triangles},\"polyhaven_rocks\":{},\"polyhaven_rock_triangles_each\":{rock_triangles_each},\"polyhaven_grass_01_instances\":{},\"polyhaven_grass_01_triangles_each\":{grass_triangles_each},\"polyhaven_celandine_instances\":{},\"polyhaven_celandine_triangles_each\":{flower_triangles_each},\"polyhaven_fern_02_instances\":{},\"polyhaven_fern_02_triangles_each\":{fern_triangles_each},\"polyhaven_shrub_02_instances\":{},\"polyhaven_shrub_02_triangles_each\":{shrub_triangles_each},\"polyhaven_grass_02_instances\":{},\"polyhaven_grass_02_triangles_each\":{grass02_triangles_each},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"polyhaven_broadleaf_instances\":{},\"polyhaven_broadleaf_triangles_each\":{broadleaf_triangles_each},\"fog_density\":0.00000008,\"asset\":\"Poly Haven fir_tree_01, pine_tree_01, grass_medium_01, grass_medium_02, celandine_01, fern_02, shrub_02, boulder_01, island_tree_02; grass_ground, forest_ground_04, rock_face_03, coast sand + Kloofendal 48d partly cloudy sky\",\"output\":\"{}\"}}",
+        "{{\"scene\":\"G-VISION Island Benchmark\",\"adapter\":\"{}\",\"resolution\":[{width},{height}],\"terrain_scale_meters\":1000,\"terrain_vertices\":{terrain_vertex_count},\"terrain_triangles\":{},\"rock_slope_triangles\":{},\"cliff_triangles\":{},\"reference_vertices\":{reference_terrain_vertex_count},\"reference_positions\":{reference_terrain_position_count},\"reference_triangles\":{},\"voxel_probe_triangles\":{voxel_triangles},\"voxel_probe_chunks\":{},\"polyhaven_fir_instances\":{},\"polyhaven_fir_triangles_each\":{fir_triangles_each},\"polyhaven_fir_near_instances\":{},\"polyhaven_fir_near_triangles_each\":{near_fir_triangles_each},\"polyhaven_fir_far_instances\":0,\"polyhaven_fir_far_triangles_each\":0,\"polyhaven_pine_instances\":{},\"polyhaven_pine_near_instances\":{},\"polyhaven_pine_near_triangles_each\":{near_pine_triangles_each},\"polyhaven_pine_far_instances\":{},\"polyhaven_pine_far_triangles_each\":{pine_triangles_each},\"polyhaven_pine_source_triangles\":{pine_source_triangles},\"polyhaven_rocks\":{},\"polyhaven_rock_triangles_each\":{rock_triangles_each},\"polyhaven_grass_01_instances\":{},\"polyhaven_grass_01_triangles_each\":{grass_triangles_each},\"polyhaven_celandine_instances\":{},\"polyhaven_celandine_triangles_each\":{flower_triangles_each},\"polyhaven_fern_02_instances\":{},\"polyhaven_fern_02_triangles_each\":{fern_triangles_each},\"polyhaven_shrub_02_instances\":{},\"polyhaven_shrub_02_triangles_each\":{shrub_triangles_each},\"polyhaven_grass_02_instances\":{},\"polyhaven_grass_02_triangles_each\":{grass02_triangles_each},\"polyhaven_island_trees\":1,\"polyhaven_tree_triangles\":{tree_triangles},\"polyhaven_broadleaf_instances\":{},\"polyhaven_broadleaf_near_instances\":{},\"polyhaven_broadleaf_near_triangles_each\":{near_broadleaf_triangles_each},\"polyhaven_broadleaf_far_instances\":{},\"polyhaven_broadleaf_far_triangles_each\":{broadleaf_far_triangles_each},\"fog_density\":0.00000008,\"asset\":\"Poly Haven fir_tree_01, pine_tree_01, grass_medium_01, grass_medium_02, celandine_01, fern_02, shrub_02, boulder_01, island_tree_02; grass_ground, forest_ground_04, rock_face_03, coast sand + Kloofendal 48d partly cloudy sky\",\"output\":\"{}\"}}",
         renderer.gpu.adapter_name(),
         beach_end as usize / 3,
         (rock_end - terrain_end) as usize / 3,
@@ -1348,7 +1373,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         fern_instances.len(),
         shrub_instances.len(),
         grass02_instances.len(),
-        broadleaf_instances.len(),
+        near_broadleaf_instances.len() + far_broadleaf_instances.len(),
+        near_broadleaf_instances.len(),
+        far_broadleaf_instances.len(),
         output_path.display()
     );
     Ok(())
