@@ -68,7 +68,8 @@ prototype to a 1 km terrain footprint. The forest mixes real Poly Haven
 path. The nearest 80 trees use the 177,968-triangle fir cook; distant firs use
 the 24,000-triangle spatially sampled cook. Farther out, one in seven trees
 uses Poly Haven's 2,300-triangle `pine_tree_01_lod1` mesh. Both twig textures
-use alpha cutout. The fir's separate
+use alpha cutout. The 18–20 m source trees use 1.25–1.75 scale, and scatter
+filters sample the rendered heightfield and its local slope. The fir's separate
 `fir_tree_01_twig_alpha_1k.png` map is
 merged into the twig material before alpha cutout, because the source diffuse
 PNG has no alpha channel. Transparent texels receive alpha cutout even when the

@@ -244,6 +244,13 @@ fn landscape_height(x: f32, z: f32) -> f32 {
                 + rolling_hills)
 }
 
+fn landscape_normal_y(x: f32, z: f32) -> f32 {
+    const STEP: f32 = 0.25;
+    let dx = (landscape_height(x + STEP, z) - landscape_height(x - STEP, z)) / (2.0 * STEP);
+    let dz = (landscape_height(x, z + STEP) - landscape_height(x, z - STEP)) / (2.0 * STEP);
+    1.0 / (1.0 + dx * dx + dz * dz).sqrt()
+}
+
 struct TerrainMesh {
     vertices: Vec<MeshVertex>,
     inland_indices: Vec<u32>,
@@ -488,14 +495,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         let surface = island::surface(f64::from(x), f64::from(z));
-        if (x * x + z * z).sqrt() > 32.0 || surface.mask == 0.0 || surface.height < -2.6 || surface.normal_y < 0.78 {
+        if x.hypot(z) > 32.0 || surface.mask == 0.0 || landscape_height(x, z) < -5.8 || landscape_normal_y(x, z) < 0.55
+        {
             continue;
         }
         random ^= random << 13;
         random ^= random >> 17;
         random ^= random << 5;
         let yaw = (random & 0xffff) as f32 / 65535.0 * std::f32::consts::TAU;
-        let scale = 4.0 + ((random >> 16) & 0xffff) as f32 / 65535.0 * 2.0;
+        let scale = 1.25 + ((random >> 16) & 0xffff) as f32 / 65535.0 * 0.5;
         instances.push(MeshInstance {
             position: [x * WORLD_SCALE, landscape_height(x, z) * WORLD_SCALE, z * WORLD_SCALE],
             scale,
@@ -597,7 +605,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .enumerate()
         .map(|(index, instance)| MeshInstance {
             position: instance.position,
-            scale: 10.0 + (index % 5) as f32,
+            scale: 4.0 + (index % 3) as f32,
             rotation: instance.rotation,
         })
         .collect();
