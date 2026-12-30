@@ -209,7 +209,7 @@ fn landscape_height(x: f32, z: f32) -> f32 {
         height * (-((x - cx) / rx).powi(2) - ((z - cz) / rz).powi(2)).exp()
     };
     let mountain_range =
-        peak(-15.0, -23.0, 10.0, 8.0, 7.5) + peak(-1.0, -28.0, 9.0, 7.0, 10.0) + peak(14.0, -22.0, 10.0, 9.0, 8.0);
+        peak(4.0, -14.0, 8.0, 9.0, 4.5) + peak(17.0, -14.0, 9.0, 9.0, 6.5) + peak(28.0, -12.0, 8.0, 8.0, 4.2);
     let mountain_roughness = 1.4 * (x * 0.12).sin() + 0.9 * (x * 0.27 + z * 0.04).cos();
     let lower_ridge_profile = (-((z + 10.0 + 2.0 * (x * 0.11).sin()) / 8.0).powi(2)).exp();
     let lower_ridge = 3.4 + 0.8 * (x * 0.21 + 0.5).cos();

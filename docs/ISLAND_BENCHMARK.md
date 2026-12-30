@@ -77,8 +77,8 @@ existing scattered broadleaf trees (167 instances). The grass scatter includes
 each), scaled to roughly 0.6–1.0 m from its 14 cm source mesh; its separate
 Poly Haven alpha map is merged into the decoded diffuse texture before upload.
 Fog density is tuned for the larger world because the original prototype
-setting fogged the ground into the sky. The generated 1 km heightfield has two
-back ridges and coastal tint; PBR ground maps, ocean and HDR panorama are
+setting fogged the ground into the sky. The generated 1 km heightfield has a
+camera-facing three-peak ridge and coastal tint; PBR ground maps, ocean and HDR panorama are
 enabled. The outer terrain ring uses the separate Poly Haven coast-sand PBR
 maps. The rocky edge uses 205 instances of the real Poly Haven `boulder_01`, reduced
 from 66,122 to 6,000 triangles per rock. It remains an early
