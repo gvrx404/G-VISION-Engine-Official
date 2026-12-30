@@ -1129,25 +1129,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &grass02_instances,
         FoliageWind { direction_xz: [0.4, 0.9], strength: 0.14, time_seconds: 1.2 },
     )?;
-    let hero_tree_path = asset_root.join("trees/island_tree_02/island_tree_02_lod_hero.gltf");
+    let hero_tree_path = asset_root.join("trees/island_tree_01/island_tree_01_lod_hero.gltf");
     let hero_tree_source = gv_assets::gltf_file::read_gltf_file(&hero_tree_path)
-        .map_err(|error| format!("{}: {error}; fetch island_tree_02", hero_tree_path.display()))?;
+        .map_err(|error| format!("{}: {error}; fetch island_tree_01", hero_tree_path.display()))?;
     let mut tree_mesh = gv_assets::gltf_mesh::import_gltf(&hero_tree_source)
         .map_err(|error| format!("{}: {error}", hero_tree_path.display()))?;
-    let tree_alpha_path = asset_root.join("trees/island_tree_02/textures/island_tree_02_leaves_alpha_1k.png");
+    let tree_alpha_path = asset_root.join("trees/island_tree_01/textures/island_tree_01_leaves_alpha_1k.png");
     let tree_alpha = texture(&tree_alpha_path, false)?;
     apply_external_alpha(&mut tree_mesh, &tree_alpha)?;
     let tree_triangles = tree_mesh.indices.len() / 3;
     let camera_forward_xz = Vec3::new(view_forward.x, 0.0, view_forward.z).normalize_or_zero();
     let foreground_tree_xz =
-        camera_eye + camera_forward_xz * 450.0 - Vec3::new(view_right.x, 0.0, view_right.z) * 220.0;
+        camera_eye + camera_forward_xz * 450.0 - Vec3::new(view_right.x, 0.0, view_right.z) * 300.0;
     let tree_origin = Vec3::new(
         foreground_tree_xz.x,
         landscape_height(foreground_tree_xz.x / WORLD_SCALE, foreground_tree_xz.z / WORLD_SCALE) * WORLD_SCALE,
         foreground_tree_xz.z,
     );
     let tree_rotation = glam::Quat::from_rotation_y(-0.35);
-    let tree_scale = 60.0;
+    let tree_scale = 80.0;
     let imported_tree_vertices: Vec<MeshVertex> = tree_mesh
         .vertices
         .iter()
